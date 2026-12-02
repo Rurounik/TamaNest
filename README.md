@@ -1,11 +1,15 @@
 # <img src="docs/logo.png" width="44" height="44" align="absmiddle" alt="TamaNest logo"> TamaNest
 
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
+
 A colour Tamagotchi emulator for the **Waveshare ESP32-S3-Touch-AMOLED-2.16**, built on the emulators by **maragotchi**
 ([TamaEmu](https://github.com/maragotchi/tamaemu)) and **mameise** ([Paramix Studio](https://github.com/mameise/Paramix-Studio)).
 
 TamaNest runs the original firmware dumped from toys you own, so your pet grows, plays and keeps time much like the
 real toy. It's not perfect yet. Some things still behave a bit differently, and they're listed on the
 [issues page](https://github.com/WavieGotchi/TamaNest/issues), where you can also report any issues you find.
+
+Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyrZmZ).
 
 ## Screenshots
 
@@ -115,6 +119,7 @@ TamaNest cannot permanently damage your device: the ESP32-S3's built-in installe
   from before each session is in `saves/` as `.sav.prev`). Older copies, one per day for the last 7 days, are in
   `saves/backups/`: copy one into `saves/` and rename it to `<game>.sav` to go back to it. If a game misbehaves,
   quick menu > RESTART ROM restarts it from the game's own last save, like the toy's reset button.
+- **Still stuck?** Ask in the [TamaNest Discord](https://discord.gg/X9EURyrZmZ).
 
 ## Credits and licence
 
@@ -122,6 +127,7 @@ TamaNest by **WavieGotchi** (https://github.com/WavieGotchi). Copyright (C) 2026
 TamaNest is free software under the **GNU GPL-3.0**.
 
 - Source code: https://github.com/WavieGotchi/TamaNest
+- Community: https://discord.gg/X9EURyrZmZ
 - Emulator core: based on **TamaEmu** by maragotchi (https://github.com/maragotchi/tamaemu, GPL-3.0) and the embedded core of
   **Paramix Studio** by mameise (https://github.com/mameise/Paramix-Studio, GPL-3.0), extended
   with a generated threaded interpreter and native graphics routines.
@@ -147,4 +153,4 @@ emulator's speed-ups were checked against the original code until they produced 
 of millions of instructions. Battery life was measured in overnight runs, updates are signed and checked, and
 the code was reviewed for safety (it never touches the parts of the chip that could break a device).
 
-If you find something that isn't right, please open an issue on GitHub.
+If you find something that isn't right, please open an issue on GitHub or tell us on [Discord](https://discord.gg/X9EURyrZmZ).
