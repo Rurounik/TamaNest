@@ -11,6 +11,8 @@ void t18ble_service(void);
 /* the game ended: Bluetooth off at once */
 void t18ble_stop_now(void);
 bool t18ble_on(void);
+/* the game ended (after t18ble_stop_now): free the message queues */
+void t18ble_release(void);
 /* statistics for the log (packets to the game / to the phone, connected) */
 void t18ble_stats(uint32_t *rx, uint32_t *tx, int *connected, int *subscribed);
 /* (main.c) the session recorder: 0 / 1 phone disconnected / connected, 2 a message the game took */

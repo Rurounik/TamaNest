@@ -155,6 +155,8 @@ static void xj_sync(const uint8_t *d, uint32_t n)
 static uint32_t xj_pmin, xj_pmax;   /* pool words written since the last sync */
 static inline void xj_pooltouch(uint32_t i) { if (i < xj_pmin) xj_pmin = i; if (i + 1u > xj_pmax) xj_pmax = i + 1u; }
 static void xj_poolsync(void) { if (xj_pmax > xj_pmin) xj_sync(xj_d + xj_pmin * 4u, (xj_pmax - xj_pmin) * 4u); xj_pmin = 0xFFFFFFFFu; xj_pmax = 0; }
+static uint8_t *xj_dt_mem;   /* the dispatch table's memory (PSRAM) */
+static void *xj_tp;          /* the translators' work area (PSRAM) */
 static int xj_init(void)
 {
     if (xj_tab) return 1;
@@ -175,7 +177,7 @@ static int xj_init(void)
     xj_nreg = 1; xj_reg[0].d = xj_d; xj_reg[0].n = XJ_CODE; xj_reg[0].pool = XJ_POOL; xj_reg[0].ext = xj_ext; xj_cur = 0;
     if (!xj_ext) xj_ioff = (uintptr_t)xj_i - (uintptr_t)xj_d;
     /* (the table in PSRAM: data, read through the data cache; code space is too precious, 2026-12-03) */
-    if (!xj_ext) { static uint8_t *dt; if (!dt) dt = heap_caps_calloc(XJ_DT, 16, MALLOC_CAP_SPIRAM); xj_dtab = dt; }
+    if (!xj_ext) { if (!xj_dt_mem) xj_dt_mem = heap_caps_calloc(XJ_DT, 16, MALLOC_CAP_SPIRAM); xj_dtab = xj_dt_mem; }
     if (!xj_ext)
         for (int i = 0; i < xj_nextra && xj_nreg < XJ_MAXREG; i++) {
             if (!esp_ptr_in_diram_dram(xj_extra[i]) || !esp_ptr_in_diram_dram(xj_extra[i] + xj_extra_n[i] - 1)) continue;
@@ -195,6 +197,14 @@ static int xj_init(void)
 void t18_xjit_reset(void) { if (xj_tab) xj_flush(); xj_hot = xj_hot_base; }
 uint32_t t18_xjit_hot(void) { return xj_hot; }
 void t18_xjit_free(void) { xj_glf_i = 0; xj_dclear(); xj_dtab = 0; heap_caps_free(xj_tab); if (xj_nreg && xj_reg[0].d != xj_given) heap_caps_free(xj_reg[0].d); xj_tab = 0; xj_d = 0; xj_i = 0; xj_given = 0; xj_nreg = 0; xj_nextra = 0; xj_cur = 0; xj_npsr = 0; xj_nlk = 0; xj_stops[0] = xj_stops[1] = xj_stops[2] = 0; }
+/* the game ended: give back EVERYTHING the translator kept in PSRAM, so the memory is in one piece again for the next
+ * game (a 4 MB colour ROM needs one unbroken 4 MB block - owner 2026-12-05: CANNOT LOAD ROM after a Meets/On game) */
+void t18_xjit_release(void)
+{
+    t18_xjit_free();
+    heap_caps_free(xj_lk); xj_lk = 0; heap_caps_free(xj_ioset); xj_ioset = 0; heap_caps_free(xj_ph); xj_ph = 0;
+    heap_caps_free(xj_dt_mem); xj_dt_mem = 0; heap_caps_free(xj_tp); xj_tp = 0; heap_caps_free(xj_wset); xj_wset = 0;
+}
 static void xj_epi(xe_t *e);
 static void xj_gio_emit(xe_t *e);
 static void xj_region(int r)                             /* start using piece r: its pool, shared routines */
@@ -758,8 +768,8 @@ static int xj_translate1(uint32_t pc, xj_ent *ent)
     int inram = pc - 0xF8000000u < T18_SRAM_SIZE;
     if (!k || (pc & 1u)) return 0;
     /* (2026-12-03) the work area in PSRAM: only used while translating, the internal RAM is for translated code */
-    static xj_tr *tp_;
-    if (!tp_ && !(tp_ = heap_caps_malloc(sizeof *tp_, MALLOC_CAP_SPIRAM))) return 0;
+    if (!xj_tp && !(xj_tp = heap_caps_malloc(sizeof(xj_tr), MALLOC_CAP_SPIRAM))) return 0;
+    xj_tr *tp_ = xj_tp;
 #define t (*tp_)
     memset(&t, 0, sizeof t);
     t.start = pc;
@@ -1329,8 +1339,8 @@ static int xj_translate_arm1(uint32_t pc, xj_ent *ent)
     int inram = pc - 0xF8000000u < T18_SRAM_SIZE;
     if (!k || (pc & 3u)) return 0;
     /* (2026-12-03) the work area in PSRAM: only used while translating, the internal RAM is for translated code */
-    static xj_tr *tp_;
-    if (!tp_ && !(tp_ = heap_caps_malloc(sizeof *tp_, MALLOC_CAP_SPIRAM))) return 0;
+    if (!xj_tp && !(xj_tp = heap_caps_malloc(sizeof(xj_tr), MALLOC_CAP_SPIRAM))) return 0;
+    xj_tr *tp_ = xj_tp;
 #define t (*tp_)
     memset(&t, 0, sizeof t);
     t.start = pc;

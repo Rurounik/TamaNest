@@ -1,3 +1,15 @@
+# TamaNest 1.1.1
+
+## Fixes
+
+- After playing a Tamagotchi On or Meets game, Plus Color, Hexagontchi, iD and iD Lovely Melody could no longer be
+  started ("CANNOT LOAD ROM") until TamaNest was restarted. Those ROMs now load in small pieces, and the On / Meets
+  emulator gives back all of its memory when you leave the game.
+
+<br>
+
+Update from the device (SETTINGS > UPDATE > CHECK ONLINE), from the SD card, or with the installer page.
+
 # TamaNest 1.1.0
 
 ## New

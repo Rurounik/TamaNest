@@ -969,6 +969,13 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# TamaNest
+#
+# default:
+# CONFIG_TAMANEST_BOARD_LCD154 is not set
+# end of TamaNest
+
+#
 # Compiler options
 #
 # CONFIG_COMPILER_OPTIMIZATION_DEBUG is not set

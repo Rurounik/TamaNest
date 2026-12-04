@@ -1069,6 +1069,11 @@ void t18_memo_reset(void)
     if (!mm_ra) { mm_ra = MM_ALLOC(MM_R * 4); mm_rv = MM_ALLOC(MM_R * 4); mm_rn = MM_ALLOC(MM_R); mm_wo = MM_ALLOC(MM_W * 4); mm_wv = MM_ALLOC(MM_W); }
     if (!mm_ra || !mm_rv || !mm_rn || !mm_wo || !mm_wv) t18_memo_pc = 0;
 }
+void t18_memo_release(void)   /* (game end: PSRAM back in one piece) */
+{
+    free(mm_ra); free(mm_rv); free(mm_rn); free(mm_wo); free(mm_wv);
+    mm_ra = mm_rv = 0; mm_rn = 0; mm_wo = 0; mm_wv = 0; mm_valid = mm_want = 0;
+}
 void mm_rlog(uint32_t a, uint32_t n, const uint8_t *m) {
     if (mm_over || a - 0x20000000u < 0x800000u) return;   /* the flash: checked as a whole (t18_flash_gen) */
     {   /* bytes the pass wrote itself before reading them (its stack frames) are no input: not checked (all of them

@@ -139,6 +139,10 @@ static void on_sync(void)
 static void on_reset(int reason) { (void)reason; s_synced = 0; }
 static void host_task(void *p) { (void)p; nimble_port_run(); nimble_port_freertos_deinit(); }
 
+void t18ble_release(void)     /* (game end, Bluetooth already off: the queues' PSRAM back) */
+{
+    heap_caps_free(s_rx); s_rx = NULL; heap_caps_free(s_tx); s_tx = NULL;
+}
 static bool ble_start(void)
 {
     size_t f0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), l0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);

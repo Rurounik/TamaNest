@@ -76,9 +76,17 @@ static const char *TAG = "TamaNest";
 
 /* Hardware keys on the top edge, seen from the screen side: left = A, middle = B, right = C.
  * (The schematic's board drawing is the back view, so its left/right are mirrored.) */
+#if CONFIG_TAMANEST_BOARD_LCD154   /* Waveshare ESP32-S3-Touch-LCD-1.54: BOOT, PWR, PLUS (all pressed = low) */
+#define KEY_A_GPIO 0    /* "BOOT" */
+#define KEY_B_GPIO 5    /* "PWR" */
+#define KEY_C_GPIO 4    /* "PLUS" */
+#define KEY_IDLE_LEVELS { 1, 1, 1 }
+#else
 #define KEY_A_GPIO 0    /* "BOOT" */
 #define KEY_B_GPIO 16   /* "PWR": also the power button, so never use a long hold on B */
 #define KEY_C_GPIO 18   /* "IO18" */
+#define KEY_IDLE_LEVELS { 1, 0, 1 }
+#endif
 #define MENU_HOLD_MS 2000   /* in a game: C held this long = quick menu; C tap then C held = back to the ROM menu */
 #define DOUBLE_TAP_MS 500   /* the tap before the hold must be shorter than this, and the gap too */
 
@@ -117,9 +125,19 @@ static volatile bool s_autotest, s_autotest_noscreen;   /* (TL_AUTOTEST) */
 #define BUZZER_AMPLITUDE 10000   /* 2026-11-18: was 4000, too quiet outdoors */
 #define CODEC_VOLUME     78       /* was 60 */
 static int s_brightness = 40;                     /* screen brightness in percent (10..100) */
+#if CONFIG_TAMANEST_BOARD_LCD154
+#define SAT_MAX 120
+static int s_colour = 120;                        /* (1.54 LCD is paler than the AMOLED: 120% default and maximum, owner 2026-12-05) */
+#else
+#define SAT_MAX 100
 static int s_colour = 80;                         /* game colour strength (saturation) in percent, 50..100 */
+#endif
 static uint16_t *s_col_lut;                       /* RGB565 -> softened RGB565 (PSRAM, 128 KB), NULL = off */
+#if CONFIG_TAMANEST_BOARD_LCD154
+static bool s_lcd_look = false;                   /* (off by default on the 1.54) */
+#else
 static bool s_lcd_look = true;                    /* LCD SHADER setting */
+#endif
 /* DISPLAY: 0 AUTHENTIC (big areas appear row by row, like the real LCD), 1 BALANCED (each finished area
  * at once), 2 SMOOTH (complete screens: after a big area changed, wait until the game is idle again;
  * small things like sprites are shown at once, so busy arcade games stay smooth) */
@@ -659,7 +677,7 @@ static void vlcd_present(void)
 {
     /* with LCD LOOK / COLOUR on, the menu goes through the same colour tables as the games */
     uint16_t pal[XPAL_END], grid[XPAL_END];
-    const bool fx = (s_colour < 100 || s_lcd_look) && s_col_lut && s_grid_lut;
+    const bool fx = (s_colour != 100 || s_lcd_look) && s_col_lut && s_grid_lut;
     for (int i = 0; i < 4; i++) {
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && s_lcd_look ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
@@ -744,7 +762,7 @@ static void panel_fill_black(int x0, int y0, int x1, int y1)   /* [x0,x1) x [y0,
  * LCD LOOK: like a backlit colour LCD: black glows a little (cool dark grey), white is a touch dimmer and
  * warmer, and a faint darker line between the pixels (the LCD's pixel grid; s_grid_lut).
  * Two lookup tables of all 65536 colours, rebuilt when a setting changes. */
-static inline bool colour_fx_on(void) { return s_colour < 100 || s_lcd_look; }
+static inline bool colour_fx_on(void) { return s_colour != 100 || s_lcd_look; }
 
 static void colour_lut_build(void)
 {
@@ -761,8 +779,13 @@ static void colour_lut_build(void)
         int gv[3];
         for (int i = 0; i < 3; i++) {
             v[i] = y + (v[i] - y) * k / 100;
+            if (v[i] < 0) v[i] = 0; else if (v[i] > 255) v[i] = 255;   /* (above 100% on the 1.54) */
             if (s_lcd_look) v[i] = lo[i] + v[i] * (hi[i] - lo[i]) / 255;
+#if CONFIG_TAMANEST_BOARD_LCD154
+            gv[i] = v[i];                       /* (1.54-inch board: no LCD grid - halving the picture would smear its thin lines) */
+#else
             gv[i] = s_lcd_look ? v[i] * (s_size_q == 12 ? 13 : 15) / 16 : v[i];   /* the gap between LCD pixels: a little darker (softer at the larger sizes, where pixels are 3 or 4 wide) */
+#endif   /* the gap between LCD pixels: a little darker (softer at the larger sizes, where pixels are 3 or 4 wide) */
         }
         s_col_lut[c] = (uint16_t)(((v[0] * 31 + 127) / 255) << 11 | ((v[1] * 63 + 127) / 255) << 5 | ((v[2] * 31 + 127) / 255));
         s_grid_lut[c] = (uint16_t)(((gv[0] * 31 + 127) / 255) << 11 | ((gv[1] * 63 + 127) / 255) << 5 | ((gv[2] * 31 + 127) / 255));
@@ -1329,7 +1352,7 @@ static inline bool bezel_at(int u, int v)         /* shell colour up to the scre
 static void bezel_rect(int x0, int y0, int x1, int y1)    /* render [x0,x1)x[y0,y1) of the bezel band */
 {
     uint16_t c = s_bezel_col;
-    if ((s_colour < 100 || s_lcd_look) && s_col_lut) c = s_col_lut[c];
+    if ((s_colour != 100 || s_lcd_look) && s_col_lut) c = s_col_lut[c];
     c = (uint16_t)((c >> 8) | (c << 8));
     const int rows = (STRIP_BYTES / 2 / (x1 - x0)) & ~1;
     for (int ys = y0; ys < y1; ys += rows) {     /* in strips that fit the DMA buffer */
@@ -1664,7 +1687,7 @@ static void keys_init(void)
      * holding B, so a B still held at this moment was learned as "resting" and B then read as held whenever it was
      * NOT pressed: the level editors kept counting up, and B's wake-up level was wrong (no light sleep). Owner
      * 2026-11-25. The measurement stays as a log hint only. */
-    static const int IDLE[3] = { 1, 0, 1 };
+    static const int IDLE[3] = KEY_IDLE_LEVELS;
     int held = 0;
     for (int k = 0; k < 3; k++) {
         int ones = 0;
@@ -1772,6 +1795,14 @@ static uint8_t keys_poll(void)
     for (int k = 0; k < 3; k++)
         if (gpio_get_level(s_key_gpio[k]) != s_key_idle[k]) raw |= (uint8_t)(1 << k);
     if (s_flip) raw = (uint8_t)((raw & 2) | ((raw & 1) << 2) | ((raw & 4) >> 2));   /* buttons at the bottom: still A B C left to right */
+#if CONFIG_TAMANEST_BOARD_LCD154
+    if (raw != raw_prev) {                         /* TEMP diagnostics for the 1.54 port (2026-12-04) */
+        extern volatile uint32_t g_vp_draws, g_vp_dones, g_vp_notifies;
+        ESP_LOGI(TAG, "KEYS154 raw %d%d%d (GPIO0=%d GPIO5=%d GPIO4=%d) | screen draws %lu done %lu notified %lu",
+                 raw & 1, (raw >> 1) & 1, (raw >> 2) & 1, gpio_get_level(0), gpio_get_level(5), gpio_get_level(4),
+                 (unsigned long)g_vp_draws, (unsigned long)g_vp_dones, (unsigned long)g_vp_notifies);
+    }
+#endif
     s_raw_hist = (s_raw_hist << 3) | raw;          /* last readings, 3 bits each (developer diagnostics) */
     s_keys_prev = s_keys;
     s_keys = (uint8_t)((s_keys & ~(raw ^ raw_prev)) | (raw & raw_prev));   /* change only when 2 reads agree */
@@ -2643,21 +2674,30 @@ static uint8_t *load_rom_storage(const char *filepath, const char *filename, siz
     *out_is_mmap = false;
 
     if (rom_size <= 4 * 1024 * 1024) {
+        /* 2026-12-05: read into 64 KB PSRAM blocks (like the 8 MB ROM store's overflow), not one 4 MB block: after other
+         * features had used and freed memory, one unbroken 4 MB block was sometimes not left ("CANNOT LOAD ROM" after a
+         * Meets/On game). The emulator reads the ROM per 64 KB block anyway (rom_apply_map). */
         FILE *f = fopen(filepath, "rb");
         if (!f) return NULL;
-        uint8_t *buf = heap_caps_calloc(1, rom_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!buf) { fclose(f); return NULL; }
+        rom_ram_free();
         size_t off = 0;
-        while (off < rom_size) {
-            size_t n = fread(buf + off, 1, (rom_size - off) < CHUNK ? (rom_size - off) : CHUNK, f);
+        for (uint32_t b = 0; off < rom_size; b++) {
+            const size_t want = (rom_size - off) < CHUNK ? (rom_size - off) : CHUNK;
+            uint8_t *blk = heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!blk) { fclose(f); rom_ram_free(); return NULL; }
+            s_rom_ram[b] = blk;
+            size_t n = fread(blk, 1, want, f);
+            if (n < CHUNK) memset(blk + n, 0xFF, CHUNK - n);
             if (n == 0) break;
             off += n;
             int pct = (int)(off * 100 / rom_size);
             if (pct / 2 != last_pct / 2) { last_pct = pct; draw_loading(pct); }
         }
         fclose(f);
+        for (int b = 0; b < 128; b++) s_rom_map[b] = 0xFF;
+        s_rom_in_store = true;                     /* (freed with rom_ram_free at game end) */
         *out_is_mmap = false;
-        return buf;
+        return s_rom_ram[0];
     }
 
     return rom_store_load(filepath, filename, rom_size) ? (uint8_t *)s_rs_base : NULL;
@@ -3821,7 +3861,8 @@ static bool game_start(const char *filename)
 
     uint8_t *rom_ptr = load_rom_storage(path, filename, s_emu->dev.rom_size, &s_rom_is_mmap);
     if (!rom_ptr) {
-        ESP_LOGE(TAG, "Failed to load ROM: %s", path);
+        ESP_LOGE(TAG, "Failed to load ROM: %s (PSRAM free %u KB, largest block %u KB)", path, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         s_emu = NULL;
         show_error("CANNOT LOAD ROM", s_loading_name);
         return false;
@@ -3893,6 +3934,7 @@ static bool game_start(const char *filename)
             memset(s_emu, 0, sizeof(Emu));
             rom_profile(filename, &s_emu->dev);
             tc_init(s_emu, rom_ptr, s_gram, s_ovl_pool, OVL_SLOTS);
+            rom_apply_map(s_emu);
             save_load(filename, s_emu);
         }
 #endif
@@ -3984,8 +4026,12 @@ static void game_stop(void)
 #endif
         t18ble_stop_now();
         t18rec_write();
+        heap_caps_free(s_t18rec); s_t18rec = NULL; heap_caps_free(s_t18recb); s_t18recb = NULL;   /* (PSRAM back in one piece) */
         t18g_close();
-        { extern int t18_xjit_on; void t18_xjit_free(void); t18_xjit_on = 0; t18_xjit_free(); t18_extra_cache_free(); }   /* s_emu_buf is the colour core's again */
+        { extern int t18_xjit_on; void t18_xjit_release(void), t18_memo_release(void); t18_xjit_on = 0; t18_xjit_release(); t18_extra_cache_free(); t18_memo_release(); }   /* s_emu_buf is the colour core's again */
+        t18ble_release();
+        ESP_LOGI(TAG, "Meets/On ended: PSRAM free %u KB, largest block %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         s_t18 = false; s_t18_scr_on = false;
         if (s_rom_in_store) { s_rom_in_store = false; rom_ram_free(); }
         if (s_bt_lent) {                           /* (MyMeets: the colour core's block was not given back during the game) */
@@ -4774,7 +4820,7 @@ static void brightness_load_apply(void)
         int32_t v;
         if (nvs_get_i32(nvs, "bright", &v) == ESP_OK && v >= 10 && v <= 100) s_brightness = (int)v;
         if (nvs_get_i32(nvs, "sound", &v) == ESP_OK && v >= 0 && v <= 100) s_sound = (int)v;
-        if (nvs_get_i32(nvs, "colour", &v) == ESP_OK && v >= 50 && v <= 100) s_colour = (int)v;
+        if (nvs_get_i32(nvs, "colour", &v) == ESP_OK && v >= 50 && v <= SAT_MAX) s_colour = (int)v;
         if (nvs_get_i32(nvs, "lcdlook", &v) == ESP_OK) s_lcd_look = v != 0;
         if (nvs_get_i32(nvs, "flip", &v) == ESP_OK) s_flip = v != 0;
         if (nvs_get_i32(nvs, "drawmode", &v) == ESP_OK && v >= 0 && v <= 2) s_draw_mode = (int)v;
@@ -5074,8 +5120,13 @@ static void sat_slider_draw(int k, int n, int val)
 }
 static void saturation_edit(bool in_game)
 {
+#if CONFIG_TAMANEST_BOARD_LCD154
+    static const int ST[] = { 70, 80, 90, 100, 110, 120 };   /* (1.54 LCD: up to 120%) */
+    const int n = 6;
+#else
     static const int ST[] = { 50, 60, 70, 80, 90, 100 };
     const int n = 6;
+#endif
     bool live = in_game && s_size_q == 12 && s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
     if (!live) {
         if (level_edit(IC_SATUR " SATURATION", ST, n, s_colour, sat_apply) >= 0) save_flag("colour", s_colour);
@@ -6145,6 +6196,11 @@ static bool update_file_version(char *ver, size_t n)   /* version of the update 
     fclose(f);
     const esp_app_desc_t *d = (const esp_app_desc_t *)(hdr + 32);           /* after the image + first segment header */
     if (!ok || d->magic_word != ESP_APP_DESC_MAGIC_WORD) return false;
+    /* 2026-12-04: TamaNest for another board (the 1.54-inch LCD build is "tamanest_lcd154") is not an update for this one */
+    if (strncmp(d->project_name, esp_app_get_description()->project_name, sizeof d->project_name)) {
+        ESP_LOGW(TAG, "Update file is TamaNest for another board (%.31s) - ignored", d->project_name);
+        return false;
+    }
     snprintf(ver, n, "%.31s", d->version);
     return true;
 }
@@ -6320,7 +6376,12 @@ static void update_install(const char *now, const char *file)
  * an on-screen keyboard: touch, or A/B/C) or given in SD:/wifi.txt (lines ssid=..., password=..., update_url=...),
  * which is read each time the UPDATE screen opens. The update site is a folder with manifest.json (its "version")
  * and firmware/tamanest.bin - the GitHub Pages copy of web/ made by web/make_release.sh. */
-#define UPDATE_URL_DEFAULT "https://waviegotchi.github.io/TamaNest"   /* GitHub Pages of github.com/WavieGotchi/TamaNest (web/) */
+#if CONFIG_TAMANEST_BOARD_LCD154
+#define UPDATE_URL_DEFAULT "https://waviegotchi.github.io/TamaNest/lcd154"   /* (not published yet: "no answer") */
+#else
+#define UPDATE_URL_DEFAULT "https://waviegotchi.github.io/TamaNest"
+#endif
+#define UPDATE_URL_DEFAULT_UNUSED   /* GitHub Pages of github.com/WavieGotchi/TamaNest (web/) */
 static char s_wifi_ssid[33], s_wifi_pass[65], s_upd_url[128];
 static void wifi_creds_load(void)
 {
@@ -6492,6 +6553,9 @@ static void net_ui_end(void)
 static lv_indev_t *s_touch;
 static void touch_enable(bool on)
 {
+#if CONFIG_TAMANEST_BOARD_LCD154
+    (void)on; return;                              /* (1.54: touch chip stays in reset, keys only) */
+#endif
     if (on) { gpio_set_level(BSP_LCD_TOUCH_RST, 1); vTaskDelay(pdMS_TO_TICKS(120)); }   /* chip starts up */
     bsp_display_lock(-1);
     s_touch = bsp_display_get_input_dev();
@@ -6502,6 +6566,10 @@ static void touch_enable(bool on)
 }
 static bool touch_point(int *vx, int *vy)          /* pressed? and where, in virtual LCD pixels */
 {
+#if CONFIG_TAMANEST_BOARD_LCD154
+    (void)vx; (void)vy;                            /* 1.54-inch board: keys only (the keyboard's keys are smaller than a */
+    return false;                                  /* fingertip there; phone setup is the easy way) - owner 2026-12-04 */
+#endif
     if (!s_touch) return false;
     lv_point_t p;
     bsp_display_lock(-1);
@@ -6558,7 +6626,11 @@ static void kb_draw(const char *title, const char *prompt, const char *text, int
     snprintf(shown, sizeof shown, "%s_", text + first);
     if (s_kb_secret && !s_kb_show)                 /* hidden: only the last character shows */
         for (int i = 0; i < len - first - 1; i++) shown[i] = '*';
+#if CONFIG_TAMANEST_BOARD_LCD154
+    if (!len) vlcd_text_small(10, 45, "A MOVE  B TYPE  C DELETE", 1, false);
+#else
     if (!len) vlcd_text_small(10, 45, "TAP, OR A MOVE  B TYPE", 1, false);
+#endif
     else vlcd_text(8, 44, shown, 2);
     const int page = mode == 0 ? (shift ? 1 : 0) : mode;
     for (int k = 0; k < KB_N; k++) {
@@ -7767,6 +7839,7 @@ static void save_selftest(int idx)
     int saved_hle = tc_hle_mode; tc_hle_mode = 0;            /* fully deterministic for the comparison */
     memset(s_gram, 0, SAVE_GRAM_BYTES); memset(s_ovl_pool, 0, SAVE_POOL_BYTES);
     tc_init(s_emu, rom, s_gram, s_ovl_pool, OVL_SLOTS);
+    rom_apply_map(s_emu);
     run_to(8000000);
     snap_capture();
     bool wrote = save_write_snap("selftest.bin");
@@ -7777,6 +7850,7 @@ static void save_selftest(int idx)
     memset(s_emu, 0, sizeof(Emu)); tc_profile_plus_color(&s_emu->dev);
     memset(s_gram, 0, SAVE_GRAM_BYTES); memset(s_ovl_pool, 0, SAVE_POOL_BYTES);
     tc_init(s_emu, rom, s_gram, s_ovl_pool, OVL_SLOTS);
+    rom_apply_map(s_emu);
     bool loaded = save_load("selftest.bin", s_emu);
     run_to(c0 + 2000000);
     uint32_t b = state_fp();
@@ -8194,6 +8268,9 @@ static void run_t18_bench(void)
 
 void app_main(void)
 {
+#if CONFIG_TAMANEST_BOARD_LCD154
+    bsp_power_latch(true);                         /* first: on battery the board stays on only while this is high */
+#endif
     /* the audio library logs every speaker wake (info) and a harmless "channel not enabled yet" error when it
      * stops an already stopped I2S channel before starting it */
     esp_log_level_set("i2s_common", ESP_LOG_NONE);
@@ -8238,7 +8315,11 @@ void app_main(void)
         i2c_master_dev_handle_t d;
         i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x40, .scl_speed_hz = 100000 };
         int ok_adc = 0, ok_imu = 0;
+#if CONFIG_TAMANEST_BOARD_LCD154
+        if (0) {                                         /* (the 1.54-inch board has no ES7210: leave 0x40 alone) */
+#else
         if (bus && i2c_master_bus_add_device(bus, &cfg, &d) == ESP_OK) {
+#endif
             static const uint8_t seq[][2] = { {0x47, 0xff}, {0x48, 0xff}, {0x49, 0xff}, {0x4A, 0xff}, {0x4B, 0xff}, {0x4C, 0xff},
                                               {0x40, 0xc0}, {0x01, 0x7f}, {0x06, 0x07} };
             ok_adc = 1;
