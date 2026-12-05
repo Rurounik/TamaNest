@@ -9,7 +9,7 @@
   - no clock chip of its own, so the clock stops while it is switched off: TamaNest remembers the time and asks at
     the next start whether to continue from it, set it from the internet or by hand;
   - the clock and battery sit in the screen's corners (the LCD 1.54's screen has square corners);
-  - SATURATION up to 120 % (default 110 %), LCD SHADER off by default.
+  - SATURATION up to 120 % (default 110 %), LCD SHADER off by default;
   - hold the middle key (PWR) for 5 seconds to save and switch off (it goes off when you let go).
 - The installer checks the device before installing and warns you if you picked the other board's version.
 - SETTINGS > UPDATE shows which board TamaNest was built for.
