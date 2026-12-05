@@ -35,7 +35,9 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
 
 - **Rurounik** (TamaNest contribution of 2026-12-03, GNU GPL version 3): the design of the MyMeets Bluetooth bridge
   (a NimBLE peripheral "TMGC_meets", followed in TamaNest's own `main/t18_ble.c`), the button queue for Meets/On, the
-  radio-module delay loops and the location of the flash byte loop that TamaNest runs natively (`t18cpu.c`).
+  radio-module delay loops and the location of the flash byte loop that TamaNest runs natively (`t18cpu.c`), and for
+  the Waveshare ESP32-S3-LCD-1.54: the pin map (checked against Waveshare's examples) and keeping the LCD's pins
+  set up during light sleep (`bsp/esp32_s3_touch_lcd_1_54`).
 
 ## Fonts
 
@@ -46,6 +48,8 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
 ## Other components
 
 - **Board support** for the Waveshare ESP32-S3-Touch-AMOLED-2.16, Waveshare, Apache License 2.0 (`bsp/`, with changes listed in `bsp/README.md`).
+- **Board support** for the Waveshare ESP32-S3-LCD-1.54 (`bsp/esp32_s3_touch_lcd_1_54`): written for TamaNest, Apache
+  License 2.0, with pins and panel set-up from Waveshare's examples (github.com/waveshareteam/ESP32-S3-Touch-LCD-1.54).
 - **ESP-IDF**, **esp_tinyusb**, **esp_lvgl_adapter** and other Espressif components, Apache License 2.0.
 - **LVGL**, MIT License, including Project Nayuki's **QR Code generator** library (MIT License), used for the QR
   codes on the Wi-Fi screens.

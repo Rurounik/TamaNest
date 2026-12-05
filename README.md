@@ -2,7 +2,8 @@
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
-A colour Tamagotchi emulator for the **Waveshare ESP32-S3-Touch-AMOLED-2.16**, built on the emulators by **maragotchi**
+A colour Tamagotchi emulator for the **Waveshare ESP32-S3-Touch-AMOLED-2.16** and the **Waveshare ESP32-S3-LCD-1.54**,
+built on the emulators by **maragotchi**
 ([TamaEmu](https://github.com/maragotchi/tamaemu)) and **mameise** ([Paramix Studio](https://github.com/mameise/Paramix-Studio)).
 
 TamaNest runs the original firmware dumped from toys you own, so your pet grows, plays and keeps time much like the
@@ -41,12 +42,13 @@ English and Japanese dumps both work. Special editions are recognised automatica
 > be slow in busy scenes (TamaNest shows a note the first time). Please open an issue or a request on
 > https://github.com/WavieGotchi/TamaNest so it can be added.
 
-> **Other devices:** TamaNest currently runs on the Waveshare ESP32-S3-Touch-AMOLED-2.16 only. If you would like
-> support for another ESP32-S3 device, please open a request (issue) on https://github.com/WavieGotchi/TamaNest.
+> **Other devices:** TamaNest runs on the Waveshare ESP32-S3-Touch-AMOLED-2.16 and the Waveshare ESP32-S3-LCD-1.54.
+> If you would like support for another ESP32-S3 device, please open a request (issue) on
+> https://github.com/WavieGotchi/TamaNest.
 
 ## What you need
 
-- A Waveshare ESP32-S3-Touch-AMOLED-2.16 (with its battery).
+- A Waveshare ESP32-S3-Touch-AMOLED-2.16 or a Waveshare ESP32-S3-LCD-1.54 (with its battery).
 - A microSD card, **8–32 GB, formatted FAT32** ("MS-DOS (FAT)" on a Mac). Bigger cards come as exFAT and are not read.
 - The ROM files of your own toys (`.bin`). TamaNest does not include any ROMs.
 
@@ -54,10 +56,25 @@ English and Japanese dumps both work. Special editions are recognised automatica
 
 1. Open the TamaNest installer page, https://waviegotchi.github.io/TamaNest, in **Chrome or Edge** on a computer, or in
    **Chrome on an Android phone or tablet** (connected with a USB-C cable or adapter).
-2. Connect your device with a USB-C data cable and press **INSTALL / UPDATE**.
+2. Connect your device with a USB-C data cable and press **INSTALL / UPDATE** under your board. The installer
+   checks the device first and warns you if you picked the other board's version.
 3. First install: select the erase.
 
 Later updates: do NOT select erase — settings, saves, and your ROMs will not be erased.
+
+## The LCD 1.54
+
+Everything works the same on both boards, with a few differences on the smaller LCD 1.54:
+
+- **Screen:** 240 x 240 pixels, so the game is drawn at 1.5 screen pixels per game pixel with softened edges (the
+  AMOLED 2.16 shows each game pixel as a crisp 3 x 3 block). SIZE offers NORMAL, LARGE and FULL.
+- **Typing:** Wi-Fi passwords are typed with the buttons, or use SET UP WITH A PHONE.
+- **Clock:** the board has no clock chip with its own battery, so the clock stops while it is switched off. TamaNest
+  remembers the time it was switched off and asks at the next start: CONTINUE FROM that time, SET FROM INTERNET (a few
+  seconds) or set it BY HAND.
+- **Colours:** SATURATION goes up to 120 % (default 110 %) and the LCD SHADER is off by default.
+- **Power:** hold the middle key (PWR) for 5 seconds: TamaNest saves the game and switches off when you let go.
+  Press the middle key to switch on. (On USB power the board stays on.)
 
 ## SD card
 
@@ -108,15 +125,17 @@ you prefer the buttons at the bottom).
 | **Date and time** | Set it by hand, or once from the internet with your time zone. It is never changed automatically. |
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download and delete files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
-| **Battery friendly** | The device sleeps while the ROM sleeps (about 0.7 % per hour for the colour toys; the On and Meets sleep too, in short naps between bursts of game time); the TamaNest menus sleep after 1 minute of inactivity. |
-| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen, set it up from your phone with SET UP WITH A PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
+| **Battery friendly** | The device sleeps while the ROM sleeps (about 0.7 % per hour for the colour toys on the AMOLED 2.16; the On and Meets sleep too, in short naps between bursts of game time); the TamaNest menus sleep after 1 minute of inactivity. |
+| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen (AMOLED 2.16) or with the buttons, set it up from your phone with SET UP WITH A PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
 | **Safe updates** | Updates must be signed by TamaNest, so a changed or unofficial file is refused. A new version that fails to start falls back to the previous one automatically. |
 
 ## If something goes wrong
 
 TamaNest cannot permanently damage your device: the ESP32-S3's built-in installer mode is always available.
 
-- **Frozen?** Hold the middle key (PWR) for a few seconds to switch off, then press/hold it to switch on.
+- **Frozen?** AMOLED 2.16: hold the middle key (PWR) for a few seconds to switch off, then press/hold it to switch on.
+  LCD 1.54: hold the middle key for 5 seconds and let go; if nothing happens, unplug the USB cable and the battery for
+  a moment, then switch on with the middle key.
 - **Will not start / reinstall:** hold the **BOOT key** (left key when the buttons are on top) while plugging the device into a computer (or Android
   phone/tablet), open the installer page in Chrome (or Edge) and press INSTALL. Reinstalling does not touch the SD card (settings, saves, ROMs).
 - **A game crashed:** TamaNest does not save a ROM that stopped working; your last good save is kept (and the copy
@@ -137,12 +156,13 @@ TamaNest is free software under the **GNU GPL-3.0**.
   with a generated threaded interpreter and native graphics routines.
 - Meets/On core: the T18 core of **Paramix Studio** (T18Emu) by mameise (GPL-3.0), with TamaNest's translator to
   ESP32 code and native routines.
-- Thanks to **Rurounik** for the MyMeets Bluetooth design, the button queue idea and several Meets/On speed-up ideas
-  (from their port to the Waveshare ESP32-S3-Touch-LCD-1.54).
+- Thanks to **Rurounik** for the MyMeets Bluetooth design, the button queue idea, several Meets/On speed-up ideas and
+  findings for the LCD 1.54 (from their own port to that board).
 - Fonts: **Press Start 2P** (CodeMan38) and **Silkscreen** (Jason Kottke), SIL Open Font License 1.1.
 - Installer: **ESP Web Tools** (Apache-2.0), and Google's **web-serial-polyfill** (Apache-2.0) for Android.
   USB drive: Espressif **esp_tinyusb**.
-- Board support: Waveshare / Espressif ESP-IDF.
+- Board support: Waveshare / Espressif ESP-IDF (the LCD 1.54 board support is TamaNest's own, with pins and panel
+  set-up from Waveshare's examples).
 
 See NOTICE.md for all credits and the additional licence terms (keep the credits and the About screen, mark
 modified versions, do not use the TamaNest name for them).

@@ -1,3 +1,34 @@
+# TamaNest 1.1.2
+
+## New
+
+- **Waveshare ESP32-S3-LCD-1.54 support.** TamaNest now also runs on the smaller 1.54" board. On the installer
+  page, press INSTALL / UPDATE under your board. Differences on the LCD 1.54:
+  - the game is drawn at 1.5 screen pixels per game pixel with softened edges (SIZE: NORMAL, LARGE, FULL);
+  - type Wi-Fi passwords with the buttons, or use SET UP WITH A PHONE;
+  - no clock chip of its own, so the clock stops while it is switched off: TamaNest remembers the time and asks at
+    the next start whether to continue from it, set it from the internet or by hand;
+  - the clock and battery sit in the screen's corners (the LCD 1.54's screen has square corners);
+  - SATURATION up to 120 % (default 110 %), LCD SHADER off by default.
+  - hold the middle key (PWR) for 5 seconds to save and switch off (it goes off when you let go).
+- The installer checks the device before installing and warns you if you picked the other board's version.
+- SETTINGS > UPDATE shows which board TamaNest was built for.
+- **Tamagotchi On and Meets save much faster.** The first-start PLEASE WAIT, egg hatching and other saves now take
+  a few seconds instead of over 20 (faster than the real toy).
+
+## Fixes
+
+- The Tamagotchi On no longer shows the "not tested yet" note when you start it.
+- The installer no longer crashes Chrome when an install is stopped.
+- The first notes of the Tamagotchi On / Meets start-up melody are no longer skipped.
+
+Thanks to **Rurounik** for findings from their own LCD 1.54 port.
+
+<br>
+
+Update from the device (SETTINGS > UPDATE > CHECK ONLINE), from the SD card, or with the installer page. Updates only
+install the version for your board.
+
 # TamaNest 1.1.1
 
 ## Fixes

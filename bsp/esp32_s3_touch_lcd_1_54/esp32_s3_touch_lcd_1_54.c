@@ -195,17 +195,14 @@ static void *s_user_ctx;
 static struct esp_lcd_panel_io_t s_vio;
 static struct esp_lcd_panel_t s_vpanel;
 static bool s_flipped;
-volatile uint32_t g_vp_draws, g_vp_dones, g_vp_notifies;   /* (diagnostics, 2026-12-04) */
 
 static bool IRAM_ATTR real_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ed, void *ctx)
 {
     BaseType_t hp = pdFALSE;
     bool r = false;
-    g_vp_dones++;
     xSemaphoreGiveFromISR(s_free, &hp);
     if (__atomic_sub_fetch(&s_pending, 1, __ATOMIC_SEQ_CST) == 0 && s_notify) {
         s_notify = false;
-        g_vp_notifies++;
         if (s_user_cb) r = s_user_cb(&s_vio, ed, s_user_ctx);
     }
     return r || hp == pdTRUE;
@@ -229,7 +226,6 @@ static esp_err_t vp_draw(esp_lcd_panel_t *p, int x0, int y0, int x1, int y1, con
     if (y1 > VW) y1 = VW;
     if (x0 >= x1 || y0 >= y1) return ESP_OK;
     xSemaphoreTake(s_draw_mtx, portMAX_DELAY);
-    g_vp_draws++;
     const uint16_t *src = data;
     const int w = x1 - x0;
     for (int y = y0; y < y1; y++) memcpy(s_shadow + y * VW + x0, src + (y - y0) * w, (size_t)w * 2);

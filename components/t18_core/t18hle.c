@@ -425,9 +425,12 @@ HLE_COLD int t18_hle_find(void)
         { void t18_leaf_find(void); t18_leaf_find(); }   /* TamaNest: the polling routines (t18cpu.c) */
 #ifdef T18_XJIT
         { void t18_spi_find(void); t18_spi_find(); }     /* TamaNest: the flash byte loop (t18cpu.c) */
-        { void t18_sx_find(void); t18_sx_find(); }
-        { void t18_mc_find(void); t18_mc_find(); }       /* TamaNest: the byte copy (t18cpu.c) */       /* TamaNest: the flash send-and-receive loop (t18cpu.c) */
+        { void t18_sx_find(void); t18_sx_find(); }       /* TamaNest: the flash send-and-receive loop (t18cpu.c) */
+        { void t18_mc_find(void); t18_mc_find(); }       /* TamaNest: the byte copy (t18cpu.c) */
         { void t18_dl_find(void); t18_dl_find(); }       /* TamaNest: the Bluetooth module's delay loops (t18cpu.c) */
+#endif
+#ifdef T18_THUMB_FAST
+        { void t18_fp_find(void); t18_fp_find(); }       /* TamaNest: the flash driver's program call (t18cpu.c) */
 #endif
 #endif
         return 1;
