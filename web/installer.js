@@ -113,11 +113,38 @@ const FILTERS = [{ usbVendorId: 0x303a }];
  * normal route - there the system's own serial driver owns the port, so WebUSB could not use it anyway.
  * "?usb" in the address forces the WebUSB route (link "Try alternate USB mode" under the install button). */
 const PLAT = ((navigator.userAgentData && navigator.userAgentData.platform) || "") + " " + (navigator.platform || "");
+/* Windows, macOS and ChromeOS computers: their own serial driver always owns the board, so the WebUSB route can never
+ * claim it ("Unable to claim interface", reported 2026-12-05 by a Windows user who tried alternate USB mode). There
+ * the "?usb" switch is ignored and the link is hidden; Web Serial is the only route that works. */
+const COMPUTER = /Win|Mac|CrOS|Chrome OS/i.test(PLAT) && !/Android/i.test(navigator.userAgent);
 const ANDROID = /Android/i.test(navigator.userAgent) || /Android/i.test(PLAT) ||
                 (/Linux/i.test(PLAT) && /arm|aarch64/i.test(navigator.platform || "")) ||
-                new URLSearchParams(location.search).has("usb");
+                (!COMPUTER && new URLSearchParams(location.search).has("usb"));
+if (COMPUTER) {
+  const hide = () => document.querySelectorAll(".usbmode").forEach((e) => { e.style.display = "none"; });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", hide); else hide();
+}
+/* If the WebUSB route still cannot take the device (another app or browser tab is using it), say what to do instead
+ * of the browser's raw "claimInterface" error (ESP Web Tools shows it as "Error setting up device: ..."). */
+function friendlyOpen(port) {
+  const open = port.open.bind(port);
+  port.open = async (o) => {
+    try { return await open(o); }
+    catch (e) {
+      if (/claimInterface|claim interface|Access denied/i.test(String(e && e.message))) {
+        const err = new Error("the device is busy. Close other apps or browser tabs that may be using it, unplug it " +
+                              "and plug it in again, then try once more. On a computer, use the normal install " +
+                              "button (without alternate USB mode).");
+        err.name = "";                             /* shown as "Error setting up device: the device is busy..." */
+        throw err;
+      }
+      throw e;
+    }
+  };
+  return port;
+}
 if (ANDROID && navigator.usb) {
-  const requestUsbPort = (opts) => usbSerial.requestPort({ ...(opts || {}), filters: FILTERS });
+  const requestUsbPort = async (opts) => friendlyOpen(await usbSerial.requestPort({ ...(opts || {}), filters: FILTERS }));
   if (navigator.serial) navigator.serial.requestPort = requestUsbPort;
   else Object.defineProperty(navigator, "serial", { value: { requestPort: requestUsbPort }, configurable: true });
 } else if (navigator.serial && navigator.serial.requestPort) {
