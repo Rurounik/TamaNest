@@ -3,6 +3,9 @@
 # webhook address (Discord: channel settings > Integrations > Webhooks > Copy Webhook URL; without "/github" at the
 # end). Without the secret the job does nothing.
 # To post an existing release again (e.g. to try it): Actions > "Release notes to Discord" > Run workflow, give the tag.
+# Optional: repository VARIABLE DISCORD_UPDATE_ROLE_ID = the Discord role to mention (e.g. "Update Alerts"; Discord:
+# Developer Mode on, right-click the role > Copy Role ID). Published releases mention it; a manual run only when
+# "Mention the role" is ticked.
 name: Release notes to Discord
 
 on:
@@ -13,6 +16,10 @@ on:
       tag:
         description: "Release to post (e.g. v1.1.2 or 1.1.2)"
         required: true
+      ping:
+        description: "Mention the update role"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +34,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          ROLE: ${{ vars.DISCORD_UPDATE_ROLE_ID }}
+          PING: ${{ github.event_name == 'release' || inputs.ping }}
         run: |
           if [ -z "$WEBHOOK" ]; then echo "No DISCORD_RELEASE_WEBHOOK secret - nothing posted"; exit 0; fi
           python3 - <<'EOF'
@@ -70,7 +79,12 @@ jobs:
               text = text[:3900].rsplit("\n", 1)[0] + f"\n\n[Read the full release notes]({url})"
 
           payload = {"embeds": [{"title": rel.get("name") or rel["tag_name"], "url": url,
-                                 "description": text, "color": 0xA8D47C}]}
+                                 "description": text, "color": 0xA8D47C}],
+                     "allowed_mentions": {"parse": []}}                  # never @everyone / other roles by accident
+          role = re.sub(r"\D", "", os.environ.get("ROLE", ""))
+          if role and os.environ.get("PING") == "true":
+              payload["content"] = f"<@&{role}> TamaNest {rel['tag_name']} is out!"
+              payload["allowed_mentions"] = {"roles": [role]}
           req = urllib.request.Request(os.environ["WEBHOOK"], data=json.dumps(payload).encode(),
                                        headers={"Content-Type": "application/json", "User-Agent": "TamaNest-release-notes"})
           with urllib.request.urlopen(req) as r:
