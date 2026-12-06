@@ -37,6 +37,19 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 English and Japanese dumps both work. Special editions are recognised automatically when they are known.
 
+### Classic toys (CLASSIC TMGC)
+
+| Toy | Notes |
+|---|---|
+| Tamagotchi P1, P1 (Japan), P2 | |
+| Tamagotchi Angel, Morino, Umino, Genjintchi | Press A and C together for the toy's fourth input |
+| Tamagotchi Mothra | |
+| Digimon V1 (English and Japanese), V2, V3, V4 | |
+
+Put the ROM files (12 or 16 KB `.bin`) in `roms/` like the others; TamaNest recognises these exact dumps and lists
+them under CLASSIC TMGC in the main menu. Their clock follows the device's clock: set it once on the toy's own clock
+screen and it jumps to the right time. Saves work as for the colour toys (no status bars, EZTOOLS, DLC or export).
+
 > **Untested versions:** a firmware version that has not been tested and optimised yet will run, but it is likely to
 > be slow in busy scenes (TamaNest shows a note the first time). Please open an issue or a request on
 > https://github.com/WavieGotchi/TamaNest so it can be added.
@@ -79,12 +92,13 @@ Everything works the same on both boards, with a few differences on the smaller 
 
 ```
 roms/          your ROMs (.bin), loose or in folders (TamaNest can sort them into one folder per toy:
-               COLOR, ID, IDL, PS, 4U, 4UPLUS, ON)
+               COLOR, ID, IDL, PS, 4U, 4UPLUS, ON, CLASSIC)
 saves/         TamaNest saves (one per game, plus safety copies;
                saves/backups/ keeps each game's save from the start of the last 7 days)
 dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS, ON
 exports/       exported saves (quick menu > EXPORT SAVE)
 screenshots/   screenshots (quick menu > SCREENSHOT IN 3S)
+skins/         your own pictures for a game's shell and classic screens (see Skins below)
 update/        put tamanest.bin here to update without a computer
 ```
 
@@ -111,6 +125,20 @@ SUNSET=#FF8040
 Light and middle shades work best: the battery and clock are drawn in a darker shade of the shell. A game keeps its
 colour even if you later change or delete the file.
 
+### Skins
+
+You can give a game your own pictures. Make a folder in `skins/` named like the ROM file (without `.bin`) or like the
+game in TamaNest's list, for example `skins/P1/` or `skins/DIGIMON V1/`, and put any of these in it (PNG or BMP, any
+size, they are scaled to fit):
+
+- `shell.png` - the border around the game (480x480 fits exactly; the middle is hidden under the game). Transparent
+  parts show the game's normal shell colour. It is used while SHELL is set to PICTURE (the first choice).
+- `screen.png` - classic toys only: the picture behind the LCD dots (128x128 fits exactly).
+- `icons.png` - classic toys only: the 8 icons, either one row of 8 (128x16) or two rows of 4 (64x32), in the toy's
+  order. Dark pixels make the icon; light or transparent pixels are left out.
+
+TamaNest doesn't come with any skins. Only use pictures you made yourself or have permission to use.
+
 ## Controls
 
 The three buttons on the top edge are **A, B, C** (left to right; SETTINGS > SCREEN > BUTTONS turns the screen if
@@ -123,6 +151,7 @@ top to bottom).
 | In a game | A, B, C are the toy's buttons |
 | Hold C for 2 s | Quick menu (the game keeps running) |
 | Tap C, then hold C for 2 s | Save and back to the game list |
+| A and C together | The fourth input of Angel, Morino, Umino and Genjintchi |
 
 ## Features
 
@@ -132,6 +161,9 @@ top to bottom).
 | **Automatic saves** | When you leave a game and every 5 minutes, plus a daily backup of each game's save (last 7 days). The game's own saves (purchases, items) are kept. |
 | **ROM folders** | Put ROMs loose in `roms/` or in folders of your own (one level). TamaNest offers once to sort known ROMs into one folder per toy (SETTINGS > ROM FOLDERS: AUTO / OFF). If a ROM file changes, TamaNest notices, reads it again and asks before loading a save made with the old file (SAVE CHECK). |
 | **Shell colours** | Quick menu > EXTRAS > SHELL, for each game: AUTO (the toy's own colour), OFF, 17 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
+| **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra) and Digimon V1-V4 in their own CLASSIC TMGC menu, with the LCD drawn dot by dot and icons of TamaNest's own design. |
+| **Skins** | Your own pictures for a game's shell, and for the classic toys the screen behind the LCD and the icons (see Skins below). |
+| **Menu colour** | SETTINGS > SCREEN > THEME: TamaNest's menus in green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber or grey. |
 | **Custom status bars** | Hunger and happiness beside the game, in each toy's own style (hidden while the pet is out of its home). |
 | **Quick menu** | Hold C for 2 s while playing: brightness, sound, screen options (size, saturation, LCD look, display mode), extras (status bars, shell, battery, border clock, game speed), SAVE & QUIT, RESTART ROM. |
 | **EZTOOLS** | EZGOTCHI: edit Gotchi Points. EZCARE: fill hunger and happiness, cure sickness. |
@@ -174,8 +206,10 @@ TamaNest is free software under the **GNU GPL-3.0**.
   with a generated threaded interpreter and native graphics routines.
 - Meets/On core: the T18 core of **Paramix Studio** (T18Emu) by mameise (GPL-3.0), with TamaNest's translator to
   ESP32 code and native routines.
-- Thanks to **Rurounik** for the MyMeets Bluetooth design, the button queue idea, several Meets/On speed-up ideas and
-  findings for the LCD 1.54 (from their own port to that board).
+- Classic core: the E0C6200 interpreter by **Rurounik**, written after **BrickEmuPy** by azya52
+  (https://github.com/azya52/BrickEmuPy, CC0).
+- Thanks to **Rurounik** for the classic toys, the MyMeets Bluetooth design, the button queue idea, several Meets/On
+  speed-up ideas and findings for the LCD 1.54 (from their own port to that board).
 - Fonts: **Press Start 2P** (CodeMan38) and **Silkscreen** (Jason Kottke), SIL Open Font License 1.1.
 - Installer: **ESP Web Tools** (Apache-2.0), and Google's **web-serial-polyfill** (Apache-2.0) for Android.
   USB drive: Espressif **esp_tinyusb**.

@@ -31,9 +31,17 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
   the firmware's polling, flash and delay loops (`t18cpu.c`), reading the ROM from TamaNest's ROM store, and the
   ESP32-S3 host (`main/t18_game.c`, `main/t18_ble.c`).
 
+## Classic core (`main/classic`)
+
+- **E0C6200 interpreter** (`main/classic/epson6200.h`) by **Rurounik** (TamaNest contribution of 2026-12-06, GNU GPL
+  version 3), used unchanged: the CPU and peripherals of the Epson E0C6200 family for the classic Tamagotchi and Digimon
+  toys, written after **BrickEmuPy** by azya52 (https://github.com/azya52/BrickEmuPy, `E0C6200.py`, CC0 1.0).
+- TamaNest's own: the glue and picture (`main/classic_game.c`), the icon art (`main/classic/classic_icons.h`) and skins.
+
 ## Contributions
 
-- **Rurounik** (TamaNest contribution of 2026-12-03, GNU GPL version 3): the design of the MyMeets Bluetooth bridge
+- **Rurounik**: the classic toys (CLASSIC TMGC: the E0C6200 core above, ROM list and key mapping from their 2026-12-06
+  handoff), and (TamaNest contribution of 2026-12-03, GNU GPL version 3): the design of the MyMeets Bluetooth bridge
   (a NimBLE peripheral "TMGC_meets", followed in TamaNest's own `main/t18_ble.c`), the button queue for Meets/On, the
   radio-module delay loops and the location of the flash byte loop that TamaNest runs natively (`t18cpu.c`), and for
   the Waveshare ESP32-S3-LCD-1.54: the pin map (checked against Waveshare's examples) and keeping the LCD's pins

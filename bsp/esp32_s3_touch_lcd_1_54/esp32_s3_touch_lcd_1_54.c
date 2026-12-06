@@ -162,7 +162,7 @@ esp_err_t bsp_display_brightness_init(void)
     ledc_channel_config_t c = { .speed_mode = BL_MODE, .channel = BL_CH, .timer_sel = BL_TIMER, .intr_type = LEDC_INTR_DISABLE,
                                 .gpio_num = BSP_LCD_BACKLIGHT, .duty = 0, .hpoint = 0 };
     ESP_RETURN_ON_ERROR(ledc_channel_config(&c), TAG, "backlight channel");
-    return bsp_display_brightness_set(100);
+    return bsp_display_brightness_set(0);   /* dark until TamaNest's first frame (the LCD keeps its old picture through a reset) */
 }
 esp_err_t bsp_display_brightness_set(int pct)
 {

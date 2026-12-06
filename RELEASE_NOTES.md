@@ -1,3 +1,42 @@
+# TamaNest 1.3.0
+
+## New
+
+- **Classic toys.** A new CLASSIC TMGC menu for the original toys: Tamagotchi P1, P1 (Japan), P2, Angel, Morino,
+  Umino, Genjintchi and Mothra, and Digimon V1 (English and Japanese), V2, V3 and V4. Put the ROM files in `roms/`
+  as usual. The LCD is drawn dot by dot with icons of TamaNest's own design, the toy's clock follows the device's
+  clock, and saves and daily backups work as for the colour toys. Angel, Morino, Umino and Genjintchi: press A and C
+  together for the toy's fourth input.
+- **Skins.** Give a game your own pictures in `skins/<game>/`: `shell.png` for the border, and for the classic toys
+  `screen.png` (shown behind the LCD) and `icons.png`. TamaNest doesn't come with any skins; see the README.
+- **Menu colour.** SETTINGS > SCREEN > THEME: green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber
+  or grey.
+
+## Fixes
+
+- No more flash of the old picture when TamaNest starts.
+- If a ROM can't be loaded, the screen now says why (for example file not found or not enough memory).
+
+## Known issues
+
+- The Meets can slow down a little in busy scenes.
+- Meets/On/Some: after adding a room through DLC while it is on screen, part of the old room can stay until the
+  game draws the screen again.
+- Plus Color: the arcade games run a bit too fast.
+- 4U and 4U+ can still lag briefly after fast button presses.
+- P's: the catch game can sometimes slow down for a few seconds.
+
+## Thanks
+
+- A big thank you to **Rurounik**, who brought the classic toys to TamaNest, and before that designed the MyMeets
+  Bluetooth bridge, ported TamaNest to the LCD 1.54 and shared many Meets/On speed-up ideas. ABOUT & CREDITS now has
+  a page for them.
+
+<br>
+
+Update from the device (SETTINGS > UPDATE > CHECK ONLINE), from the SD card, or with the installer page. Updates only
+install the version for your board.
+
 # TamaNest 1.2.0
 
 ## New
