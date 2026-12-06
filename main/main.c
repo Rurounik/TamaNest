@@ -749,6 +749,9 @@ static void vlcd_panel_present(const uint16_t *pal, const uint16_t *grid);
 static const char *s_ov_text;
 static int s_ov_y;                                 /* panel y of its top */
 static int s_ov_x = -1;                            /* panel x of its left edge, -1 = centred (TamaNest title: left) */
+#if TL_MENUSHOT
+static const char *s_mshot_ov; static int s_mshot_ox = -1, s_mshot_oy;   /* README screenshots: the last title */
+#endif
 static inline int ov_pixel(int X, int Y)
 {
     /* each glyph is 7 font pixels + 1 blank column, so advance 8 (was 7: wide letters touched, owner 2026-11-22);
@@ -1039,7 +1042,11 @@ static bool battery_update(void)
     if (s_bat_time && now - s_bat_time < 10000000) return false;
     s_bat_time = now;
     int pct; bool chg;
-    if (!battery_read(&pct, &chg) || (pct == s_bat_pct && chg == s_bat_chg)) return false;
+    if (!battery_read(&pct, &chg)) return false;
+#if TL_MENUSHOT
+    pct = 87; chg = false;                         /* README screenshots: the same values as the older pictures */
+#endif
+    if (pct == s_bat_pct && chg == s_bat_chg) return false;
     if (s_bat_pct == -2) ESP_LOGI(TAG, "Battery %d%%%s", pct, chg ? " (charging)" : "");
     s_bat_pct = pct; s_bat_chg = chg;
     return true;
@@ -2027,30 +2034,37 @@ static void power_off_now(void)
 }
 
 #if TL_MENUSHOT
-/* README screenshots: a menu that stays unchanged for 3 s is printed over USB once: the virtual LCD's colour
+/* README screenshots: 3 s after the last key press the menu on screen is printed over USB once: the virtual LCD's colour
  * numbers (160x160) and the full-resolution title band (ov_pixel), as hex lines. The Mac draws the PNG with the
  * base palette and LCD grid (tools/readme_shots). */
 int64_t s_mshot_t;
 static void menushot_poll(void)
 {
-    static int64_t done_t;
-    if (!s_mshot_t || s_mshot_t == done_t || esp_timer_get_time() - s_mshot_t < 3000000 || s_vlcd_direct) return;
-    done_t = s_mshot_t;
+    static int64_t key_t; static uint8_t kseen = 0xFF; static bool armed = true;
+    const int64_t now = esp_timer_get_time();
+    if (s_keys != kseen) { kseen = s_keys; key_t = now; armed = true; }   /* (the menu may animate: wait for the keys) */
+    if (!armed || !s_mshot_t || now - key_t < 3000000 || now - s_mshot_t > 2000000 || s_vlcd_direct) return;
+    armed = false;
     static int n;
+    const char *ot = s_ov_text; int ox = s_ov_x, oy = s_ov_y;   /* the list screens clear the title layer after drawing */
+    if (!s_ov_text && s_mshot_ov) { s_ov_text = s_mshot_ov; s_ov_x = s_mshot_ox; s_ov_y = s_mshot_oy; }
     printf("MSHOT BEGIN %d ov %d %d\n", ++n, s_ov_text ? 1 : 0, s_ov_y);
     for (int y = 0; y < VL; y++) {
         printf("MV %03d ", y);
         for (int x = 0; x < VL; x++) printf("%02x", s_vlcd[y * VL + x]);
         printf("\n");
+        fflush(stdout); vTaskDelay(pdMS_TO_TICKS(4));   /* (the USB port drops bytes when its buffer is full) */
     }
     if (s_ov_text)
         for (int Y = s_ov_y; Y < s_ov_y + 32 && Y < SCR_H; Y++) {
             printf("MO %03d ", Y);
             for (int X = 0; X < SCR_W; X++) printf("%d", ov_pixel(X, Y));
             printf("\n");
+            fflush(stdout); vTaskDelay(pdMS_TO_TICKS(6));
         }
     printf("MSHOT END %d\n", n);
     fflush(stdout);
+    s_ov_text = ot; s_ov_x = ox; s_ov_y = oy;
 }
 #endif
 static uint8_t keys_poll(void)
@@ -5444,6 +5458,9 @@ static int clock_minute(void)                     /* minutes since midnight, -1 
 static void vlcd_clock(void)
 {
     int m = clock_minute();
+#if TL_MENUSHOT
+    m = 10 * 60 + 24;                              /* README screenshots: 10:24 AM like the older pictures */
+#endif
     s_clock_shown = m;
     vlcd_topbar();                                /* band first (clock and battery are drawn on it) */
     if (m < 0) vlcd_text(CLK_VX, BAT_Y / 3 + 2, "--:--", topbar_ink());
@@ -5538,6 +5555,9 @@ static void draw_list(const char *title, const char *const *items, int n, int se
     vlcd_clock();
     vlcd_battery();
     vlcd_present();
+#if TL_MENUSHOT
+    s_mshot_ov = s_ov_text; s_mshot_ox = s_ov_x; s_mshot_oy = s_ov_y;
+#endif
     s_ov_text = NULL; s_ov_x = -1;                 /* a big title (vlcd_title) is only for this screen */
 }
 
