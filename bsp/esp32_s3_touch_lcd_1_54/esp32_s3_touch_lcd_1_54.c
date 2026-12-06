@@ -194,7 +194,7 @@ static esp_lcd_panel_io_color_trans_done_cb_t s_user_cb;
 static void *s_user_ctx;
 static struct esp_lcd_panel_io_t s_vio;
 static struct esp_lcd_panel_t s_vpanel;
-static bool s_flipped;
+static int s_rot = BSP_DISPLAY_ROTATE_270;      /* current turn (TamaNest: 270 = normal way up) */
 
 static bool IRAM_ATTR real_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ed, void *ctx)
 {
@@ -280,6 +280,19 @@ static esp_err_t vio_cbs(esp_lcd_panel_io_t *io, const esp_lcd_panel_io_callback
 }
 esp_lcd_panel_io_handle_t bsp_display_get_io(void) { return &s_vio; }
 
+/* Colour curve (owner 2026-12-06, compared on a night scene: 2.2 with Waveshare's or the chip's tables looked the
+ * same and too pale, 2.5 best): the ST7789V data-sheet gamma tables with the chip's built-in gamma 2.5 (GAMSET 0x04;
+ * power-on is 0x01 = 2.2). */
+static void curve_send(void)
+{
+    static const uint8_t DP[14] = { 0xD0, 0x00, 0x02, 0x07, 0x0B, 0x1A, 0x31, 0x54, 0x40, 0x29, 0x12, 0x12, 0x12, 0x17 };
+    static const uint8_t DN[14] = { 0xD0, 0x00, 0x02, 0x07, 0x05, 0x25, 0x2D, 0x44, 0x45, 0x1C, 0x18, 0x16, 0x1C, 0x1D };
+    const uint8_t g = 0x04;
+    esp_lcd_panel_io_tx_param(s_real_io, 0x26, &g, 1);
+    esp_lcd_panel_io_tx_param(s_real_io, 0xE0, DP, 14);
+    esp_lcd_panel_io_tx_param(s_real_io, 0xE1, DN, 14);
+}
+
 esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_handle_t *ret_panel, esp_lcd_panel_io_handle_t *ret_io)
 {
     (void)config;
@@ -305,12 +318,7 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     esp_lcd_panel_reset(s_real);
     esp_lcd_panel_init(s_real);
     esp_lcd_panel_invert_color(s_real, true);
-    /* colour curve (gamma) used by Waveshare's own ST7789 screen-module demos: stronger mid-tones than the chip's
-     * power-on curve (owner 2026-12-05: colours looked washed out) */
-    static const uint8_t GP[14] = { 0xD0, 0x04, 0x0D, 0x11, 0x13, 0x2B, 0x3F, 0x54, 0x4C, 0x18, 0x0D, 0x0B, 0x1F, 0x23 };
-    static const uint8_t GN[14] = { 0xD0, 0x04, 0x0C, 0x11, 0x13, 0x2C, 0x3F, 0x44, 0x51, 0x2F, 0x1F, 0x1F, 0x20, 0x23 };
-    esp_lcd_panel_io_tx_param(s_real_io, 0xE0, GP, sizeof GP);
-    esp_lcd_panel_io_tx_param(s_real_io, 0xE1, GN, sizeof GN);
+    curve_send();                                           /* gamma 2.5: the panel looked washed out at 2.2 */
     /* a black screen before the backlight comes on */
     memset(s_buf[0], 0, PW * STRIP_ROWS * 2);
     for (int y = 0; y < PW; y += STRIP_ROWS) {
@@ -337,22 +345,33 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     return ESP_OK;
 }
 
-/* TamaNest calls ROTATE_270 for the normal way up and ROTATE_90 for upside down (BUTTONS TOP / BOTTOM) */
+/* TamaNest calls ROTATE_270 for the normal way up (keys on top), ROTATE_90 for upside down (keys at the bottom) and
+ * ROTATE_0 / ROTATE_180 for the quarter turns (keys on the left / right side). The ST7789 turns the picture itself:
+ * MV swaps rows and columns, MX / MY mirror them. The controller has 320 rows of which the panel shows 240, so when
+ * its row order is reversed (MY) the picture needs an 80-pixel gap - in y normally, in x once rows and columns are
+ * swapped. */
 esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
 {
     if (!s_real) return ESP_ERR_INVALID_STATE;
-    bool flip = rotation == BSP_DISPLAY_ROTATE_90 || rotation == BSP_DISPLAY_ROTATE_180;
-    if (flip == s_flipped) return ESP_OK;
+    if ((int)rotation == s_rot) return ESP_OK;
+    bool swap = false, mx = false, my = false;
+    switch (rotation) {
+    case BSP_DISPLAY_ROTATE_90:  mx = my = true; break;          /* half turn */
+    case BSP_DISPLAY_ROTATE_0:   swap = true; mx = true; break;  /* keys on the left */
+    case BSP_DISPLAY_ROTATE_180: swap = true; my = true; break;  /* keys on the right */
+    default: break;                                              /* normal */
+    }
     xSemaphoreTake(s_draw_mtx, portMAX_DELAY);
-    esp_lcd_panel_mirror(s_real, flip, flip);
-    esp_lcd_panel_set_gap(s_real, 0, flip ? 80 : 0);   /* the controller has 320 rows; the panel shows 240 of them */
-    s_flipped = flip;
+    esp_lcd_panel_swap_xy(s_real, swap);
+    esp_lcd_panel_mirror(s_real, mx, my);
+    esp_lcd_panel_set_gap(s_real, (my && swap) ? 80 : 0, (my && !swap) ? 80 : 0);
+    s_rot = (int)rotation;
     xSemaphoreGive(s_draw_mtx);
     /* redraw everything the right way round from the full-size copy */
     static uint16_t *row;
     if (!row) row = heap_caps_malloc(VW * 2 * 2, MALLOC_CAP_SPIRAM);
     if (row) for (int y = 0; y < VW; y += 2) { memcpy(row, s_shadow + y * VW, VW * 2 * 2); vp_draw(&s_vpanel, 0, y, VW, y + 2, row); }
-    ESP_LOGI(TAG, "Display %s", flip ? "turned 180 degrees" : "normal way up");
+    ESP_LOGI(TAG, "Display turned (rotation %d)", (int)rotation);
     return ESP_OK;
 }
 

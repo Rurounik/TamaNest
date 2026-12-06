@@ -8,6 +8,9 @@ idf_component_register(
 if(TAMANEST_DEV)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_DEVLOG=1)
 endif()
+if(TAMANEST_MPTEST)   # 2026-12-05: one-time memory protection test at start-up (must end in a protection fault)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_MPTEST=1)
+endif()
 if(TAMANEST_SNAP)   # quick menu SNAPSHOT items (RAM + screen to SD:/snaps, for finding pet data addresses)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_RAMDUMP=3)
 endif()
@@ -22,7 +25,7 @@ target_compile_options(
         -Wno-attributes
 )
 if(TAMANEST_AUTOTEST)   # 2026-12-03: starts roms/on_magic_en.bin by itself, presses C every 1.5 s (with and without screen updates), no save
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_AUTOTEST=1)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_AUTOTEST=${TAMANEST_AUTOTEST})
 endif()
 if(TAMANEST_T18BENCH)   # T18 (Meets/On) speed test at start-up, ROM in SD:/t18/
     target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_T18BENCH=1)

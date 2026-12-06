@@ -25,16 +25,15 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 | Toy | Status |
 |---|---|
-| Tamagotchi Plus Color | Full speed, custom status bars, EZTOOLS |
-| Hexagontchi (Plus Color edition) | Full speed |
-| Tamagotchi iD | Full speed |
-| Tamagotchi iD Lovely Melody ver. | Full speed (the rhythm arcade game slows down) |
+| Tamagotchi Plus Color | Full speed (the arcade games run a bit too fast), custom status bars, EZTOOLS |
+| Hexagontchi (Plus Color edition) | Full speed, custom status bars, EZTOOLS |
+| Tamagotchi iD | Full speed, custom status bars, EZTOOLS |
+| Tamagotchi iD Lovely Melody ver. | Full speed (the rhythm arcade game slows down), custom status bars, EZTOOLS |
 | Tamagotchi iD L, incl. 15th Anniversary and Princess Spacy ver. | Full speed, custom status bars, EZTOOLS |
 | Tamagotchi P's | Full speed, custom status bars, EZTOOLS |
 | Tamagotchi 4U | Playable, but needs further optimisation before it is perfect; custom status bars, EZTOOLS |
 | Tamagotchi 4U+ | Playable, but needs further optimisation before it is perfect; custom status bars, EZTOOLS |
-| Tamagotchi On (Magic, Fairy, Wondergarden) | Full speed, MyMeets over Bluetooth, FAST MENUS. No custom status bars or DLC yet |
-| Tamagotchi Meets | Should work (same firmware as the On), not tested yet |
+| Tamagotchi Meets/On/Some | Full speed, MyMeets over Bluetooth, FAST MENUS, custom status bars, EZTOOLS, DLC. Tested: On Magic, Fairy and Wondergarden, Meets Magic (can slow down a little in busy scenes) and Some Fairy |
 
 English and Japanese dumps both work. Special editions are recognised automatically when they are known.
 
@@ -72,34 +71,51 @@ Everything works the same on both boards, with a few differences on the smaller 
 - **Clock:** the board has no clock chip with its own battery, so the clock stops while it is switched off. TamaNest
   remembers the time it was switched off and asks at the next start: CONTINUE FROM that time, SET FROM INTERNET (a few
   seconds) or set it BY HAND.
-- **Colours:** SATURATION goes up to 120 % (default 110 %) and the LCD SHADER is off by default.
+- **Colours:** SATURATION goes up to 120 % (default 100 %); the LCD SHADER is on by default, without the pixel grid.
 - **Power:** hold the middle key (PWR) for 5 seconds: TamaNest saves the game and switches off when you let go.
   Press the middle key to switch on. (On USB power the board stays on.)
 
 ## SD card
 
 ```
-roms/          your ROMs (.bin)
+roms/          your ROMs (.bin), loose or in folders (TamaNest can sort them into one folder per toy:
+               COLOR, ID, IDL, PS, 4U, 4UPLUS, ON)
 saves/         TamaNest saves (one per game, plus safety copies;
                saves/backups/ keeps each game's save from the start of the last 7 days)
-dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS
+dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS, ON
 exports/       exported saves (quick menu > EXPORT SAVE)
 screenshots/   screenshots (quick menu > SCREENSHOT IN 3S)
 update/        put tamanest.bin here to update without a computer
 ```
 
 TamaNest creates these folders the first time it starts with the card. An optional `wifi.txt` can sit next to them
-(see Updates below). You can copy files without a card reader from **FILE TRANSFER** in the main menu:
+(see Updates below), and an optional `shells.txt` with your own shell colours (see Shell colours below). You can copy files without a card reader from **FILE TRANSFER** in the main menu:
 
 - **WI-FI TRANSFER**: open the card in any web browser on the same Wi-Fi (phone, tablet or computer). Scan the QR
   code on TamaNest's screen, or type the address and code it shows.
 - **USB DRIVE**: the card shows up as a drive on your computer (Mac, Windows, Linux, Android with USB-OTG). Eject the
   drive, then press C.
 
+### Shell colours
+
+To add your own colours to the SHELL list, put a text file called `shells.txt` in the top folder of the SD card, one
+colour per line with a name (up to 10 letters) and a hex colour:
+
+```
+# my shells
+GOLD=#E8C878
+MINT GREEN=#A8D8B8
+SUNSET=#FF8040
+```
+
+Light and middle shades work best: the battery and clock are drawn in a darker shade of the shell. A game keeps its
+colour even if you later change or delete the file.
+
 ## Controls
 
-The three buttons on the top edge are **A, B, C** (left to right; SETTINGS > SCREEN > BUTTONS rotates the screen if
-you prefer the buttons at the bottom).
+The three buttons on the top edge are **A, B, C** (left to right; SETTINGS > SCREEN > BUTTONS turns the screen if
+you prefer the buttons at the bottom, or on the left or right side for one-handed play, where they read A, B, C from
+top to bottom).
 
 | | |
 |---|---|
@@ -114,14 +130,16 @@ you prefer the buttons at the bottom).
 |---|---|
 | **Feels like the real toy** | Runs the toy's own firmware with its own sounds and evolutions; the date and time follow the device's clock; the pet sleeps and wakes like the toy. |
 | **Automatic saves** | When you leave a game and every 5 minutes, plus a daily backup of each game's save (last 7 days). The game's own saves (purchases, items) are kept. |
+| **ROM folders** | Put ROMs loose in `roms/` or in folders of your own (one level). TamaNest offers once to sort known ROMs into one folder per toy (SETTINGS > ROM FOLDERS: AUTO / OFF). If a ROM file changes, TamaNest notices, reads it again and asks before loading a save made with the old file (SAVE CHECK). |
+| **Shell colours** | Quick menu > EXTRAS > SHELL, for each game: AUTO (the toy's own colour), OFF, 17 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
 | **Custom status bars** | Hunger and happiness beside the game, in each toy's own style (hidden while the pet is out of its home). |
 | **Quick menu** | Hold C for 2 s while playing: brightness, sound, screen options (size, saturation, LCD look, display mode), extras (status bars, shell, battery, border clock, game speed), SAVE & QUIT, RESTART ROM. |
 | **EZTOOLS** | EZGOTCHI: edit Gotchi Points. EZCARE: fill hunger and happiness, cure sickness. |
 | **Export save** | Writes the game with your pet as a `.sav` / ROM image to `exports/`, cross compatible with TamaEmu and Paramix. Their exported `.sav` files work too: put them in `roms/` as they are (no renaming). |
-| **MyMeets (On / Meets)** | Connect the MyMeets app (or MixingMeets) over Bluetooth, like the real toy: Gotchi Points, items and more. Bluetooth is only on while the game is in its app mode. |
-| **FAST MENUS (On / Meets)** | Quick menu > EXTRAS: lists in the On's menus scroll faster than on the real toy (gameplay is not sped up). |
+| **MyMeets (Meets/On/Some)** | Connect the MyMeets app (or MixingMeets) over Bluetooth, like the real toy: Gotchi Points, items and more. Bluetooth is only on while the game is in its app mode. |
+| **FAST MENUS (Meets/On/Some)** | Quick menu > EXTRAS: lists in the On's menus scroll faster than on the real toy (gameplay is not sped up). |
 | **Screenshots** | Quick menu > SCREENSHOT IN 3S: a 3-second countdown, then the game screen is saved to `screenshots/`. |
-| **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations) in the game's folder in `dlc/`, then quick menu > DLC > ADD FROM SD. Works for iD, iD L, P's, 4U and 4U+. |
+| **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations) in the game's folder in `dlc/`, then quick menu > DLC > ADD FROM SD. Works for iD, iD L, P's, 4U, 4U+ and Meets/On/Some. |
 | **Date and time** | Set it by hand, or once from the internet with your time zone. It is never changed automatically. |
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download and delete files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |

@@ -1,3 +1,46 @@
+# TamaNest 1.2.0
+
+## New
+
+- **Tamagotchi Meets and Some.** The Japanese Meets (tested with Magic) and the Korean Some (tested with Fairy) now
+  play, with the same features as the On. As they are new, they show a short note the first
+  time you open them.
+- **Status bars, EZTOOLS and DLC for the Meets/On/Some.** Hunger and happiness beside the game (hidden while
+  the pet is out), EZGOTCHI / EZCARE in the quick menu, and DLC from `dlc/ON/` (food, items, accessories and rooms;
+  a new room replaces the current one; tested on the On).
+- **Status bars and EZTOOLS for iD, iD Lovely Melody and Hexagontchi.** The bars now also hide while the pet is out
+  in these, and in iD L 15th Anniversary, Princess Spacy and 4U.
+- **DLC for iD L 15th Anniversary and Princess Spacy** (from `dlc/IDL/`).
+- **Shell colours** (quick menu > EXTRAS > SHELL), chosen per game: AUTO (the toy's own colour), OFF or one of 17
+  colours, changing live around the game. Add your own colours with a `shells.txt` file on the SD card (see the
+  README).
+- **ROM folders.** ROMs can sit in folders inside `roms/`. TamaNest offers once to sort them into one folder per toy
+  (SETTINGS > ROM FOLDERS: AUTO / OFF). Up to 64 ROMs.
+- **SAVE CHECK.** If you replace a ROM file with a different one under the same name, TamaNest notices, reads the
+  new file and asks before loading a save made with the old one.
+- **Buttons on the side** for one-handed play: SETTINGS > SCREEN > BUTTONS now also has LEFT and RIGHT.
+- 4U and 4U+: the happiness gauge fills with the toy's own rainbow colours.
+- LCD 1.54: new colour defaults (SATURATION 100 %, LCD SHADER on) and a better colour curve on the screen.
+
+## Fixes
+
+- Sounds in the colour toys (iD, iD L, P's, 4U, 4U+ ...) no longer stretch or rush when the game is briefly busy,
+  for example after pressing B.
+
+## Known issues
+
+- The Meets can slow down a little in busy scenes.
+- Meets/On/Some: after adding a room through DLC while it is on screen, part of the old room can stay until the
+  game draws the screen again.
+- Plus Color: the arcade games run a bit too fast.
+- 4U and 4U+ can still lag briefly after fast button presses.
+- P's: the catch game can sometimes slow down for a few seconds.
+
+<br>
+
+Update from the device (SETTINGS > UPDATE > CHECK ONLINE), from the SD card, or with the installer page. Updates only
+install the version for your board.
+
 # TamaNest 1.1.2
 
 ## New
