@@ -370,6 +370,11 @@ static bool s_t18;                                 /* the running game is a Tama
 static volatile bool s_t18_scr_on;                 /* its screen is lit (emulator task) */
 static bool s_cls;                                 /* the running game is a classic (CLASSIC TMGC, classic_game.c); s_emu is NULL then */
 static volatile bool s_cls_scr_on;
+/* SCREEN OFF (classic toys; see cls_off_step) */
+static int s_cls_off_min = 2;
+static volatile bool s_cls_dark;                  /* blanked by SCREEN OFF (not by the game) */
+static int64_t s_cls_act;                         /* last button press / sound (ESP time) */
+static uint8_t s_cls_wake_hide;                   /* keys that woke the screen: hidden from the game until released */
 static bool s_emu_lent;                            /* emulator memory lent to Wi-Fi (phone setup) */   /* allocated once at boot, in fast internal RAM */
 static uint8_t *s_ovl_pool = NULL;
 static volatile bool s_emu_running = false;
@@ -4498,12 +4503,25 @@ static uint8_t *s_cls_rom;
 static const ClsInfo *s_cls_info;
 /* (QUICK KEYS, a CPU boost after key presses for P1-style toys, was tried 2026-12-06/07 and removed for now:
  * inconsistent in menus.) */
-static void cls_tone(uint64_t ns, unsigned hz) { tone_push(ns, hz); }
+static void cls_tone(uint64_t ns, unsigned hz)
+{
+    tone_push(ns, hz);
+    if (hz) { s_cls_act = esp_timer_get_time(); s_cls_dark = false; }   /* a sound: SCREEN OFF wakes (the toy calls) */
+}
 static uint64_t s_cpic_since, s_cpic_last;
 static bool s_cpic_pend;
 static bool cls_step(uint32_t us)                 /* one step of the game; true when its picture changed */
 {
-    cls_run_us(us, s_btn_mask, cls_tone);
+    /* SCREEN OFF: a press while blanked only wakes the screen; any press counts as activity */
+    static uint8_t prev;
+    const uint8_t b = s_btn_mask;
+    s_cls_wake_hide &= b;                         /* (forgotten once released) */
+    if (b & ~prev) {
+        s_cls_act = esp_timer_get_time();
+        if (s_cls_dark) { s_cls_dark = false; s_cls_wake_hide |= b; ESP_LOGI(TAG, "SCREEN OFF: woken by a button"); }
+    }
+    prev = b;
+    cls_run_us(us, (uint8_t)(b & ~s_cls_wake_hide), cls_tone);
     /* (2026-12-06, owner: P1 tears) the games draw a frame in bursts: P1 in two, ~20 ms apart (a real LCD is
      * too slow to show the half-drawn state). Pass a picture on once the game has not drawn for 25 ms of
      * game time, or after 100 ms of drawing without such a pause. */
@@ -4517,10 +4535,34 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
         s_ready_new = true; s_ready_t = esp_timer_get_time();
         xSemaphoreGive(s_ready_mtx);
     }
-    s_cls_scr_on = cls_screen_on();
+    if (!s_cls_act) s_cls_act = esp_timer_get_time();
+    if (s_cls_off_min && !s_cls_dark && esp_timer_get_time() - s_cls_act > s_cls_off_min * 60000000LL) {
+        s_cls_dark = true;
+        ESP_LOGI(TAG, "SCREEN OFF: no button for %d min, screen blanked (the game keeps running)", s_cls_off_min);
+    }
+    s_cls_scr_on = cls_screen_on() && !s_cls_dark;
     publish_cycles(gt);
     return ch;
 }
+/* D-Tector (2026-12-07): its step counter, light sensor and trigger, as Rurounik designed them for his port.
+ * Steps: the motion sensor's total acceleration against a slowly following average (1/32 per sample, ~100 per
+ * second); a rise of more than ~13.5M (raw units squared, +/-4 g = 8192 per g) after it has been calm again
+ * (below 3M) is one step = a 50 ms pulse on the toy's step input, at most one per 280 ms. The first 20 samples
+ * only warm the average up. Light sensor / trigger: a finger on the left / right half of the screen (read in
+ * the game loop, s_dt_touch). */
+typedef struct { int64_t base, next, end; unsigned warm; bool armed; } DtSteps;
+static bool dt_step_sample(DtSteps *s, int64_t now, const int16_t a[3])
+{
+    const int64_t mag = (int64_t)a[0] * a[0] + (int64_t)a[1] * a[1] + (int64_t)a[2] * a[2];
+    if (!s->warm) s->base = mag;
+    const int64_t diff = mag - s->base;
+    s->base += diff / 32;
+    if (s->warm < 20) { s->warm++; s->armed = false; return false; }
+    if (diff < 3000000) s->armed = true;
+    if (s->armed && diff > 13500000 && now >= s->next) { s->end = now + 50000; s->next = now + 280000; s->armed = false; return true; }
+    return false;
+}
+static volatile uint8_t s_dt_touch;               /* D-Tector: 16 = light sensor (left half), 32 = trigger (right) */
 static void cls_emu_task(void *arg)
 {
     int64_t last = esp_timer_get_time(), owed = 0, st_t0 = last, st_busy = 0;
@@ -4553,7 +4595,12 @@ static void cls_emu_task(void *arg)
             ck_next = cls_time_ns() + 1000000000ULL;
             const int64_t tn = esp_timer_get_time();
             if (!ck_t0 || tn - ck_t0 >= 60000000) { ck_ok = shared_time(&ck_b0); ck_t0 = tn; }
-            const int board = ck_ok ? (int)((ck_b0 + (uint32_t)((tn - ck_t0) / 1000000)) % 86400) : -1;
+            const uint32_t bnow = ck_b0 + (uint32_t)((tn - ck_t0) / 1000000);
+            const int board = ck_ok ? (int)(bnow % 86400) : -1;
+            if (ck_ok) {                                   /* (Connection v3 keeps a date too) */
+                struct tm bt; time_t tt = (time_t)bnow; gmtime_r(&tt, &bt);
+                cls_clock_date(bt.tm_mon + 1, bt.tm_mday);
+            } else cls_clock_date(0, 0);
             int was = 0;
             if (cls_clock_follow(board, &was))
                 ESP_LOGI(TAG, "Classic clock set to the board time %02d:%02d:%02d (the game had %02d:%02d:%02d)",
@@ -4564,6 +4611,19 @@ static void cls_emu_task(void *arg)
              * down again 2 s after), read every ~8 ms; a shake while the game listens becomes a burst of switch
              * pulses (classic_game.c cls_shake). A and C together also shake (no sensor needed). */
             const int64_t tn = esp_timer_get_time();
+            if (s_cls_info->motion == CLS_MOT_DTECT) {
+                /* D-Tector: the sensor runs the whole game (steps count also with the screen off), ~100 samples/s */
+                static DtSteps st; static unsigned steps;
+                if (!mot_next) { memset(&st, 0, sizeof st); steps = 0; }
+                if (tn >= mot_next) {
+                    mot_next = tn + 10000;
+                    int16_t a[3];
+                    if (motion_on() && motion_sample(a) && dt_step_sample(&st, tn, a) && ++steps <= 3)
+                        ESP_LOGI(TAG, "D-Tector: step %u sent to the game", steps);   /* (first few only) */
+                }
+                cls_extra((uint8_t)(s_dt_touch | (tn < st.end ? 8 : 0)));
+                goto mot_done;
+            }
             if (s_btn_mask != mot_keys) { mot_keys = s_btn_mask; motion_keys(); }
             if (cls_motion_wanted()) {
                 mot_idle = 0;
@@ -4576,6 +4636,7 @@ static void cls_emu_task(void *arg)
                 }
             } else if (!mot_idle) mot_idle = tn;
             else if (tn - mot_idle > 2000000) motion_off();
+        mot_done:;
         }
         if (s_snap_req) { cls_snapshot(); s_snap_req = false; s_snap_done = true; }
         if (s_emu_job) { s_emu_job(s_emu_job_arg); s_emu_job = NULL; s_emu_job_done = true; }
@@ -4610,13 +4671,36 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
         return false;
     }
     pad_reset();
-    if (cls_pad_count()) { s_touch_game = true; touch_enable(true); }   /* Yasashii: its buttons can be tapped */
+    s_dt_touch = 0;
+    if (cls_pad_count() || ci->motion == CLS_MOT_DTECT) { s_touch_game = true; touch_enable(true); }   /* Yasashii: its
+                                                  * buttons can be tapped; D-Tector: light sensor / trigger */
     skin_classic_load(filename);                  /* the player's own screen / icons pictures, if any */
     skin_shell_prepare(filename);
     s_emu = NULL;
     s_cls = true; s_cls_info = ci;
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     char sp[160]; save_path(sp, sizeof sp, filename, ".sav");
+#if TL_DEVLOG
+    {   /* (developer builds, 2026-12-07) the classic save as it is loaded, to the Mac: "CLSB64" lines + FNV check */
+        static const char B[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        FILE *df = fopen(sp, "rb");
+        if (df) {
+            uint8_t in[57]; char out[80]; size_t n; uint32_t tot = 0, h = 2166136261u;
+            printf("CLSBEGIN %s\n", filename);
+            while ((n = fread(in, 1, sizeof in, df)) > 0) {
+                int o = 0;
+                for (size_t i = 0; i < n; i++) h = (h ^ in[i]) * 16777619u;
+                for (size_t i = 0; i < n; i += 3) {
+                    uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < n ? (uint32_t)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
+                    out[o++] = B[v >> 18]; out[o++] = B[(v >> 12) & 63]; out[o++] = i + 1 < n ? B[(v >> 6) & 63] : '='; out[o++] = i + 2 < n ? B[v & 63] : '=';
+                }
+                out[o] = 0; printf("CLSB64 %s\n", out); tot += n;
+                vTaskDelay(pdMS_TO_TICKS(2));
+            }
+            fclose(df); printf("CLSEND %lu %08lx\n", (unsigned long)tot, (unsigned long)h);
+        }
+    }
+#endif
     s_game_restored = cls_load(sp);
     loading_finish();
     s_time_warp = 1;
@@ -4632,6 +4716,7 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
     cls_force_picture();
     cls_picture(&s_gram[0][0]);
     memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));
+    s_cls_dark = false; s_cls_act = esp_timer_get_time(); s_cls_wake_hide = 0;
     s_ready_new = true; s_ready_t = 0; s_cls_scr_on = cls_screen_on();
     game_display_begin();
     ESP_LOGI(TAG, "Classic game %s (%s)%s | internal RAM free %u", ci->name, filename, s_game_restored ? " (from its save)" : " (fresh start)",
@@ -5090,6 +5175,20 @@ static void rom_export(void)
 }
 
 static void vlcd_title(const char *title);
+/* SCREEN OFF (classic toys, 2026-12-07, owner): most classic toys never switch their LCD off, so TamaNest blanks the
+ * screen itself after this many minutes without a button press (0 = never). The game keeps running; the screen
+ * comes back on any button (that press is not passed to the game) or when the game makes a sound. Settings key
+ * "clsoff". */
+static void cls_off_step(void)
+{
+    static const int8_t STEPS[] = { 0, 1, 2, 5 };
+    int i = 0;
+    while (i < 3 && STEPS[i] != s_cls_off_min) i++;
+    s_cls_off_min = STEPS[(i + 1) % 4];
+    s_cls_act = esp_timer_get_time();
+    nvs_handle_t nvs;
+    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_i32(nvs, "clsoff", s_cls_off_min); nvs_commit(nvs); nvs_close(nvs); }
+}
 static void fast_menus_toggle(void)
 {
     s_fast_menus = !s_fast_menus;
@@ -5231,6 +5330,15 @@ static void game_loop_run(void)
                              | (care_c_from && now >= care_c_from && now < care_c_from + 150000 ? 4 : 0));   /* the C that closed a menu is not for the game */
         if (s_t18) kq_push(s_btn_mask);
         if (s_cls && cls_pad_count()) { pad_update(now, keys_game); s_btn_mask &= (uint8_t)~1; }   /* A = the button cursor */
+        if (s_cls && s_cls_info && s_cls_info->motion == CLS_MOT_DTECT) {   /* D-Tector: a finger on the left half =
+                                                  * light sensor, right half = trigger (read every ~12 ms) */
+            static int64_t dt_next; int px, py; uint8_t t = 0;
+            if (now >= dt_next) {
+                dt_next = now + 12000;
+                if (touch_panel(&px, &py)) t = px < SCR_W / 2 ? 16 : 32;
+                if (t != s_dt_touch) { s_dt_touch = t; if (t) ESP_LOGI(TAG, "D-Tector: %s", t == 16 ? "light sensor" : "trigger"); }
+            }
+        }
 #if TL_AUTOTEST
         if (s_autotest) {
             static int64_t at0; if (!at0) at0 = now;
@@ -5259,6 +5367,7 @@ static void game_loop_run(void)
                 if (c_double) break;                      /* back to the ROM menu (saves) */
                 if (s_cls) pad_reset();                   /* (no finger / A held on a button while the menu is open) */
                 quick_menu();
+                s_cls_act = esp_timer_get_time();   /* (SCREEN OFF counts from leaving the quick menu) */
                 if (s_care_redraw) { s_care_redraw = false; care_c_from = esp_timer_get_time() + 300000; }
                 keys_poll();
                 qm_hold = s_keys;                         /* e.g. the B that chose SNAPSHOT / RESTART ROM */
@@ -5831,6 +5940,7 @@ static void brightness_load_apply(void)
         if (nvs_get_i32(nvs, "drawmode", &v) == ESP_OK && v >= 0 && v <= 2) s_draw_mode = (int)v;
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
         if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
+        if (nvs_get_i32(nvs, "clsoff", &v) == ESP_OK && (v == 0 || v == 1 || v == 2 || v == 5)) s_cls_off_min = (int)v;
         if (nvs_get_i32(nvs, "shell", &v) == ESP_OK) s_shell_on = v != 0;
         if (nvs_get_i32(nvs, "batshow", &v) == ESP_OK) s_battery_on = v != 0;
         if (nvs_get_i32(nvs, "gclock_sk", &v) == ESP_OK) s_gclock_sk = v != 0;
@@ -6413,12 +6523,13 @@ static int cls_scan(ClsRom *out, int max)
             if (len < 5 || len >= sizeof out[0].file || strcasecmp(ent->d_name + len - 4, ".bin") != 0) continue;
             char p[160]; struct stat st;
             snprintf(p, sizeof p, "%s/%s", dp, ent->d_name);
-            if (stat(p, &st) != 0 || (st.st_size != 12288 && st.st_size != 16384)) continue;
+            if (stat(p, &st) != 0 || !cls_known_size((uint32_t)st.st_size)) continue;
             FILE *f = fopen(p, "rb");
             if (!f) continue;
-            size_t got = fread(buf, 1, (size_t)st.st_size, f);
+            size_t got = 0, k; uint32_t crc = 0;        /* (2026-12-07: GPL191X dumps are 256 KB - CRC in 16 KB pieces) */
+            while ((k = fread(buf, 1, sizeof buf, f)) > 0) { crc = cls_crc32_add(crc, buf, (uint32_t)k); got += k; }
             fclose(f);
-            const ClsInfo *ci = got == (size_t)st.st_size ? cls_identify(cls_crc32(buf, (uint32_t)got), (uint32_t)got) : NULL;
+            const ClsInfo *ci = got == (size_t)st.st_size ? cls_identify(crc, (uint32_t)got) : NULL;
             if (!ci) { ESP_LOGI(TAG, "Classic: %s is not a known dump - skipped", p); continue; }
             bool dup = false;
             for (int i = 0; i < n; i++) if (out[i].ci == ci || !strcasecmp(out[i].file, ent->d_name)) dup = true;
@@ -7878,12 +7989,15 @@ static void extras_menu(bool in_game)
         list_item(bt, sizeof bt, IC_BATT " BATTERY", in_game ? (battery_shown() ? "ON" : "OFF") : s_battery_on ? "ON" : "OFF");
         if (s_time_warp >= GAME_SPEED_MAX) snprintf(v, sizeof v, "MAX"); else snprintf(v, sizeof v, "X%d", s_time_warp);
         list_item(gs, sizeof gs, IC_SPEED " GAME SPEED", v);
-        list_item(fm, sizeof fm, IC_FAST " FAST MENUS", s_fast_menus ? "ON" : "OFF");
+        if (s_cls) {                                  /* (classic toys: the same slot holds SCREEN OFF) */
+            if (s_cls_off_min) snprintf(v, sizeof v, "%d MIN", s_cls_off_min); else snprintf(v, sizeof v, "NEVER");
+            list_item(fm, sizeof fm, IC_LATER " SCREEN OFF", v);
+        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", s_fast_menus ? "ON" : "OFF");
         /* BORDER CLOCK and GAME SPEED only in the quick menu (they only matter in a game; owner 2026-11-22);
          * FAST MENUS only in a Meets / On game (2026-12-02) */
         const char *const items_game[] = { sb, gc, sh, bt, gs, fm };
         const char *const items_menu[] = { sb, sh, bt };
-        int r = run_list(IC_EXTRAS " EXTRAS", in_game ? items_game : items_menu, in_game ? (s_t18 ? 6 : 5) : 3, sel);
+        int r = run_list(IC_EXTRAS " EXTRAS", in_game ? items_game : items_menu, in_game ? (s_t18 || s_cls ? 6 : 5) : 3, sel);
         if (r < 0) return;
         sel = r;
         if (!in_game && r >= 1) r++;                  /* same numbering as the game list */
@@ -7892,6 +8006,7 @@ static void extras_menu(bool in_game)
         else if (r == 2) shell_pick();
         else if (r == 3) battery_toggle();
         else if (r == 4) s_time_warp = s_time_warp >= GAME_SPEED_MAX ? 1 : s_time_warp >= 8 ? GAME_SPEED_MAX : s_time_warp * 2;   /* x1 x2 x4 x8 MAX: also ages the pet */
+        else if (s_cls) cls_off_step();
         else fast_menus_toggle();
     }
 }
@@ -9211,11 +9326,14 @@ static void about_screen(void)
                                       "GITHUB.COM/WAVIEGOTCHI/", "TAMANEST", "",
                                       "NEVER PAY FOR TAMANEST,", "YOU CAN GET IT FREE THERE." };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
-                                      "CLASSICS: BRICKEMUPY", "BY AZYA52", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)",
+                                      "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
-    static const char *const P4[] = { "SPECIAL THANKS TO", "RUROUNIK", "", "FOR THE CLASSIC TOYS,", "THE MYMEETS BLUETOOTH",
+    static const char *const P4[] = { "CLASSIC TOYS BASED ON", "BRICKEMUPY BY AZYA52", "",
+                                      "CONNECTION V3, TAMA-GO", "AND FRIENDS: EMULATORS", "AND ICONS BY MAMEISE,",
+                                      "TAMA-GO AND FRIENDS", "EMULATOR BASED ON", "TAMAGO BY ASTERICK" };
+    static const char *const P5[] = { "SPECIAL THANKS TO", "RUROUNIK", "", "FOR THE CLASSIC TOYS,", "THE MYMEETS BLUETOOTH",
                                       "DESIGN, THE LCD 1.54", "PORT AND MANY MEETS/ON", "SPEED-UP IDEAS" };
-    enum { NPG = 4 };
+    enum { NPG = 5 };
     int pg = 0;
     while (1) {
         vlcd_clear(0);
@@ -9230,8 +9348,11 @@ static void about_screen(void)
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR THE DOWNLOAD", 2);
             vlcd_text_small_center(y0 + w + 18, "AND THE SOURCE CODE", 2);
         } else {
-            const char *const *L = pg == 0 ? P1 : pg == 2 ? P3 : P4;
-            int n = pg == 0 ? (int)(sizeof P1 / sizeof P1[0]) : pg == 2 ? (int)(sizeof P3 / sizeof P3[0]) : (int)(sizeof P4 / sizeof P4[0]);
+            const char *const *const PAGES[] = { P1, NULL, P3, P4, P5 };
+            const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
+                               (int)(sizeof P4 / sizeof P4[0]), (int)(sizeof P5 / sizeof P5[0]) };
+            const char *const *L = PAGES[pg];
+            int n = NL[pg];
             int sp = n > 8 ? 8 : 9;                    /* 9 lines (page 1 with the author) sit 8 px apart */
             int h = 10 + n * sp, y0 = 38 + (90 - h) / 2;
             vlcd_rect(6, y0, VL - 12, h, 1);

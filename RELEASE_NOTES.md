@@ -1,3 +1,29 @@
+# TamaNest 1.5.0 (draft)
+
+## New classic toys
+
+- **Tamagotchi Mini (2017)**, **Tamagotchi Connection V3**, **Tamagotchi Friends** and **Tamagotchi Tama-Go** in
+  CLASSIC TMGC (no figures or connecting to other toys yet).
+- **Digimon D-Tector (beta).** Walk with the device to count steps (motion sensor). Touch the left half of the screen
+  for the light sensor and the right half for the trigger. Steps are confirmed working; the light sensor and trigger
+  still need more testing, so please report how they behave.
+- Connection V3, Tama-Go and Friends use mameise's icons from Paramix Studio.
+
+## New
+
+- **SCREEN OFF** for classic toys (quick menu > EXTRAS): most classic toys never switch their screen off, so TamaNest
+  can do it after 1, 2 or 5 minutes without a button press (default 2 minutes, or NEVER). The game keeps running; any
+  button wakes the screen without acting in the game, and the screen also wakes when the toy beeps.
+- ABOUT & CREDITS has a page for the classic toys' emulators.
+
+## Good to know
+
+- **Battery:** the D-Tector and Tama-Go need more of the processor than the other classic toys, so they use the
+  battery noticeably faster while their screen is on (the D-Tector also keeps the motion sensor on to count steps).
+  The other classic toys are light on the battery. Battery improvements are planned.
+
+<br>
+
 # TamaNest 1.4.0
 
 ## Please reinstall once

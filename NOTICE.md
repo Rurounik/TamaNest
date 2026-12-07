@@ -36,12 +36,26 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
 - **E0C6200 interpreter** (`main/classic/epson6200.h`) by **Rurounik** (TamaNest contribution of 2026-12-06, GNU GPL
   version 3), used unchanged: the CPU and peripherals of the Epson E0C6200 family for the classic Tamagotchi and Digimon
   toys, written after **BrickEmuPy** by azya52 (https://github.com/azya52/BrickEmuPy, `E0C6200.py`, CC0 1.0).
-- TamaNest's own: the glue and picture (`main/classic_game.c`), the icon art (`main/classic/classic_icons.h`) and skins.
+- **GPL191X interpreter** (`main/classic/mini191x.c`, `.h`) by **Rurounik** (TamaNest contribution, GNU GPL version 3),
+  used unchanged: the General Plus GPL191X of the Tamagotchi Mini (2017) and the Digimon D-Tector, based on
+  BrickEmuPy's GPL191X model by azya52 (CC0 1.0).
+- **Connection V3 core** (`main/classic/v3`) from **Paramix Studio** (V3Emu) by mameise, GNU GPL version 3 or later,
+  used unchanged: the Sunplus SPLB32 and its EEPROM, ported by mameise from BrickEmuPy's `SPLB32.py` and
+  `HT24LC08.py` by azya52 (CC0 1.0).
+- **Tama-Go / Friends core** (`main/classic/t7`) from **Paramix Studio** (T7Emu) by mameise, GNU GPL version 3 or later,
+  with one fix by TamaNest (a save now keeps the CPU's flags, `t7.c` / `t7_cpu.c`, marked "TamaNest 2026-12-07"): a C port of the JavaScript emulator **tamago** by asterick (https://github.com/asterick/tamago,
+  declared under the BSD licence; the notes in the source files stay). Built with Paramix's own ESP32 options. The
+  adapter that runs it without the Paradise's file system (`tn_t7_port.c`, `.h`, `tn_6502_api.h`) is by **Rurounik**.
+- **Icons of the Connection V3, Tama-Go and Friends** (`main/classic/paramix_icons.h`): the 20x20 icons drawn by
+  mameise for Paramix Studio, GNU GPL version 3 or later, used unchanged.
+- TamaNest's own: the glue and picture (`main/classic_game.c`), the icon art of the other classic toys
+  (`main/classic/classic_icons.h`) and skins.
 
 ## Contributions
 
-- **Rurounik**: the classic toys (CLASSIC TMGC: the E0C6200 core above, ROM list and key mapping from their 2026-12-06
-  handoff), and (TamaNest contribution of 2026-12-03, GNU GPL version 3): the design of the MyMeets Bluetooth bridge
+- **Rurounik**: the classic toys (CLASSIC TMGC: the E0C6200 and GPL191X cores and the T7 adapter above, ROM list and
+  key mapping from their 2026-12-06 handoff, and the D-Tector's inputs: the step detector, followed in TamaNest's own
+  `main/main.c`, and the light sensor / trigger on the two halves of the touch screen), and (TamaNest contribution of 2026-12-03, GNU GPL version 3): the design of the MyMeets Bluetooth bridge
   (a NimBLE peripheral "TMGC_meets", followed in TamaNest's own `main/t18_ble.c`), the button queue for Meets/On, the
   radio-module delay loops and the location of the flash byte loop that TamaNest runs natively (`t18cpu.c`), and for
   the Waveshare ESP32-S3-LCD-1.54: the pin map (checked against Waveshare's examples) and keeping the LCD's pins

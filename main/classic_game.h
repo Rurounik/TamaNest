@@ -5,17 +5,35 @@
 #include <stdbool.h>
 
 enum { CLS_TAMA = 0, CLS_TAMA_ALT = 1, CLS_DIGI = 2,   /* LCD wiring: icon segments differ */
-       CLS_YAS = 3 };   /* Yasashii: no LCD icons, six lamp buttons instead (see cls_pad_*) */
+       CLS_YAS = 3,     /* Yasashii: no LCD icons, six lamp buttons instead (see cls_pad_*) */
+       /* (2026-12-07) GPL191X toys (classic/mini191x.c, Rurounik's native 6502-family core after BrickEmuPy):
+        * a plain dot matrix, no icons; osc3 = the oscillator (1.5 / 2.4 MHz) */
+       CLS_MINI = 4,    /* Tamagotchi Mini (2017): 16x16 dots */
+       CLS_DTECT = 5,   /* Digimon D-Tector: 30x32 dots */
+       /* (2026-12-07) Connection v3: Paramix Studio's V3 core (classic/v3, mameise, GPL-3.0, after BrickEmuPy's
+        * SPLB32 model, CC0); 32x30 dots and ten icons; osc3 = 4 MHz */
+       CLS_V3 = 6,
+       /* (2026-12-07) Tama-Go / Tamagotchi Friends: Paramix Studio's T7 core (classic/t7, mameise, GPL-3.0, after
+        * asterick/tamago, BSD) with Rurounik's in-memory adapter (tn_t7_port.c); 48x31 dots in four shades and ten
+        * icons; osc3 = 3.03 MHz (Paramix's T7Emu rate) */
+       CLS_T7 = 7 };
 /* where the game keeps its clock in RAM (nibbles; found on the Mac 2026-12-07, scratchpad clk/):
  * CLK_24 at 0x010: sec ones, tens, min ones, tens, hour 0..23 as low nibble + high bit (P1, P1J, P2, Angel, Morino)
  * CLK_12 at 0x01a: sec ones, tens, min ones, tens, hour 1..12, PM flag (Genjintchi, Mothra, Digimon V1-V4)
  * CLK_UMI at 0x010: PM flag, sec ones, tens, min ones, tens, 12-hour BCD ones, tens, 24-hour BCD ones, tens (Umino)
  * CLK_OTCH at 0x102: sec ones, tens, min ones, tens, hour ones (0..9), then hour tens (bit 0) + PM (bit 3);
- *   the hour runs 0..11 (Tamaotch, found 2026-12-07) */
-enum { CLS_CLK_NONE = 0, CLS_CLK_24, CLS_CLK_12, CLS_CLK_UMI, CLS_CLK_OTCH };
+ *   the hour runs 0..11 (Tamaotch, found 2026-12-07)
+ *   CLK_MINI (GPL191X, Mini 2017, found 2026-12-07 tools/classic/gpl/clk.c): RAM 0x97 half-seconds 0..119, 0x98 minute,
+ *   0x99 hour 0..23 (the screen shows AM/PM) */
+/*   CLK_V3 (Connection v3, from mameise's V3Emu notes): 0x81/0x82 sec, 0x83/0x84 min, 0x85 hour 1..12 (0 = never set),
+ *   0x86 PM, day 0x13D/0x13E, month 0x13F
+ *   CLK_T7 (Tama-Go / Friends, from mameise's T7Emu notes): work RAM, binary: hour 0x306 (255 = the game asks for the
+ *   time), minute 0x307, second 0x396 (Friends 0x136), day 0x305, month 0x304 */
+enum { CLS_CLK_NONE = 0, CLS_CLK_24, CLS_CLK_12, CLS_CLK_UMI, CLS_CLK_OTCH, CLS_CLK_MINI, CLS_CLK_V3, CLS_CLK_T7 };
 /* a motion input: CLS_MOT_OTCH = Tamaotch's shake switch on K03, read by a sampling loop that wants short pulses
  * (see cls_shake) */
-enum { CLS_MOT_NONE = 0, CLS_MOT_OTCH };
+enum { CLS_MOT_NONE = 0, CLS_MOT_OTCH, CLS_MOT_DTECT };   /* CLS_MOT_DTECT: D-Tector's step counter, light sensor and
+                                                         * trigger (cls_extra) */
 
 typedef struct {
     const char *name;        /* list name */
@@ -31,6 +49,8 @@ typedef struct {
 enum { CLS_ICO_TAMA = 0, CLS_ICO_DIGI, CLS_ICO_TAMA2, CLS_ICO_MORINO, CLS_ICO_OTCH };
 
 uint32_t cls_crc32(const void *p, uint32_t n);
+uint32_t cls_crc32_add(uint32_t crc, const void *p, uint32_t n);   /* go on from an earlier result (0 = start) */
+bool cls_known_size(uint32_t size);                                 /* some known classic has this file size */
 const ClsInfo *cls_identify(uint32_t crc, uint32_t size);
 int cls_known_count(void);
 const ClsInfo *cls_known(int i);
@@ -59,6 +79,9 @@ void cls_set_pad_art(const uint16_t *rgb, const uint8_t *alpha);
 bool cls_motion_wanted(void);
 bool cls_motion_listening(void);
 void cls_shake(void);
+/* D-Tector's extra inputs (GPL191X key bits, after Rurounik's port): 8 = a step pulse, 16 = light sensor,
+ * 32 = trigger. Held until changed; passed on with the next cls_run_us. */
+void cls_extra(uint8_t bits);
 /* the LCD as a 128x128 RGB565 picture (dot matrix + icons); true when it changed since the last call */
 bool cls_picture(uint16_t *pic128);
 void cls_force_picture(void);
@@ -85,6 +108,7 @@ void cls_clock_set(int secs);                           /* write a time of day i
  * Returns true when it wrote the time (*was = the game's time before). */
 bool cls_clock_follow(int board, int *was);
 void cls_clock_follow_reset(void);
+void cls_clock_date(int month, int day);              /* board date for clocks that keep one (V3); 0 = unknown */
 
 bool cls_snapshot(void);                                /* copy the state (call from the emulator task) */
 bool cls_write_snapshot(const char *path);              /* write the copy (any task) */

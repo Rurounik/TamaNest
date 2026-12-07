@@ -47,8 +47,12 @@ English and Japanese dumps both work. Special editions are recognised automatica
 | Tamagotchi Tamaotch | Shake the device (motion sensor), or press A and C together |
 | Tamagotchi Yasashii | Six lamp buttons above and below the game: tap them, or move the cursor with A and hold A to press; B and C are select and cancel |
 | Digimon V1 (English and Japanese), V2, V3, V4 | |
+| Tamagotchi Mini (2017) | |
+| Digimon D-Tector (US v2) (beta) | Walk with the device to count steps (motion sensor). Touch the left half of the screen for the light sensor, the right half for the trigger |
+| Tamagotchi Connection V3 | |
+| Tamagotchi Friends, Tama-Go | Without figures or connecting to other toys |
 
-Put the ROM files (12 or 16 KB `.bin`) in `roms/` like the others; TamaNest recognises these exact dumps and lists
+Put the ROM files (12 KB to 768 KB `.bin`) in `roms/` like the others; TamaNest recognises these exact dumps and lists
 them under CLASSIC TMGC in the main menu. Their clock follows the device's clock: set it once on the toy's own clock
 screen and it jumps to the right time. Saves work as for the colour toys (no status bars, EZTOOLS, DLC or export).
 
@@ -140,7 +144,8 @@ size, they are scaled to fit):
 - `shell.png` - the border around the game (480x480 fits exactly; the middle is hidden under the game). Transparent
   parts show the game's normal shell colour. It is used while SHELL is set to PICTURE (the first choice).
 - `screen.png` - classic toys only: the picture behind the LCD dots (128x128 fits exactly).
-- `icons.png` - classic toys only: the 8 icons, either one row of 8 (128x16) or two rows of 4 (64x32), in the toy's
+- `icons.png` - classic toys with 8 icons only (not the Mini, D-Tector, Connection V3, Friends or Tama-Go): the 8 icons,
+  either one row of 8 (128x16) or two rows of 4 (64x32), in the toy's
   order. Dark pixels make the icon; light or transparent pixels are left out.
 - `buttons.png` - Tamagotchi Yasashii only: its six buttons as a grid of 3 columns and 4 rows (192x256 fits
   exactly): top buttons (food, smile, heart) unlit, then lit, then bottom buttons (bath, light, scale) unlit, then lit.
@@ -170,7 +175,7 @@ top to bottom).
 | **Automatic saves** | When you leave a game and every 5 minutes, plus a daily backup of each game's save (last 7 days). The game's own saves (purchases, items) are kept. |
 | **ROM folders** | Put ROMs loose in `roms/` or in folders of your own (one level). TamaNest offers once to sort known ROMs into one folder per toy (SETTINGS > ROM FOLDERS: AUTO / OFF). If a ROM file changes, TamaNest notices, reads it again and asks before loading a save made with the old file (SAVE CHECK). |
 | **Shell colours** | Quick menu > EXTRAS > SHELL, for each game: AUTO (the toy's own colour), OFF, 17 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
-| **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii) and Digimon V1-V4 in their own CLASSIC TMGC menu, with the LCD drawn dot by dot and icons of TamaNest's own design. |
+| **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii), Tamagotchi Mini (2017), Connection V3, Friends and Tama-Go, and Digimon V1-V4 and the D-Tector (beta) in their own CLASSIC TMGC menu, with the LCD drawn dot by dot. |
 | **Skins** | Your own pictures for a game's shell, and for the classic toys the screen behind the LCD and the icons (see Skins below). |
 | **Menu colour** | SETTINGS > SCREEN > THEME: TamaNest's menus in green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber or grey. |
 | **Custom status bars** | Hunger and happiness beside the game, in each toy's own style (hidden while the pet is out of its home). |
@@ -215,9 +220,11 @@ TamaNest is free software under the **GNU GPL-3.0**.
   with a generated threaded interpreter and native graphics routines.
 - Meets/On core: the T18 core of **Paramix Studio** (T18Emu) by mameise (GPL-3.0), with TamaNest's translator to
   ESP32 code and native routines.
-- Classic core: the E0C6200 interpreter by **Rurounik**, written after **BrickEmuPy** by azya52
-  (https://github.com/azya52/BrickEmuPy, CC0).
-- Thanks to **Rurounik** for the classic toys, the MyMeets Bluetooth design, the button queue idea, several Meets/On
+- Classic cores: the E0C6200 and GPL191X interpreters by **Rurounik**, written after **BrickEmuPy** by azya52
+  (https://github.com/azya52/BrickEmuPy, CC0); the Connection V3 and Tama-Go / Friends cores of **Paramix Studio**
+  by mameise (GPL-3.0; the V3 core after BrickEmuPy, the Tama-Go core a port of **tamago** by asterick), and
+  mameise's icons for those three toys.
+- Thanks to **Rurounik** for the classic toys (incl. the D-Tector's step counter and touch inputs), the MyMeets Bluetooth design, the button queue idea, several Meets/On
   speed-up ideas and findings for the LCD 1.54 (from their own port to that board).
 - Fonts: **Press Start 2P** (CodeMan38) and **Silkscreen** (Jason Kottke), SIL Open Font License 1.1.
 - Installer: **ESP Web Tools** (Apache-2.0), and Google's **web-serial-polyfill** (Apache-2.0) for Android.

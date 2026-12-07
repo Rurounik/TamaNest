@@ -59,6 +59,14 @@ void motion_off(void)
     ESP_LOGI(TAG, "Motion sensor off");
 }
 
+bool motion_sample(int16_t a[3])
+{
+    uint8_t b[6];
+    if (!s_on || !rd(0x35, b, 6)) return false;
+    for (int k = 0; k < 3; k++) a[k] = (int16_t)(b[2 * k] | (b[2 * k + 1] << 8));
+    return true;
+}
+
 void motion_keys(void) { s_quiet_until = esp_timer_get_time() + 120000; }
 
 /* One jolt = a sharp change between two samples (at least 0.4 g) while the total is clearly away from 1 g
