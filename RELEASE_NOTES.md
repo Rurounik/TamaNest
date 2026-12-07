@@ -1,4 +1,12 @@
-# TamaNest 1.5.0 (draft)
+# TamaNest 1.5.0
+
+## Haven't reinstalled over USB since 1.4.0?
+
+1.4.0 changed how the device's memory is divided, and 1.5.0 needs the new layout. If you haven't reinstalled
+TamaNest over USB since 1.4.0 (for example, you updated to 1.4.0 over Wi-Fi or the SD card), please reinstall once
+from https://waviegotchi.github.io/TamaNest (INSTALL / UPDATE under your board, **without** selecting erase).
+Settings, saves and ROMs are kept. Until then, an update to 1.5.0 over Wi-Fi or the SD card is refused and TamaNest
+stays as it is.
 
 ## New classic toys
 
