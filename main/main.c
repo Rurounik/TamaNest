@@ -39,6 +39,7 @@
 #include "lvgl.h"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
+#include "motion.h"
 #include "driver/i2c_master.h"
 #include "driver/usb_serial_jtag.h"
 #include <sys/stat.h>
@@ -183,6 +184,12 @@ static void skin_shell_free(void);                 /* (2026-12-06) players' own 
 static void skin_shell_prepare(const char *filename);
 static void skin_classic_load(const char *filename);
 static void skin_classic_free(void);
+static bool s_touch_game;                          /* a game uses the touch screen (Yasashii's buttons) */
+static void touch_enable(bool on);
+static bool touch_panel(int *px, int *py);
+static void pad_reset(void);
+static volatile bool s_pad_redraw;                /* Yasashii's buttons must be drawn again (display task) */
+static void pad_border_draw(void);
 static int s_loader = 1;                           /* loading animation: 0 ROLL (end over end), 1 SPIN (default, owner 2026-11-23); NVS settings/loader */
 static int s_menu_bar = 2;                         /* launcher top bar: 0 plain, 1 light band, 2 dark band (default), 3 light band + line,
                                                     * 4 mid band with light text, 5 a line only */
@@ -1091,6 +1098,7 @@ static void bat_icon(uint8_t *px, int stride, int pct, uint8_t o, uint8_t mono, 
 static void battery_draw(void)                    /* in game, from the display task */
 {
     if (s_bat_pct == -2 || !battery_shown() || s_size_q > 12) return;
+    if (s_cls && cls_pad_count()) return;          /* (Yasashii: its top buttons sit in the border) */
     static uint8_t px[BAT_VH][BAT_VW];
     memset(px, 0, sizeof px);
     bat_icon(&px[0][8], BAT_VW, s_bat_pct, 1, 0, (int)(esp_timer_get_time() / 500000));
@@ -1220,6 +1228,7 @@ extern esp_lcd_panel_io_handle_t bsp_display_get_io(void);
 static void game_clock_draw(void)
 {
     if (s_size_q > 12) return;                     /* bigger sizes: no border */
+    if (s_cls && cls_pad_count()) return;          /* (Yasashii: its top buttons sit in the border) */
     int m = clock_shown() ? clock_minute() : -1;
     vlcd_rect(0, 0, GCLK_VW, GCLK_VH, 0);         /* s_vlcd is free while a game runs: use its corner */
     if (s_shot_show) {                             /* screenshot countdown / result instead of the time */
@@ -1512,6 +1521,9 @@ static void display_task(void *arg)
             if (s_clock_redraw) { s_clock_redraw = false; if (!s_lcd_off_shown) game_clock_draw(); }
             if (s_bars_redraw) { s_bars_redraw = false; if (!s_lcd_off_shown) bars_draw(); }
             if (s_shot_req_grab) { s_shot_req_grab = false; shot_grab(); s_shot_grabbed = true; }   /* what is on screen now */
+            if (s_pad_redraw && s_cls && cls_pad_count() && !s_lcd_off_shown) {   /* Yasashii's buttons changed */
+                s_pad_redraw = false; pad_border_draw(); s_show_all = true;
+            }
             int64_t t0 = esp_timer_get_time();
             uint32_t r0 = s_pr_rows;
             uint64_t w0 = s_emu ? s_emu->lcd_writes : 0;
@@ -1540,16 +1552,26 @@ static inline bool in_rrect(int u, int v, int x0, int y0, int x1, int y1, int r)
     int dy = v < y0 + r ? y0 + r - v : v > y1 - r ? v - (y1 - r) : 0;
     return dx * dx + dy * dy <= r * r + r;        /* "+ r": rounder pixel circles */
 }
+#define GAP_SHADE 20                               /* % of the shell's brightness in the gap around the game */
 static inline bool bezel_at(int u, int v)         /* shell colour up to the screen edge, 1 pixel black gap */
 {
     const int g = s_ax / (s_size_q / 4);           /* the game's edge in game pixels (16 at 3x; 56 at 2x on the 1.54) */
     return !in_rrect(u, v, g - 1, g - 1, g + GRAM_W, g + GRAM_H, 2);
 }
 
+/* The gap around the game (2026-12-07): a very dark shade of the shell, not pure black - a long black column on the
+ * AMOLED made the shell above and below it look lighter (vertical lines from the gap's corners to the screen edge,
+ * owner's report; the panel's column crosstalk). c: the shell as sent (colour tables applied, not swapped). */
+static inline uint16_t gap_col(uint16_t c)
+{
+    return (uint16_t)(((c >> 11) * GAP_SHADE / 100) << 11 | (((c >> 5) & 63) * GAP_SHADE / 100) << 5 | ((c & 31) * GAP_SHADE / 100));
+}
 static void bezel_rect(int x0, int y0, int x1, int y1)    /* render [x0,x1)x[y0,y1) of the bezel band */
 {
     uint16_t c = s_bezel_col;
     if (colour_fx_on() && s_col_lut) c = s_col_lut[c];
+    uint16_t gp = gap_col(c);
+    gp = (uint16_t)((gp >> 8) | (gp << 8));
     c = (uint16_t)((c >> 8) | (c << 8));
     const int rows = (STRIP_BYTES / 2 / (x1 - x0)) & ~1;
     for (int ys = y0; ys < y1; ys += rows) {     /* in strips that fit the DMA buffer */
@@ -1559,7 +1581,7 @@ static void bezel_rect(int x0, int y0, int x1, int y1)    /* render [x0,x1)x[y0,
             for (int x = x0; x < x1; x++) {
                 uint16_t p = c;
                 if (s_shell_pic) { p = shell_at(x, y); if (colour_fx_on() && s_col_lut) p = s_col_lut[p]; p = (uint16_t)((p >> 8) | (p << 8)); }
-                *o++ = (s_shell_pic || bezel_at(x / (s_size_q / 4), y / (s_size_q / 4))) ? p : 0;   /* in game pixels (a picture: no black ring) */
+                *o++ = (s_shell_pic || bezel_at(x / (s_size_q / 4), y / (s_size_q / 4))) ? p : gp;   /* in game pixels (a picture: no ring) */
             }
         esp_lv_adapter_dummy_draw_blit(s_disp, x0, ys, x1, ye, s_strip, true);
     }
@@ -1567,6 +1589,7 @@ static void bezel_rect(int x0, int y0, int x1, int y1)    /* render [x0,x1)x[y0,
 
 static void bezel_draw(void)
 {
+    s_pad_redraw = true;
     if (s_size_q > 12) return;                     /* bigger sizes: black around the game */
     if (!s_bezel_col) return;
     const int g0 = s_ax, ge = s_ax + s_area;      /* the game area (48..432 at 3x) */
@@ -1611,6 +1634,89 @@ static void panel_wake_end(void)
     s_panel_asleep = false;
 }
 static void panel_wake_now(void) { if (panel_wake_begin()) panel_wake_end(); }
+
+/* Yasashii's six buttons at the panel's full resolution (owner 2026-12-07: smoother, and out of the way of a screen
+ * picture): 64x64 sprites from classic_game.c (built again only when a button's state changes), centred at
+ * PADX_k / PADY in the shell border - top row above the game, bottom row below it, reaching a little into the game
+ * square. Rows in the border are sent by pad_border_draw; rows inside the game are laid over each game row in
+ * game_present (pad_overlay). Touch: the third of the screen above / below (pad_hit). */
+#define PAD_R 32
+static inline int pad_x(int k) { return 100 + 140 * (k % 3); }
+static inline int pad_y(int k) { return k < 3 ? 36 : SCR_H - 36; }
+static uint16_t *s_pad_spr; static uint8_t *s_pad_sa;   /* PSRAM: 6 sprites of 64x64 */
+static uint8_t s_pad_key[6];
+static void pad_sprites_invalidate(void) { memset(s_pad_key, 0xFF, sizeof s_pad_key); s_pad_redraw = true; }
+static void pad_sprites_free(void) { heap_caps_free(s_pad_spr); heap_caps_free(s_pad_sa); s_pad_spr = NULL; s_pad_sa = NULL; }
+static bool pad_sprites_update(void)
+{
+    if (!s_pad_spr) {
+        s_pad_spr = heap_caps_malloc(6 * 64 * 64 * 2, MALLOC_CAP_SPIRAM); s_pad_sa = heap_caps_malloc(6 * 64 * 64, MALLOC_CAP_SPIRAM);
+        if (!s_pad_spr || !s_pad_sa) { pad_sprites_free(); return false; }
+        memset(s_pad_key, 0xFF, sizeof s_pad_key);
+    }
+    uint8_t lamps, held; int cur;
+    cls_pad_state(&lamps, &held, &cur);
+    for (int k = 0; k < 6; k++) {
+        const uint8_t key = (uint8_t)(((lamps >> k) & 1) | (((held >> k) & 1) << 1) | ((cur == k) << 2));
+        if (key == s_pad_key[k]) continue;
+        cls_pad_sprite(k, key & 1, key & 2, key & 4, s_pad_spr + k * 4096, s_pad_sa + k * 4096);
+        s_pad_key[k] = key;
+    }
+    return true;
+}
+static inline uint16_t pad_mix(int k, int sx, int sy, uint16_t under_sw)   /* sprite pixel over a sent (swapped) pixel */
+{
+    const int i = k * 4096 + sy * 64 + sx, a = s_pad_sa[i];
+    if (!a) return under_sw;
+    uint16_t c = s_pad_spr[i];
+    if (colour_fx_on() && s_col_lut) c = s_col_lut[c];
+    if (a < 255) c = mixa565(c, (uint16_t)((under_sw >> 8) | (under_sw << 8)), a);
+    return (uint16_t)((c >> 8) | (c << 8));
+}
+static void pad_overlay(int Y, uint16_t *line, int lx0, int w)   /* game row Y: line[p] = panel x s_ax + p */
+{
+    if (!s_pad_spr) return;
+    for (int k = 0; k < 6; k++) {
+        const int sy = Y - (pad_y(k) - PAD_R);
+        if (sy < 0 || sy >= 64) continue;
+        const int bx = pad_x(k) - PAD_R;
+        for (int sx = 0; sx < 64; sx++) {
+            const int p = bx + sx - s_ax;
+            if (p >= lx0 && p < lx0 + w) line[p] = pad_mix(k, sx, sy, line[p]);
+        }
+    }
+}
+static inline uint16_t border_px(int x, int y)     /* the border at panel x, y as bezel_rect sends it (swapped) */
+{
+    if (s_size_q > 12 || !s_bezel_col) return 0;
+    uint16_t p = s_shell_pic ? shell_at(x, y) : s_bezel_col;
+    if (colour_fx_on() && s_col_lut) p = s_col_lut[p];
+    if (!s_shell_pic && !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4))) p = gap_col(p);
+    return (uint16_t)((p >> 8) | (p << 8));
+}
+static void pad_border_draw(void)                  /* display task (or before the game's first picture) */
+{
+    if (!pad_sprites_update()) return;
+    for (int k = 0; k < 6; k++) {
+        const int x0 = pad_x(k) - PAD_R, y0 = pad_y(k) - PAD_R;
+        for (int Y = y0; Y < y0 + 64;) {           /* blocks of rows outside the game square */
+            if (Y >= s_ax && Y < s_ax + s_area) { Y++; continue; }
+            int Ye = Y;
+            while (Ye < y0 + 64 && !(Ye >= s_ax && Ye < s_ax + s_area) && Ye - Y < 32) Ye++;
+            uint16_t *o = s_strip;
+            for (int y = Y; y < Ye; y++)
+                for (int sx = 0; sx < 64; sx++) *o++ = pad_mix(k, sx, y - y0, border_px(x0 + sx, y));
+            esp_lv_adapter_dummy_draw_blit(s_disp, x0, Y, x0 + 64, Ye, s_strip, true);
+            Y = Ye;
+        }
+    }
+}
+static int pad_hit(int px, int py)                 /* the button under a touch at panel px, py (-1 = none) */
+{
+    const int row = py < SCR_H / 6 + 4 ? 0 : py >= SCR_H - SCR_H / 6 - 4 ? 3 : -1;
+    if (row < 0 || px < 0 || px >= SCR_W) return -1;
+    return row + (px < 170 ? 0 : px < 310 ? 1 : 2);
+}
 
 static void game_display_begin(void)
 {
@@ -1739,6 +1845,7 @@ static void game_present(void)
         battery_draw();
         game_clock_draw();
         bars_draw();
+        if (s_cls && cls_pad_count()) { s_pad_redraw = false; pad_border_draw(); }
         s_show_all = true;
         game_present();                           /* draw the picture first, then light the panel */
         panel_wake_end();
@@ -1774,7 +1881,7 @@ static void game_present(void)
     }
     s_show_all = false;
     if (x1 < 0) { xSemaphoreGive(s_ready_mtx); return; }
-    if (s_cls && s_skin_hi) {                      /* (segment shadows fall a little right of / below a change) */
+    if (s_cls) {                                   /* (segment shadows fall a little right of / below a change) */
         x1 = x1 + 2 < GRAM_W ? x1 + 2 : GRAM_W - 1;
         y1 = y1 + 2 < GRAM_H ? y1 + 2 : GRAM_H - 1;
     }
@@ -1844,6 +1951,28 @@ static void game_present(void)
                     }
                     lineN[p] = out;
                 }
+                if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);   /* Yasashii's buttons reaching into the game */
+                memcpy(o, lineN + lx0, (size_t)w * 2);
+                o += w;
+                built = -1;
+                continue;
+            }
+            if (s_cls) {   /* classic, plain look (owner 2026-12-07): the same faint shadow as with a screen picture -
+                            * lit dots and icons darken the LCD 10% SH panel pixels down and right. (A classic with a
+                            * screen picture took the path above and never gets here, so no double shadow.) */
+                const int SH = (4 * s_area + 192) / 384;
+                const uint16_t INKC = RGB565(34, 38, 40);
+                const uint16_t *src = s_shown[sy], *ssrc = py >= SH ? s_shown[s_srcx[py - SH]] : NULL;
+                for (int p = lx0; p < lx0 + w; p++) {
+                    const uint16_t k = src[s_srcx[p]];
+                    uint16_t c = k;
+                    if (bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
+                    if (inv) c = (uint16_t)~c;
+                    if (fx) c = s_col_lut[c];
+                    if (k != INKC && ssrc && p >= SH && ssrc[s_srcx[p - SH]] == INKC) c = mixa565(0, c, 26);
+                    lineN[p] = (uint16_t)((c >> 8) | (c << 8));
+                }
+                if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);   /* Yasashii's buttons reaching into the game */
                 memcpy(o, lineN + lx0, (size_t)w * 2);
                 o += w;
                 built = -1;
@@ -4397,6 +4526,7 @@ static void cls_emu_task(void *arg)
     int64_t last = esp_timer_get_time(), owed = 0, st_t0 = last, st_busy = 0;
     uint64_t st_g0 = 0, ck_next = 0;
     int64_t ck_t0 = 0; uint32_t ck_b0 = 0; bool ck_ok = false;
+    int64_t mot_next = 0, mot_idle = 0; uint8_t mot_keys = 0;
     s_cpic_pend = false;
     while (s_emu_running) {
         int64_t now = esp_timer_get_time();
@@ -4429,6 +4559,24 @@ static void cls_emu_task(void *arg)
                 ESP_LOGI(TAG, "Classic clock set to the board time %02d:%02d:%02d (the game had %02d:%02d:%02d)",
                          board / 3600, board / 60 % 60, board % 60, was / 3600, was / 60 % 60, was % 60);
         }
+        if (s_cls_info->motion) {
+            /* (2026-12-07) Tamaotch's shake activity: the motion sensor runs only while the game is in it (powered
+             * down again 2 s after), read every ~8 ms; a shake while the game listens becomes a burst of switch
+             * pulses (classic_game.c cls_shake). A and C together also shake (no sensor needed). */
+            const int64_t tn = esp_timer_get_time();
+            if (s_btn_mask != mot_keys) { mot_keys = s_btn_mask; motion_keys(); }
+            if (cls_motion_wanted()) {
+                mot_idle = 0;
+                if (tn >= mot_next) {
+                    mot_next = tn + 8000;
+                    if (motion_on() && motion_jolt() && !s_btn_mask && cls_motion_listening()) {
+                        cls_shake();
+                        ESP_LOGI(TAG, "Classic: shake sent to the game");
+                    }
+                }
+            } else if (!mot_idle) mot_idle = tn;
+            else if (tn - mot_idle > 2000000) motion_off();
+        }
         if (s_snap_req) { cls_snapshot(); s_snap_req = false; s_snap_done = true; }
         if (s_emu_job) { s_emu_job(s_emu_job_arg); s_emu_job = NULL; s_emu_job_done = true; }
         now = esp_timer_get_time();
@@ -4440,6 +4588,7 @@ static void cls_emu_task(void *arg)
         }
         vTaskDelay(1);
     }
+    motion_off();
     pm_hold(s_pm_emu, false);
     s_emu_task_alive = false;
     vTaskDelete(NULL);
@@ -4460,6 +4609,8 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
         show_error("CANNOT LOAD ROM", ci->name);
         return false;
     }
+    pad_reset();
+    if (cls_pad_count()) { s_touch_game = true; touch_enable(true); }   /* Yasashii: its buttons can be tapped */
     skin_classic_load(filename);                  /* the player's own screen / icons pictures, if any */
     skin_shell_prepare(filename);
     s_emu = NULL;
@@ -4704,6 +4855,8 @@ static void game_stop(void)
     }
     skin_shell_free();
     skin_classic_free();
+    if (s_touch_game) { touch_enable(false); s_touch_game = false; }
+    pad_sprites_free();
     if (s_cls) { cls_close(); heap_caps_free(s_cls_rom); s_cls_rom = NULL; s_cls = false; s_cls_scr_on = false; }
     if (s_emu) {
         if (s_rom_in_store) { s_rom_in_store = false; rom_ram_free(); }   /* the ROM store stays mapped; overflow blocks freed */
@@ -4998,6 +5151,42 @@ static void game_loop(void)                       /* menus run at full speed; in
     game_loop_run();
     pm_hold(s_pm_ui, true);
 }
+/* Yasashii's six lamp buttons (2026-12-07, owner: touch + an A cursor; touch also on the 1.54). Touch: a finger on a
+ * button holds it down. Keys: A shows the cursor (a dark ring) and each A tap moves it on; A held PAD_HOLD_MS presses
+ * the marked button for as long as A stays down. The cursor hides after PAD_CURSOR_S without A. B = Select and
+ * C = Cancel go to the game as usual (classic_game.c). */
+#define PAD_HOLD_MS 350
+#define PAD_CURSOR_S 8
+static int s_pad_cur = -1, s_pad_last;
+static int64_t s_pad_a_down, s_pad_seen;
+static void pad_reset(void) { s_pad_cur = -1; s_pad_last = 0; s_pad_a_down = 0; if (s_cls) cls_set_pad(0, -1); pad_sprites_invalidate(); }
+static void pad_update(int64_t now, uint8_t keys)
+{
+    uint8_t down = 0;
+    int px, py;
+    if (s_touch_game && s_cls_scr_on && touch_panel(&px, &py)) {
+        const int k = pad_hit(px, py);
+        if (k >= 0) { down |= (uint8_t)(1u << k); s_pad_cur = -1; }   /* touching: no cursor needed */
+    }
+    const bool a = keys & 1;
+    if (a) {
+        if (!s_pad_a_down) s_pad_a_down = now;
+        if (s_pad_cur >= 0 && now - s_pad_a_down >= PAD_HOLD_MS * 1000LL) down |= (uint8_t)(1u << s_pad_cur);
+        s_pad_seen = now;
+    } else if (s_pad_a_down) {                       /* A released: a tap moves the cursor (or shows it) */
+        if (now - s_pad_a_down < PAD_HOLD_MS * 1000LL || s_pad_cur < 0)
+            s_pad_cur = s_pad_cur < 0 ? s_pad_last : (s_pad_cur + 1) % 6;
+        s_pad_a_down = 0; s_pad_seen = now;
+    }
+    if (s_pad_cur >= 0) { s_pad_last = s_pad_cur; if (!a && now - s_pad_seen > PAD_CURSOR_S * 1000000LL) s_pad_cur = -1; }
+    cls_set_pad(down, s_pad_cur);
+    static uint32_t seen = 0xFFFFFFFFu;            /* ask the display task to draw changed buttons */
+    uint8_t lamps, held; int cur;
+    cls_pad_state(&lamps, &held, &cur);
+    const uint32_t sig = lamps | (uint32_t)held << 8 | (uint32_t)(cur + 1) << 16;
+    if (sig != seen) { seen = sig; s_pad_redraw = true; }
+    if (s_pad_redraw) xSemaphoreGive(s_present_req);
+}
 static void game_loop_run(void)
 {
     int64_t last_frame = 0, last_change = 0, last_save = esp_timer_get_time();
@@ -5041,6 +5230,7 @@ static void game_loop_run(void)
         s_btn_mask = (uint8_t)((c_block ? (keys_game & ~4) : keys_game) | (now < wake_until ? 1 : 0)
                              | (care_c_from && now >= care_c_from && now < care_c_from + 150000 ? 4 : 0));   /* the C that closed a menu is not for the game */
         if (s_t18) kq_push(s_btn_mask);
+        if (s_cls && cls_pad_count()) { pad_update(now, keys_game); s_btn_mask &= (uint8_t)~1; }   /* A = the button cursor */
 #if TL_AUTOTEST
         if (s_autotest) {
             static int64_t at0; if (!at0) at0 = now;
@@ -5067,6 +5257,7 @@ static void game_loop_run(void)
                 c_last_down = c_down_since = now;
             } else if (now - c_down_since >= MENU_HOLD_MS * 1000LL) {
                 if (c_double) break;                      /* back to the ROM menu (saves) */
+                if (s_cls) pad_reset();                   /* (no finger / A held on a button while the menu is open) */
                 quick_menu();
                 if (s_care_redraw) { s_care_redraw = false; care_c_from = esp_timer_get_time() + 300000; }
                 keys_poll();
@@ -5897,6 +6088,8 @@ static void skin_classic_free(void)
     heap_caps_free(s_skin_hl); heap_caps_free(s_skin_ghl); s_skin_hl = s_skin_ghl = NULL;
     heap_caps_free(s_skin_ic64); heap_caps_free(s_skin_icm); heap_caps_free(s_skin_scr_a480); s_skin_scr_a480 = NULL;
     s_skin_scr480 = s_skin_scr128 = s_skin_hi = s_skin_hi_gh = NULL; s_skin_ic64 = s_skin_icm = NULL; s_skin_hi_n = 0;
+    cls_set_pad_art(NULL, NULL);
+    pad_sprites_invalidate();
 }
 /* A printed background on a real toy sits BEHIND the LCD: seen through its polarisers it is paler, greyer and
  * tinted towards the LCD's own colour. Same strength for every skin (owner's pick from mock-ups: 65 of 100):
@@ -5950,6 +6143,16 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
         }
         heap_caps_free(ip); heap_caps_free(ia);
     } else if (skin_file(dir, "icons", fn, sizeof fn)) ESP_LOGW(TAG, "Skin: %s not used (not a PNG or BMP)", fn + 8);
+    if (cls_pad_count() && skin_file(dir, "buttons", fn, sizeof fn)) {   /* Yasashii: the six buttons, unlit and lit */
+        uint16_t *bp = heap_caps_malloc(192 * 256 * 2, MALLOC_CAP_SPIRAM); uint8_t *ba = heap_caps_malloc(192 * 256, MALLOC_CAP_SPIRAM);
+        int bw = 0, bh = 0;
+        if (bp && ba && img_load(fn, 192, 256, bp, ba, &bw, &bh, err, sizeof err)) {
+            cls_set_pad_art(bp, ba);
+            pad_sprites_invalidate();
+            ESP_LOGI(TAG, "Skin: buttons picture %s (%dx%d)", fn + 8, bw, bh);
+        } else ESP_LOGW(TAG, "Skin: %s not used (%s)", fn + 8, bp && ba ? err : "not enough memory");
+        heap_caps_free(bp); heap_caps_free(ba);
+    }
     const uint16_t paper = RGB565(196, 204, 182);  /* the plain LCD colour (transparent parts, or no screen picture) */
     uint16_t *bg = heap_caps_malloc(480 * 480 * 2, MALLOC_CAP_SPIRAM), *b128 = heap_caps_malloc(128 * 128 * 2, MALLOC_CAP_SPIRAM);
     bool have_screen = false;
@@ -6241,8 +6444,16 @@ static int cls_scan(ClsRom *out, int max)
             if (rename(from, to) == 0) { snprintf(out[i].dir, sizeof out[i].dir, "CLASSIC"); ESP_LOGI(TAG, "ROM folders: %s -> roms/CLASSIC/", out[i].file); }
         }
     }
-    for (int i = 1; i < n; i++)                        /* the table's order: Tamagotchis, then Digimon */
-        for (int j = i; j > 0 && out[j - 1].order > out[j].order; j--) { ClsRom t = out[j]; out[j] = out[j - 1]; out[j - 1] = t; }
+    /* SETTINGS > ROM ORDER, as in COLOUR TMGC: oldest first / newest first (same year: the table's order) / A-Z */
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0; j--) {
+            const ClsRom *a = &out[j - 1], *b = &out[j];
+            int ka = atoi(a->ci->year), kb = atoi(b->ci->year);
+            if (s_rom_order == 1) { ka = -ka; kb = -kb; }
+            int c = s_rom_order == 2 ? strcmp(a->ci->name, b->ci->name) : ka != kb ? ka - kb : a->order - b->order;
+            if (c <= 0) break;
+            ClsRom t = out[j]; out[j] = out[j - 1]; out[j - 1] = t;
+        }
     return n;
 }
 static void classic_menu(void)
@@ -6263,12 +6474,14 @@ static void classic_menu(void)
         while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
         return;
     }
-    static const char *items[24];
-    for (int i = 0; i < n; i++) items[i] = roms[i].ci->name;
+    static const char *items[24], *years[24];
+    for (int i = 0; i < n; i++) { items[i] = roms[i].ci->name; years[i] = roms[i].ci->year; }   /* year on the highlighted row, as in COLOUR TMGC */
     static int sel;
     if (sel >= n) sel = 0;
     while (1) {
+        s_list_right = years;
         int r = run_list(IC_CLASSIC " CLASSIC TMGC", items, n, sel);
+        s_list_right = NULL;
         if (r < 0) return;
         sel = r;
         char path[160];
@@ -7895,6 +8108,30 @@ static void update_refused(void)
     update_screen(B, 3, "C:BACK");
     while (!(keys_poll() & 4)) vTaskDelay(pdMS_TO_TICKS(10));
 }
+/* BIGGER APP SLOTS (2026-12-07): 3 MB each since 1.4.0 (was 2 MB) - more room for new cores. An online update cannot
+ * change the flash layout, so devices updated online keep the 2 MB slots until they are reinstalled once over USB
+ * from the website (settings in NVS and saves on the SD card are kept). They are told once per version at start-up,
+ * and an update that no longer fits is refused with the same advice. */
+#define APP_SLOT_NEW 0x300000
+static const char *const SLOT_MSG[6] = { "THIS UPDATE NEEDS A", "ONE-TIME REINSTALL FROM", "WAVIEGOTCHI.GITHUB.IO/",
+                                         "TAMANEST (SETTINGS AND", "SAVES ARE KEPT).", "TAMANEST WAS NOT CHANGED." };
+static void old_layout_check(void)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (!run || run->size >= APP_SLOT_NEW) return;
+    const char *ver = esp_app_get_description()->version;
+    int key = (int)(rs_fnv((const uint8_t *)ver, strlen(ver)) & 0x7fffffff), seen = 0;
+    nvs_handle_t h;
+    if (nvs_open("settings", NVS_READONLY, &h) == ESP_OK) { nvs_get_i32(h, "layoutmsg", (int32_t *)&seen); nvs_close(h); }
+    ESP_LOGW(TAG, "Old flash layout: app slot %lu bytes (new installs have %u) - reinstall from the website once",
+             (unsigned long)run->size, APP_SLOT_NEW);
+    if (seen == key) return;
+    static const char *const L[6] = { "TAMANEST NEEDS MORE ROOM", "FOR FUTURE UPDATES.", "PLEASE REINSTALL IT ONCE",
+                                      "FROM WAVIEGOTCHI.GITHUB.IO", "/TAMANEST. SETTINGS AND", "SAVES ARE KEPT." };
+    update_screen(L, 6, "B:OK");
+    while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
+    save_flag("layoutmsg", key);
+}
 static void update_install(const char *now, const char *file)
 {
     if (!update_battery_ok()) return;
@@ -7909,6 +8146,13 @@ static void update_install(const char *now, const char *file)
         return;
     }
     const esp_partition_t *dst = esp_ota_get_next_update_partition(NULL);
+    if (dst && (uint32_t)img > dst->size) {         /* bigger than this device's app slot (old 2 MB layout) */
+        fclose(f);
+        ESP_LOGW(TAG, "Update refused: %ld bytes do not fit the %lu-byte app slot (old flash layout)", img, (unsigned long)dst->size);
+        update_screen(SLOT_MSG, 6, "C:BACK");
+        while (!(keys_poll() & 4)) vTaskDelay(pdMS_TO_TICKS(10));
+        return;
+    }
     esp_ota_handle_t h = 0;
     esp_err_t err = dst ? esp_ota_begin(dst, OTA_WITH_SEQUENTIAL_WRITES, &h) : ESP_FAIL;
     uint8_t *buf = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL);
@@ -8140,7 +8384,8 @@ static lv_indev_t *s_touch;
 static void touch_enable(bool on)
 {
 #if CONFIG_TAMANEST_BOARD_LCD154
-    (void)on; return;                              /* (1.54: touch chip stays in reset, keys only) */
+    if (!s_touch_game) { (void)on; return; }        /* (1.54: touch chip stays in reset, keys only - except for a game
+                                                    * with on-screen buttons, Yasashii, owner 2026-12-07) */
 #endif
     if (on) { gpio_set_level(BSP_LCD_TOUCH_RST, 1); vTaskDelay(pdMS_TO_TICKS(120)); }   /* chip starts up */
     bsp_display_lock(-1);
@@ -8150,11 +8395,12 @@ static void touch_enable(bool on)
     if (!on) gpio_set_level(BSP_LCD_TOUCH_RST, 0);
     ESP_LOGI(TAG, "Touch %s%s", on ? "on" : "off", s_touch ? "" : " (no input device)");
 }
-static bool touch_point(int *vx, int *vy)          /* pressed? and where, in virtual LCD pixels */
+static bool touch_panel(int *px, int *py)          /* pressed? and where, in panel pixels (as the picture is turned) */
 {
 #if CONFIG_TAMANEST_BOARD_LCD154
-    (void)vx; (void)vy;                            /* 1.54-inch board: keys only (the keyboard's keys are smaller than a */
-    return false;                                  /* fingertip there; phone setup is the easy way) - owner 2026-12-04 */
+    if (!s_touch_game) { (void)px; (void)py; return false; }   /* 1.54-inch board: keys only (the keyboard's keys are
+                                                    * smaller than a fingertip there; phone setup is the easy way) - owner
+                                                    * 2026-12-04; Yasashii's big buttons can be tapped */
 #endif
     if (!s_touch) return false;
     lv_point_t p;
@@ -8168,8 +8414,15 @@ static bool touch_point(int *vx, int *vy)          /* pressed? and where, in vir
     if (s_flip == OR_BOTTOM) { x = SCR_W - 1 - tx; y = SCR_H - 1 - ty; }
     else if (s_flip == OR_LEFT) { x = ty; y = SCR_W - 1 - tx; }        /* device turned a quarter left */
     else if (s_flip == OR_RIGHT) { x = SCR_H - 1 - ty; y = tx; }       /* device turned a quarter right */
-    *vx = x / 3; *vy = y / 3;
+    *px = x; *py = y;
     s_ui_poke = esp_timer_get_time();
+    return true;
+}
+static bool touch_point(int *vx, int *vy)          /* pressed? and where, in virtual LCD pixels */
+{
+    int x, y;
+    if (!touch_panel(&x, &y)) return false;
+    *vx = x / 3; *vy = y / 3;
     return true;
 }
 
@@ -9146,6 +9399,7 @@ static void ui_task(void *arg)
         }
         ESP_LOGI(TAG, "TamaNest %s (app slot %s)", esp_app_get_description()->version, run ? run->label : "?");
     }
+    old_layout_check();
 #if TL_AUTOTEST == 2
     for (int round = 0; round < 3; round++) {   /* (2026-12-06) P's catch game replays from the owner's 15 s saves */
         static char lp[64]; snprintf(lp, sizeof lp, "/sdcard/saves/ps_en_auto_%d.sav", round);

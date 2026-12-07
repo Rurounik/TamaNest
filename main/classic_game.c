@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #ifdef CLS_HOST
 #define CLS_ALLOC_FAST(n) calloc(1, n)
 #define CLS_ALLOC_BIG(n)  calloc(1, n)
@@ -19,22 +20,28 @@
 #define CLS_FREE(p)       heap_caps_free(p)
 #endif
 
-/* The 13 classics of step 1 (exact dumps by CRC-32, from Rurounik's ROM list). Tamaotch (motion sensor) and
- * Yasashii (touch buttons, lamps) come later. Shell colours are only a starting point (SHELL picks others). */
+/* The classics (exact dumps by CRC-32, from Rurounik's ROM list). Shell colours are only a starting point
+ * (SHELL picks others). */
 static const ClsInfo KNOWN[] = {
-    { "P1",             "1997", 0x5c864cb1u, 12288, 1600000, CLS_TAMA_ALT, false, 168, 200, 232, CLS_CLK_24, CLS_ICO_TAMA },
-    { "P1 JAPAN",       "1996", 0x15647a14u, 12288, 1600000, CLS_TAMA_ALT, false, 236, 184, 204, CLS_CLK_24, CLS_ICO_TAMA },
-    { "P2",             "1997", 0x9f97539eu, 12288, 1600000, CLS_TAMA_ALT, false, 176, 220, 188, CLS_CLK_24, CLS_ICO_TAMA },
-    { "ANGEL",          "1997", 0x87bcb59fu, 16384, 1060000, CLS_TAMA_ALT, true,  214, 200, 236, CLS_CLK_24, CLS_ICO_TAMA2 },
-    { "MORINO",         "1997", 0x647ea772u, 16384, 1060000, CLS_TAMA_ALT, true,  190, 214, 160, CLS_CLK_24, CLS_ICO_MORINO },
-    { "UMINO",          "1997", 0xbaae4199u, 16384, 1060000, CLS_TAMA,     true,  160, 206, 220, CLS_CLK_UMI, CLS_ICO_TAMA2 },
-    { "GENJINTCHI",     "1997", 0xbbf6b4feu, 16384, 1060000, CLS_TAMA,     true,  222, 196, 160, CLS_CLK_12, CLS_ICO_TAMA2 },
-    { "MOTHRA",         "1997", 0x85e4bee9u, 16384, 1060000, CLS_TAMA,     false, 232, 210, 150, CLS_CLK_12, CLS_ICO_TAMA2 },
-    { "DIGIMON V1",     "1997", 0xbd56e590u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI },
-    { "DIGIMON V1 JP",  "1997", 0x08ffac1bu, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI },
-    { "DIGIMON V2",     "1997", 0x19a9e54eu, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI },
-    { "DIGIMON V3",     "1998", 0x3000cf30u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI },
-    { "DIGIMON V4",     "1998", 0x27df4fd6u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI },
+    { "P1",             "1997", 0x5c864cb1u, 12288, 1600000, CLS_TAMA_ALT, false, 168, 200, 232, CLS_CLK_24, CLS_ICO_TAMA, 0 },
+    { "P1 JAPAN",       "1996", 0x15647a14u, 12288, 1600000, CLS_TAMA_ALT, false, 236, 184, 204, CLS_CLK_24, CLS_ICO_TAMA, 0 },
+    { "P2",             "1997", 0x9f97539eu, 12288, 1600000, CLS_TAMA_ALT, false, 176, 220, 188, CLS_CLK_24, CLS_ICO_TAMA, 0 },
+    { "ANGEL",          "1997", 0x87bcb59fu, 16384, 1060000, CLS_TAMA_ALT, true,  214, 200, 236, CLS_CLK_24, CLS_ICO_TAMA2, 0 },
+    { "MORINO",         "1998", 0x647ea772u, 16384, 1060000, CLS_TAMA_ALT, true,  190, 214, 160, CLS_CLK_24, CLS_ICO_MORINO, 0 },
+    { "UMINO",          "1998", 0xbaae4199u, 16384, 1060000, CLS_TAMA,     true,  160, 206, 220, CLS_CLK_UMI, CLS_ICO_TAMA2, 0 },
+    { "GENJINTCHI",     "1997", 0xbbf6b4feu, 16384, 1060000, CLS_TAMA,     true,  222, 196, 160, CLS_CLK_12, CLS_ICO_TAMA2, 0 },
+    { "MOTHRA",         "1997", 0x85e4bee9u, 16384, 1060000, CLS_TAMA,     false, 232, 210, 150, CLS_CLK_12, CLS_ICO_TAMA2, 0 },
+    { "DIGIMON V1",     "1997", 0xbd56e590u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI, 0 },
+    { "DIGIMON V1 JP",  "1997", 0x08ffac1bu, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI, 0 },
+    { "DIGIMON V2",     "1997", 0x19a9e54eu, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI, 0 },
+    { "DIGIMON V3",     "1998", 0x3000cf30u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI, 0 },
+    { "DIGIMON V4",     "1998", 0x27df4fd6u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI, 0 },
+    /* Tamaotch (1998, themed on actress Tamao Nakamura): its 4th menu item is a shake activity, read from a
+     * vibration switch on K03 (CLS_MOT_OTCH) */
+    { "TAMAOTCH",       "1998", 0xa491fb55u, 16384, 1060000, CLS_TAMA,     false, 240, 196, 178, CLS_CLK_OTCH, CLS_ICO_OTCH, CLS_MOT_OTCH },
+    /* Yasashii (1998, "kind" Tamagotchi): six buttons with lamps that light when the pet wants something, plus
+     * Select / Cancel; no LCD icons (CLS_YAS) */
+    { "YASASHII",       "1998", 0x0549477au, 16384, 1060000, CLS_YAS,      false, 236, 206, 110, CLS_CLK_12, CLS_ICO_TAMA, 0 },
 };
 #define NKNOWN ((int)(sizeof KNOWN / sizeof KNOWN[0]))
 int cls_known_count(void) { return NKNOWN; }
@@ -76,14 +83,20 @@ bool cls_open(const ClsInfo *ci, const uint8_t *rom)
     cls_reset();
     return true;
 }
+static uint16_t *s_pad_art; static uint8_t *s_pad_a;   /* PSRAM: the player's buttons.png (12 cells of 64x64) */
 void cls_close(void)
 {
     CLS_FREE(s_sk_bg); s_sk_bg = NULL; s_sk_has_icons = false; s_keyed = false;
+    CLS_FREE(s_pad_art); s_pad_art = NULL; CLS_FREE(s_pad_a); s_pad_a = NULL;
     CLS_FREE(s_c); s_c = NULL;
     CLS_FREE(s_snap); s_snap = NULL;
     s_ci = NULL; s_rom = NULL;
 }
-static void cls_rebase(void) { s_base = s_c->s.ticks; s_us = 0; s_hz = ep_hz(s_c); s_force = true; cls_clock_follow_reset(); }
+/* (motion, see cls_shake) */
+static uint8_t s_sh_left, s_sh_phase;      /* pulses still to send; 1 = waiting to switch on, 2 = on */
+static uint64_t s_sh_next, s_sh_until;     /* (ticks) next pulse may start / give the pulse up */
+static uint8_t s_keys_prev;
+static void cls_rebase(void) { s_base = s_c->s.ticks; s_us = 0; s_hz = ep_hz(s_c); s_force = true; s_sh_left = 0; s_keys_prev = 0; cls_clock_follow_reset(); }
 void cls_reset(void)
 {
     if (!s_c) return;
@@ -91,8 +104,52 @@ void cls_reset(void)
     cls_rebase();
 }
 
+/* ---- Motion: Tamaotch (2026-12-07, Mac tests tools/classic/shake.c). Its shake activity (menu item 4, mode
+ * byte 0x120/0x121 = 0x0e) asks a few questions, then waits (state byte 0x1a0 = 8) for the toy to be shaken.
+ * The toy has a vibration switch on K03; the game reads it in a sampling loop (ROM 0x8f7..0x8fd, X = 0xf40,
+ * Y = 0x149) that counts a switch that closes and opens again within a few samples - a held K03 does nothing.
+ * As Rurounik found, a pulse is delivered exactly there: K03 on at one visit of 0x8f8, off at the next. The
+ * game needs 2-3 such pulses within ~0.15 s (a real switch rattles several times per shake), so one shake =
+ * a burst of SHAKE_PULSES pulses SHAKE_GAP_MS apart. */
+#define SHAKE_PULSES 3
+#define SHAKE_GAP_MS 40
+static bool otch_mode(const ep_state *s) { return (s->ram[0x120] | (s->ram[0x121] << 4)) == 0x0e; }
+static bool otch_listen(const ep_state *s) { return otch_mode(s) && s->ram[0x1a0] == 8; }
+bool cls_motion_wanted(void) { return s_c && s_ci && s_ci->motion == CLS_MOT_OTCH && otch_mode(&s_c->s); }
+bool cls_motion_listening(void) { return s_c && s_ci && s_ci->motion == CLS_MOT_OTCH && otch_listen(&s_c->s); }
+void cls_shake(void)
+{
+    if (!cls_motion_listening() || s_sh_left) return;
+    s_sh_left = SHAKE_PULSES; s_sh_phase = 1;
+    s_sh_next = s_c->s.ticks;
+    s_sh_until = s_c->s.ticks + ep_profile_wall_ticks(180000, s_ci->osc3);
+}
+/* ---- Yasashii's lamp buttons (2026-12-07). Inputs from BrickEmuPy's TamagotchiYasashii.brick (as Rurounik
+ * mapped them): food K13, smile K12, heart K11, duck K10, bulb K03, scale K02, Select K01, Cancel K00. The six lamps
+ * are the core's P0 P1 P2 R2 R1 R0 outputs, active low, in the same order as the buttons. TamaNest: the buttons are
+ * tapped on the screen or picked with an A cursor (main.c); B = Select, C = Cancel. */
+static const uint8_t PAD_K[6] = { 0x80, 0x40, 0x20, 0x10, 0x08, 0x04 };
+static volatile uint8_t s_pad; static volatile int s_cursor = -1;
+int cls_pad_count(void) { return s_ci && s_ci->kind == CLS_YAS ? 6 : 0; }
+static volatile uint8_t s_lamps;
+void cls_set_pad(uint8_t down, int cursor) { s_pad = down; s_cursor = cursor; }
+void cls_pad_state(uint8_t *lamps, uint8_t *held, int *cursor) { *lamps = s_lamps; *held = s_pad; *cursor = s_cursor; }
+void cls_set_pad_art(const uint16_t *rgb, const uint8_t *alpha)
+{
+    CLS_FREE(s_pad_art); s_pad_art = NULL; CLS_FREE(s_pad_a); s_pad_a = NULL;
+    if (rgb && alpha && (s_pad_art = CLS_ALLOC_BIG(12 * 64 * 64 * 2)) && (s_pad_a = CLS_ALLOC_BIG(12 * 64 * 64))) {
+        memcpy(s_pad_art, rgb, 12 * 64 * 64 * 2); memcpy(s_pad_a, alpha, 12 * 64 * 64);
+    } else { CLS_FREE(s_pad_art); s_pad_art = NULL; }
+}
 static unsigned map_keys(uint8_t k)
 {
+    if (s_ci->kind == CLS_YAS) {                  /* A is the cursor (main.c); B Select, C Cancel, plus the buttons */
+        unsigned v = ((k & 2) ? 2u : 0u) | ((k & 4) ? 1u : 0u);
+        const uint8_t pad = s_pad;
+        for (int i = 0; i < 6; i++) if (pad & (1u << i)) v |= PAD_K[i];
+        return v;
+    }
+    if (s_ci->motion == CLS_MOT_OTCH && (k & 5) == 5) return 0;   /* A and C together = a shake (cls_run_us) */
     /* A B C -> the toy's K02 K01 K00; a "tap" toy's 4th input (K03) is A and C together */
     if (s_ci->tap && (k & 5) == 5) return 8;
     return (unsigned)(((k & 1) << 2) | (k & 2) | ((k & 4) >> 2));
@@ -100,10 +157,31 @@ static unsigned map_keys(uint8_t k)
 void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
 {
     if (!s_c) return;
-    ep_keys(s_c, map_keys(keys));
+    const unsigned base = map_keys(keys);
+    if (s_ci->motion == CLS_MOT_OTCH) {
+        if ((keys & 5) == 5 && (s_keys_prev & 5) != 5) cls_shake();
+        else if (base) s_sh_left = 0;                               /* a button press ends a shake */
+    }
+    s_keys_prev = keys;
+    ep_keys(s_c, base | (s_sh_left && s_sh_phase == 2 ? 8 : 0));
     s_us += us;
     const uint64_t target = s_base + ep_profile_wall_ticks(s_us, s_ci->osc3);
     while (s_c->s.ticks < target) {
+        if (s_sh_left) {
+            ep_state *st = &s_c->s;
+            if (!otch_listen(st) || st->ticks >= s_sh_until) { s_sh_left = 0; ep_keys(s_c, base); }
+            else if (st->ticks >= s_sh_next && st->pc == 0x08f8 && st->x == 0xf40 && st->y == 0x149) {
+                if (s_sh_phase == 1) { ep_keys(s_c, base | 8); s_sh_phase = 2; }
+                else {
+                    ep_keys(s_c, base);
+                    s_sh_phase = 1;
+                    if (--s_sh_left) {
+                        s_sh_next = st->ticks + ep_profile_wall_ticks(SHAKE_GAP_MS * 1000, s_ci->osc3);
+                        s_sh_until = s_sh_next + ep_profile_wall_ticks(180000, s_ci->osc3);
+                    }
+                }
+            }
+        }
         ep_step(s_c);
         unsigned hz = ep_hz(s_c);
         if (hz != s_hz) { s_hz = hz; if (tone) tone(ep_profile_ns(s_c->s.ticks - s_base, s_ci->osc3), hz); }
@@ -119,7 +197,7 @@ bool cls_clock_get(int *secs)
     if (!s_c || !s_ci || !s_ci->clk) return false;
     const uint8_t *r = s_c->s.ram;
     int h;
-    const int o = s_ci->clk == CLS_CLK_UMI ? 0x011 : s_ci->clk == CLS_CLK_12 ? 0x01a : 0x010;
+    const int o = s_ci->clk == CLS_CLK_OTCH ? 0x102 : s_ci->clk == CLS_CLK_UMI ? 0x011 : s_ci->clk == CLS_CLK_12 ? 0x01a : 0x010;
     const int s1 = r[o] & 15, s10 = r[o + 1] & 15, m1 = r[o + 2] & 15, m10 = r[o + 3] & 15;
     if (s1 > 9 || s10 > 5 || m1 > 9 || m10 > 5) return false;
     const int a = r[o + 4] & 15, b = r[o + 5] & 15;
@@ -130,6 +208,9 @@ bool cls_clock_get(int *secs)
     } else if (s_ci->clk == CLS_CLK_12) {
         if (a < 1 || a > 12 || b > 1) return false;
         h = a % 12 + 12 * b;
+    } else if (s_ci->clk == CLS_CLK_OTCH) {
+        if (a > 9 || (b & 6) || a + 10 * (b & 1) > 11) return false;
+        h = a + 10 * (b & 1) + ((b & 8) ? 12 : 0);
     } else {
         const int h12 = a + 10 * b, c = r[o + 6] & 15, d = r[o + 7] & 15, pm = r[0x010] & 15;
         if (a > 9 || b > 1 || c > 9 || d > 2 || pm > 1) return false;
@@ -145,10 +226,11 @@ void cls_clock_set(int secs)
     secs %= 86400; if (secs < 0) secs += 86400;
     uint8_t *r = s_c->s.ram;
     const int h = secs / 3600, m = secs / 60 % 60, sec = secs % 60;
-    const int o = s_ci->clk == CLS_CLK_UMI ? 0x011 : s_ci->clk == CLS_CLK_12 ? 0x01a : 0x010;
+    const int o = s_ci->clk == CLS_CLK_OTCH ? 0x102 : s_ci->clk == CLS_CLK_UMI ? 0x011 : s_ci->clk == CLS_CLK_12 ? 0x01a : 0x010;
     r[o] = sec % 10; r[o + 1] = sec / 10; r[o + 2] = m % 10; r[o + 3] = m / 10;
     if (s_ci->clk == CLS_CLK_24) { r[o + 4] = h & 15; r[o + 5] = h >> 4; }
     else if (s_ci->clk == CLS_CLK_12) { const int h12 = h % 12 ? h % 12 : 12; r[o + 4] = h12; r[o + 5] = h >= 12; }
+    else if (s_ci->clk == CLS_CLK_OTCH) { r[o + 4] = h % 12 % 10; r[o + 5] = (h % 12 >= 10) | (h >= 12 ? 8 : 0); }
     else {
         const int h12 = h % 12 ? h % 12 : 12;
         r[0x010] = h >= 12; r[o + 4] = h12 % 10; r[o + 5] = h12 / 10; r[o + 6] = h % 10; r[o + 7] = h / 10;
@@ -211,7 +293,7 @@ const uint16_t (*cls_icon_art(void))[16]
     switch (s_ci ? s_ci->icons : CLS_ICO_TAMA) {   /* each toy lights its icons in its own order (bug report 2026-12-07: Umino) */
     case CLS_ICO_DIGI:   return CLS_ICONS_DIGI;
     case CLS_ICO_TAMA2:  return CLS_ICONS_TAMA2;
-    case CLS_ICO_MORINO: return CLS_ICONS_MORINO;
+    case CLS_ICO_MORINO: return CLS_ICONS_MORINO; case CLS_ICO_OTCH: return CLS_ICONS_TAMAOTCH;
     default:             return CLS_ICONS_TAMA;
     }
 }
@@ -224,11 +306,109 @@ void cls_set_skin(const uint16_t *bg, const uint8_t *alpha, const uint16_t (*ico
     if (icons) memcpy(s_sk_icons, icons, sizeof s_sk_icons);
     s_force = true;
 }
+/* Yasashii's buttons as 64x64 sprites for the panel's full resolution (owner 2026-12-07: smoother, and outside the
+ * LCD picture - main.c draws them in the shell border). Built-in look: a round face (r 25.5) with a rim (to 28.5)
+ * and our own picture, its 16x16 pixels enlarged 3x with Scale3x and softened at the edges; a lit lamp turns the
+ * face red, a held button is a little darker, the A cursor is a dark ring (28.5..32). Or the player's buttons.png. */
+static inline float clampf(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static void icon36(const uint16_t ic[16], uint8_t out36[36 * 36])
+{
+    static uint8_t *big;                               /* (PSRAM, kept: 4.6 KB is too much for the display task's stack) */
+    if (!big && !(big = CLS_ALLOC_BIG(48 * 48 * 2))) { memset(out36, 0, 36 * 36); return; }
+    uint8_t *out = big + 48 * 48;
+#define B(x, y) ((x) >= 0 && (x) < 16 && (y) >= 0 && (y) < 16 && (ic[(y)] & (0x8000 >> (x))) ? 1 : 0)
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            const int A = B(x - 1, y - 1), Bb = B(x, y - 1), C = B(x + 1, y - 1), D = B(x - 1, y), E = B(x, y), F = B(x + 1, y);
+            const int G = B(x - 1, y + 1), H = B(x, y + 1), I = B(x + 1, y + 1);
+            int e[9];
+            for (int k = 0; k < 9; k++) e[k] = E;
+            if (Bb != H && D != F) {                   /* Scale3x */
+                e[0] = D == Bb ? D : E;
+                e[1] = (D == Bb && E != C) || (Bb == F && E != A) ? Bb : E;
+                e[2] = Bb == F ? F : E;
+                e[3] = (D == Bb && E != G) || (D == H && E != A) ? D : E;
+                e[5] = (Bb == F && E != I) || (H == F && E != C) ? F : E;
+                e[6] = D == H ? D : E;
+                e[7] = (D == H && E != I) || (H == F && E != G) ? H : E;
+                e[8] = H == F ? F : E;
+            }
+            for (int k = 0; k < 9; k++) big[(y * 3 + k / 3) * 48 + x * 3 + k % 3] = (uint8_t)e[k];
+        }
+#undef B
+    for (int y = 0; y < 48; y++)                       /* soften: centre counts 4, neighbours 1 */
+        for (int x = 0; x < 48; x++) {
+            int sum = 0;
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++) {
+                    const int u = x + i, v = y + j;
+                    if (u >= 0 && u < 48 && v >= 0 && v < 48) sum += big[v * 48 + u] * (i == 0 && j == 0 ? 4 : 1);
+                }
+            out[y * 48 + x] = (uint8_t)(sum * 255 / 12);
+        }
+    for (int y = 0; y < 36; y++)                       /* 48 -> 36 (bilinear) so it sits inside the face */
+        for (int x = 0; x < 36; x++) {
+            const float u = (x + 0.5f) * 48 / 36 - 0.5f, v = (y + 0.5f) * 48 / 36 - 0.5f;
+            const int u0 = (int)u, v0 = (int)v, u1 = u0 < 47 ? u0 + 1 : 47, v1 = v0 < 47 ? v0 + 1 : 47;
+            const float fu = u - u0, fv = v - v0;
+            const float t = out[v0 * 48 + u0] * (1 - fu) * (1 - fv) + out[v0 * 48 + u1] * fu * (1 - fv)
+                          + out[v1 * 48 + u0] * (1 - fu) * fv + out[v1 * 48 + u1] * fu * fv;
+            out36[y * 36 + x] = (uint8_t)(t + 0.5f);
+        }
+}
+static uint16_t mixf(uint16_t a, uint16_t b, float t)   /* t of a over b */
+{
+    const int w = (int)(t * 256 + 0.5f);
+    return mix565(a, b, w, 256);
+}
+void cls_pad_sprite(int k, bool lit, bool held, bool cur, uint16_t *rgb, uint8_t *alpha)
+{
+    static uint8_t icon[36 * 36]; static int icon_k = -1, ox = 14, oy = 14;
+    if (!s_pad_art && icon_k != k) {
+        icon36(CLS_ICONS_YASASHII[k], icon); icon_k = k;
+        int x0 = 16, x1 = -1, y0 = 16, y1 = -1;        /* centre the drawn part, not the 16x16 cell (owner 2026-12-07) */
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                if (CLS_ICONS_YASASHII[k][y] & (0x8000 >> x)) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        ox = x1 < 0 ? 14 : 14 + (int)lroundf((16 - (x0 + x1 + 1)) * 36.0f / 32.0f);
+        oy = y1 < 0 ? 14 : 14 + (int)lroundf((16 - (y0 + y1 + 1)) * 36.0f / 32.0f);
+    }
+    const uint16_t RING = RGB565(40, 44, 52);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            const float dx = x - 31.5f, dy = y - 31.5f, d = sqrtf(dx * dx + dy * dy);
+            uint16_t c = RING; float a = 0;
+            if (s_pad_art) {                           /* the player's picture: cells by row (unlit / lit), column */
+                const int i = (((k / 3) * 2 + lit) * 64 + y) * 192 + (k % 3) * 64 + x;
+                const float pa = s_pad_a[i] / 255.0f;
+                if (pa > 0) { c = s_pad_art[i]; a = pa; }
+            } else {
+                const float rim = clampf(28.5f - d), face = clampf(25.5f - d);
+                if (rim > 0) { c = RGB565(150, 124, 40); a = rim; }
+                if (face > 0) {
+                    const int t = y < 6 ? 0 : y > 57 ? 51 : y - 6;              /* 0..51 top to bottom */
+                    uint16_t f = lit ? mix565(RGB565(255, 160, 150), RGB565(232, 72, 72), 51 - t, 51)
+                                     : mix565(RGB565(214, 202, 172), RGB565(172, 160, 132), 51 - t, 51);
+                    const int ix = x - ox, iy = y - oy;
+                    if (ix >= 0 && ix < 36 && iy >= 0 && iy < 36 && icon[iy * 36 + ix])
+                        f = mix565(lit ? RGB565(110, 30, 30) : RGB565(72, 64, 52), f, icon[iy * 36 + ix], 255);
+                    c = mixf(f, c, face);
+                }
+            }
+            if (held) c = mix565(RGB565(0, 0, 0), c, 1, 6);
+            if (cur) {                                 /* the A cursor: a dark ring on top, 28.5..32 */
+                const float rc = clampf(32.0f - d) * clampf(d - 27.5f);
+                if (rc > 0) { c = a > 0 ? mixf(RING, c, rc) : RING; a = rc + a * (1 - rc); }
+            }
+            rgb[y * 64 + x] = c; alpha[y * 64 + x] = (uint8_t)(clampf(a) * 255 + 0.5f);
+        }
+}
 bool cls_picture(uint16_t *pic)
 {
     if (!s_c) return false;
     uint32_t rows[16]; uint8_t icons;
-    if (s_ci->kind == CLS_DIGI) ep_frame_digimon(s_c, rows, &icons);
+    if (s_ci->kind == CLS_YAS) { uint8_t l; ep_frame_yas(s_c, rows, &l); icons = (uint8_t)((l ^ 0x3f) & 0x3f); }   /* lamps */
+    else if (s_ci->kind == CLS_DIGI) ep_frame_digimon(s_c, rows, &icons);
     else ep_frame(s_c, s_ci->kind == CLS_TAMA_ALT, rows, &icons);
     if (!s_force && icons == s_icons && !memcmp(rows, s_rows, sizeof rows)) return false;
     s_force = false; memcpy(s_rows, rows, sizeof rows); s_icons = icons;
@@ -252,6 +432,7 @@ bool cls_picture(uint16_t *pic)
             for (int x = 0; x < 32; x++)
                 fill(pic, x * 4, 32 + y * 4, 3, 3, (rows[y] >> x) & 1 ? INK : GHOST);
     }
+    if (s_ci->kind == CLS_YAS) { s_lamps = icons; return true; }   /* (no LCD icons; the buttons are drawn by main.c) */
     const uint16_t (*art)[16] = cls_icon_art();
     for (int k = 0; k < 8; k++) {
         int ox = (k & 3) * 32 + 8, oy = k < 4 ? 8 : 104;

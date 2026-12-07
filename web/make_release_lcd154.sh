@@ -28,7 +28,7 @@ cat > $W/manifest.json <<JSON
       "parts": [
         { "path": "firmware/bootloader.bin?b=$BUILD", "offset": 0 },
         { "path": "firmware/partition-table.bin?b=$BUILD", "offset": 32768 },
-        { "path": "firmware/ota_data_initial.bin?b=$BUILD", "offset": 4259840 },
+        { "path": "firmware/ota_data_initial.bin?b=$BUILD", "offset": 6356992 },
         { "path": "firmware/tamanest.bin?b=$BUILD", "offset": 65536 }
       ]
     }

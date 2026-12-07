@@ -1,3 +1,34 @@
+# TamaNest 1.4.0
+
+## Please reinstall once
+
+TamaNest needs more room for the next updates, so 1.4.0 changes how the device's memory is divided. This needs **one
+reinstall over USB** from the installer page, https://waviegotchi.github.io/TamaNest (INSTALL / UPDATE under your
+board, **without** selecting erase). Settings, saves and ROMs are kept. Until then, TamaNest shows a reminder once
+after each update.
+
+- Until you reinstall, TamaNest keeps working, but later updates may not fit and will be refused.
+- After reinstalling, each ROM takes a little longer the first time you load it, while TamaNest copies it again.
+
+## New
+
+- **Tamagotchi Tamaotch.** Shake the device to play with the pet (the motion sensor is only on while the game asks
+  for it), or press A and C together.
+- **Tamagotchi Yasashii.** Its six lamp buttons sit in the border above and below the game and light up like the
+  toy's. Tap them on the touch screen, or press A to move a cursor to a button and hold A to press it. B and C are the
+  toy's select and cancel. Skins can give the buttons your own pictures (`buttons.png`, see the README).
+- Classic toys without a skin now have the same faint shadow under the LCD dots as with a skin.
+
+## Fixes
+
+- AMOLED 2.16: the gap around the game is now a very dark shade of the shell instead of black. This makes the faint
+  lighter lines from its corners to the screen edge much less visible.
+
+<br>
+
+Update from the device (SETTINGS > UPDATE > CHECK ONLINE), from the SD card, or with the installer page. Updates only
+install the version for your board.
+
 # TamaNest 1.3.1
 
 ## Fixes
