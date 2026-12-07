@@ -1,3 +1,20 @@
+# TamaNest 1.3.1
+
+## Fixes
+
+- Meets/On/Some: CONNECTION > APP (VISIT / DOWNLOAD with MixingMeets or WebMeets) could make TamaNest switch off.
+  1.3.0 left too little memory free for Bluetooth; that is fixed.
+- Classic toys: Angel, Morino, Umino, Genjintchi and Mothra showed the wrong icon for some menu items (for example
+  Umino's food icon opened the status screen). Each toy now shows its icons in its own order.
+- The shell colour picker no longer looks frozen when the game switches its screen off while you choose (P's does
+  this after about 30 seconds). The game's picture stays while you pick, for up to 5 minutes.
+- MyMeets: TamaNest now shows up to the app more often while it searches, which should help the Windows app find it.
+
+<br>
+
+Update from the device (SETTINGS > UPDATE > CHECK ONLINE), from the SD card, or with the installer page. Updates only
+install the version for your board.
+
 # TamaNest 1.3.0
 
 ## New

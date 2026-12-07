@@ -19,7 +19,9 @@ typedef struct {
     bool tap;                /* A+C together = the toy's 4th input (K03) */
     uint8_t r, g, b;         /* shell colour (AUTO) */
     uint8_t clk;             /* CLS_CLK_* */
+    uint8_t icons;           /* CLS_ICO_*: the order the toy lights its 8 icons in (built-in icon set) */
 } ClsInfo;
+enum { CLS_ICO_TAMA = 0, CLS_ICO_DIGI, CLS_ICO_TAMA2, CLS_ICO_MORINO };
 
 uint32_t cls_crc32(const void *p, uint32_t n);
 const ClsInfo *cls_identify(uint32_t crc, uint32_t size);

@@ -1207,6 +1207,7 @@ static void vlcd_battery(void)
 
 static SemaphoreHandle_t s_present_req;
 static volatile bool s_present_on, s_presenting;
+static volatile bool s_live_hold;                  /* shell picker open: a game that switches its screen off keeps its last picture */
 extern esp_lcd_panel_io_handle_t bsp_display_get_io(void);
 /* (2026-11-18: reading the panel - ID 0x04, scanline 0x45 - returns only zeros on this board, so there is
  * no software way to sync to the panel refresh; LCD_TE goes only to test pad TP3.) */
@@ -1701,6 +1702,7 @@ static void game_present(void)
      * It keeps running; when it switches the LCD back on, the whole picture is sent again. */
     const bool lcd_on = s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on : s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
     if (!lcd_on) {
+        if (s_live_hold) return;                  /* (shell picker: the last picture stays while the player chooses) */
         if (!s_lcd_off_shown) {                   /* whole screen dark: game, bezel and battery */
             ESP_LOGI(TAG, "Game switched its screen off");
             panel_fill_black(0, 0, SCR_W, SCR_H);
@@ -6049,13 +6051,28 @@ static void shell_box_draw(int sel)                /* the choice in a box under 
     }
 }
 static int run_list(const char *title, const char *const *items, int n, int sel);
+/* Live pickers (shell colour, saturation) show the running game. Keys go to the picker, not the game, so a game can
+ * time out and switch its screen off meanwhile (P's after ~30 s) - before (1.3.0) the panel then went to sleep under
+ * the picker and TamaNest looked frozen (bug report 2026-12-07). The shell picker keeps the last picture on screen
+ * (s_live_hold) and closes after SHELL_PICK_IDLE_S without a key; the saturation slider closes at once (it recolours
+ * the picture, which a game with its screen off no longer sends). */
+#define SHELL_PICK_IDLE_S 300
+static bool game_scr_on(void)
+{
+    return s_emu ? (s_emu->lcd.disp_on && s_emu->lcd.sleep_out) : s_cls ? s_cls_scr_on : (s_t18 && s_t18_scr_on);
+}
+static void live_pick_end(void)
+{
+    s_present_on = false;
+    while (s_presenting) vTaskDelay(pdMS_TO_TICKS(2));
+    if (s_lcd_off_shown) { low_power(false); s_lcd_off_shown = false; panel_wake_now(); bsp_display_brightness_set(s_brightness); }
+}
 static void shell_pick(void)
 {
     shells_read();
     const int start = s_shell_sel;
     const uint16_t start_col = s_bezel_col;
-    const bool scr_on = s_emu ? (s_emu->lcd.disp_on && s_emu->lcd.sleep_out) : s_cls ? s_cls_scr_on : (s_t18 && s_t18_scr_on);
-    if (s_size_q > 12 || !scr_on) {                /* shell not visible now: a plain list */
+    if (s_size_q > 12 || !game_scr_on()) {                /* shell not visible now: a plain list */
         static char rows[SHELL_NB + SHELL_CUST_MAX][24];
         const char *it[SHELL_NB + SHELL_CUST_MAX];
         for (int i = 0; i < SHELL_N; i++) { snprintf(rows[i], sizeof rows[i], "%s%s", i == s_shell_sel ? "*" : " ", shell_name(i)); it[i] = rows[i]; }
@@ -6063,6 +6080,8 @@ static void shell_pick(void)
         if (r >= 0) { s_shell_sel = r; shell_apply(); }
     } else {                                       /* live: the game stays visible, the shell changes at once */
         bool redraw = true, first = true;
+        int64_t last_key = esp_timer_get_time();
+        s_live_hold = true;
         while (1) {
             if (redraw) {
                 redraw = false;
@@ -6076,13 +6095,15 @@ static void shell_pick(void)
                 xSemaphoreGive(s_present_req);
             }
             uint8_t down = keys_poll();
+            if (down) last_key = esp_timer_get_time();
+            else if (esp_timer_get_time() - last_key > SHELL_PICK_IDLE_S * 1000000LL) { ESP_LOGI(TAG, "Shell picker closed: no key for %d s", SHELL_PICK_IDLE_S); break; }
             if (down & 4) break;
             if (down & 1) { s_shell_sel = s_shell_sel <= 0 ? SHELL_N - 1 : s_shell_sel - 1; shell_apply(); redraw = true; }
             else if (down & 2) { s_shell_sel = (s_shell_sel + 1) % SHELL_N; shell_apply(); redraw = true; }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        s_present_on = false;
-        while (s_presenting) vTaskDelay(pdMS_TO_TICKS(2));
+        s_live_hold = false;
+        live_pick_end();
     }
     if (s_shell_sel != start || s_bezel_col != start_col) shell_save();
 }
@@ -6175,7 +6196,7 @@ static int cls_scan(ClsRom *out, int max)
 {
     static EXT_RAM_BSS_ATTR char subs[17][24];
     int nsub = 1, n = 0; subs[0][0] = 0;
-    static uint8_t buf[16384];
+    static EXT_RAM_BSS_ATTR uint8_t buf[16384];   /* (PSRAM: in internal RAM it cost Bluetooth its room, 1.3.0) */
     for (int d = 0; d < nsub && n < max; d++) {
         char dp[64];
         if (subs[d][0]) snprintf(dp, sizeof dp, "/sdcard/roms/%s", subs[d]); else snprintf(dp, sizeof dp, "/sdcard/roms");
@@ -6565,6 +6586,7 @@ static void saturation_edit(bool in_game)
             s_present_on = true;
             xSemaphoreGive(s_present_req);
         }
+        if (!game_scr_on()) { ESP_LOGI(TAG, "Saturation slider closed: the game switched its screen off"); break; }
         uint8_t down = keys_poll();
         int64_t now = esp_timer_get_time();
         if (down & 4) break;
@@ -6576,8 +6598,7 @@ static void saturation_edit(bool in_game)
         if (step && k + step >= 0 && k + step < n) { k += step; sat_apply(ST[k]); redraw = true; }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    s_present_on = false;                            /* back to the menu (it covers the whole panel again) */
-    while (s_presenting) vTaskDelay(pdMS_TO_TICKS(2));
+    live_pick_end();                                 /* back to the menu (it covers the whole panel again) */
     if (k != start) save_flag("colour", s_colour);
 }
 static void sound_edit(void)
