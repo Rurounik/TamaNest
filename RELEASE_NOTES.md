@@ -1,4 +1,21 @@
+# TamaNest 1.6.1
+
+## Fixes
+
+- **Online updates:** CHECK ONLINE could keep downloading the update over and over, mostly on the LCD 1.54 after
+  playing a few games. Fixed for future updates.
+
+**Updating to 1.6.1 itself:** if CHECK ONLINE keeps downloading, turn TamaNest off and on again (home menu > POWER
+OFF), then go straight to SETTINGS > UPDATE > CHECK ONLINE before starting a game. You can also update from the
+installer page or the SD card.
+
+<br>
+
 # TamaNest 1.6.0
+
+**If CHECK ONLINE keeps downloading over and over:** turn TamaNest off and on again (home menu > POWER OFF), then go
+straight to SETTINGS > UPDATE > CHECK ONLINE before starting a game. You can also update from the installer page or the
+SD card. This is fixed in 1.6.1.
 
 ## A big thank you to Rurounik
 
