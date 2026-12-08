@@ -33,7 +33,7 @@ static void divs(void){
  if(!(m.tctrl&0x10)){m.div[0]=(m.tctrl&0x20)?m.div[1]*(65536u-m.pre[1]):M_TICK;return;}
  unsigned a=m.tctrl&3,b=m.tctrl&12;uint32_t src=a==3?M_SUB:M_TICK;uint8_t cd=port(1);
  if(a>=2){if(b==4||(b==0&&(cd&2)))m.div[0]=src;else if(b==8)m.div[0]=src*512u*hm[m.tbase&3];else if(b==12)m.div[0]=src*256u;}
- else if(a==1||(cd&1)){if(b==8)m.div[0]=M_TICK*512u*hm[m.tbase&3];else if(b==12)m.div[0]=M_TICK*256u;else if(a==0&&b==4){if(++m.tm[0]==0)ov0();}}
+ else if(a==1||(cd&1)){if(b==8)m.div[0]=M_TICK*512u*hm[m.tbase&3];else if(b==12)m.div[0]=M_TICK*256u;else if(a==0&&b==4&&!dt_profile){if(++m.tm[0]==0)ov0();}}
 }
 static void dt_cd_change(uint8_t old){if(dt_profile){uint8_t v=port(1);if((old^v)&2){if((old&2)&&!(v&2))m.irq|=1;divs();}}}
 static uint8_t read8(uint16_t a){if(a>=0x40)return raw(a);switch(a){
@@ -100,7 +100,13 @@ bool mini_init(const uint8_t *r,size_t n){dt_profile=false;m_sub=46875u;return g
 bool dt_init(const uint8_t *r,size_t n){dt_profile=true;m_sub=75000u;return gpl_init(r,n);}
 bool mini_run(uint32_t ticks){if(m.fault||!rom)return false;if(ticks<=m.debt){m.debt-=ticks;return true;}uint32_t goal=ticks-m.debt,used=0;while(used<goal&&!m.fault)used+=step();m.debt=used>=goal?used-goal:0;return !m.fault;}
 void mini_keys(uint8_t mask){uint8_t old=m.keys,cd=port(1);m.keys=mask&(dt_profile?63:7);if((m.keys&~old)&port(2))m.req|=m.wake&1;
- if(dt_profile&&((old^m.keys)&40)){uint8_t v=port(1);if((cd&2)&&!(v&2))m.irq|=1;divs();}
+ if(dt_profile&&((old^m.keys)&40)){
+    uint8_t v=port(1);
+    if((cd&2)&&!(v&2))m.irq|=1;
+    /* CD0 is an external clock input, not a level-triggered software counter. */
+    if(!(cd&1)&&(v&1)&&(m.tctrl&0x9f)==0x94){if(++m.tm[0]==0)ov0();}
+    divs();
+ }
 }
 void mini_display(uint8_t out[256]){for(unsigned y=0;y<16;y++)for(unsigned x=0;x<16;x++){unsigned i=(15-y)*64+x;out[y*16+x]=(m.clk32&&(m.lcd&2)&&((m.ram[0x2c0+(i>>3)]>>(i&7))&1))?3:0;}}
 static const uint16_t dt_lcd[960]={
@@ -138,8 +144,14 @@ static const uint16_t dt_lcd[960]={
 30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,
 };
 bool dt_lcd_on(void){return m.clk32&&(m.lcd&2);}
+uint8_t dt_wave_state(void){return m.ram[0xe0 - 0x40];}
+uint8_t dt_wave_elapsed(void){return m.ram[0xe1 - 0x40];}
+uint8_t dt_wave_result(void){return m.ram[0xee - 0x40];}
+bool dt_wave_pin_enabled(void){return dt_profile&&(m.dir[2]&m.latch[2]&32)&&!(m.dir[1]&2);}
+uint16_t dt_step_timer(void){return m.tm[0];}
+bool dt_step_input_ready(void){return dt_profile&&!(m.dir[1]&1)&&(m.tctrl&0x9f)==0x94;}
 void dt_display(uint8_t out[960]){for(unsigned j=0;j<960;j++){unsigned i=dt_lcd[j];out[j]=(m.clk32&&(m.lcd&2)&&((m.ram[0x2c0+(i>>3)]>>(i&7))&1))?3:0;}}
-uint32_t mini_tone(void){if(!(m.tctrl&128))return 0;for(unsigned k=0;k<2;k++)if((m.audio[k]&0xc0)==0xc0&&m.div[k]){uint64_t d=(uint64_t)m.div[k]*(65536u-m.pre[k])*2u;return (uint32_t)((dt_profile?2457600000ull:1536000000ull)/d);}return 0;}
+uint32_t mini_tone(void){if(!(m.tctrl&128))return 0;for(unsigned k=0;k<2;k++)if((m.audio[k]&0xc0)==0xc0&&m.div[k]&&(!dt_profile||m.data[k])){uint64_t d=(uint64_t)m.div[k]*(65536u-m.pre[k])*2u;return (uint32_t)((dt_profile?2457600000ull:1536000000ull)/d);}return 0;}
 uint32_t mini_state_size(void){return sizeof m;}
 void mini_save(uint8_t *out){memcpy(out,&m,sizeof m);}
 bool mini_load(const uint8_t *in,uint32_t n){Mini s;if(n!=sizeof s)return false;memcpy(&s,in,n);if(s.magic!=M_MAGIC||s.bank>7||s.fault||s.debt>M_SUB*4u||(s.cpudiv!=2&&s.cpudiv!=4&&s.cpudiv!=8&&s.cpudiv!=16))return false;m=s;return true;}

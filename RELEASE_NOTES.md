@@ -1,3 +1,45 @@
+# TamaNest 1.6.0
+
+## A big thank you to Rurounik
+
+Most of this update is **Rurounik**'s work. They built and researched the Digimon battles, Tama-Go figures, Friends
+Bump, the AUDIO modes, the classic palettes, case taps, the Connection V3 restart and the new D-Tector inputs, and
+shared the ideas behind the faster Meets/On drawing. I brought their work over into TamaNest and tested it on both
+boards. Thank you, Rurounik!
+
+## New for the classic toys
+
+- **Digimon battles.** Choose connect in your Digimon's battle menu, then tap the screen: your Digimon automatically starts a fight
+  from one of your Digimon ROMs (V1-V4), run by a second copy of the emulator. Both toys play the battle out
+  themselves, nothing is made up by TamaNest. The opponents are prepared in the background the first time you play
+  a Digimon ROM (about a minute) and kept on the SD card.
+- **Tama-Go figures.** Put your figure dumps in `dlc/TAMAGO/` (folders are fine), then quick menu > DLC in the
+  Tama-Go. The figure stays on when you leave and come back, until you take it off.
+- **Friends Bump.** In the Friends' Bump screen (BFF or Special), tap the screen and a pretend friend or kiosk
+  answers. Visiting a friend's pet is not supported yet.
+- **AUDIO** (quick menu, every game): ORIGINAL, FILTERED (a softer tone) or ENHANCED (a brighter tone), for each
+  game.
+- **PALETTE** (quick menu, classic toys): 22 colour sets for the LCD, or your own with CUSTOM, for each game. Palettes are most noticeable when you are not already using skins.
+- **Angel, Morino, Umino:** tap the device (motion sensor) for the toy's case contact. What each game does with it
+  still needs testing, so please tell us what you find.
+- **D-Tector (beta):** the step counter, the light sensor and the trigger have been reworked to follow the real toy
+  more closely. These changes are still untested, so the D-Tector stays in beta.
+
+## New for Meets/On/Some
+
+- **Locations as DLC.** Put location files in `dlc/ON/`, then quick menu > DLC > ADD FROM SD. A new location replaces
+  the one already on the toy, as on the real one.
+- **Fan-made items:** DLC files whose check number does not match (often fan translations) are now listed with a
+  **!** and can be added anyway. Before, they were hidden.
+- Faster drawing in busy scenes.
+
+## Fixes
+
+- **Connection V3:** RESTART ROM no longer loses your pet. The game is saved first, then the toy is reset; on the egg,
+  press B and choose DOWNLOAD to bring your pet back, as on the real toy.
+
+<br>
+
 # TamaNest 1.5.0
 
 ## Haven't reinstalled over USB since 1.4.0?

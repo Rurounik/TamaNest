@@ -23,14 +23,16 @@ typedef struct {
     uint8_t tm,swl,swh,pt,rd,sd;
     uint8_t ram[0x300],vram[0xa0],io[0x80];
 } ep_state;
-typedef struct { ep_state s; const uint8_t *rom; uint32_t rom_size,osc3; } ep_cpu;
+typedef struct { ep_state s; const uint8_t *rom; uint32_t rom_size,osc3; bool p20_low; } ep_cpu;
+/* Input override is scoped to the current CPU instruction, never serialized. */
+static ep_state *ep_link_input_owner;
 static inline uint64_t ep_time_ns(uint64_t t) { const uint64_t d=EP_TIME_HZ/1000; return (t/d)*1000000ULL + (t%d)*1000000ULL/d; }
 static inline void ep_reset_profile(ep_cpu *c,const uint8_t *rom,uint32_t size,uint32_t osc3) { memset(c,0,sizeof *c);c->rom=rom;c->rom_size=size;c->osc3=osc3;c->s.pc=c->s.npc=0x100;c->s.io[0x41]=15;c->s.io[0x71]=8;c->s.io[0x73]=8;c->s.env_step=7; }
 static inline void ep_reset(ep_cpu *c,const uint8_t *rom){ep_reset_profile(c,rom,EP_ROM_BYTES,EP_OSC3);}
 static inline uint64_t ep_profile_time_hz(uint32_t osc3){return (uint64_t)osc3*EP_OSC1;}
 static inline uint64_t ep_profile_ns(uint64_t t,uint32_t osc3){uint64_t d=ep_profile_time_hz(osc3);return (t/d)*1000000000ULL+(t%d)/(d/1000ULL)*1000000ULL+((t%d)%(d/1000ULL))*1000000ULL/(d/1000ULL);}
 static inline uint64_t ep_profile_wall_ticks(uint64_t us,uint32_t osc3){uint64_t d=ep_profile_time_hz(osc3);return (us/1000000ULL)*d+(us%1000000ULL)*d/1000000ULL;}
-static inline uint8_t ep_port(ep_state *s,unsigned n) { return (s->io[0x7d]&(1u<<n))?s->io[0x60+n]:((s->io[0x7e]&(1u<<n))?0:15); }
+static inline uint8_t ep_port(ep_state *s,unsigned n) { return (s->io[0x7d]&(1u<<n))?s->io[0x60+n]:(((s->io[0x7e]&(1u<<n))?0:15)&((n==2&&ep_link_input_owner==s)?14:15)); }
 static inline unsigned ep_read(ep_state *s,unsigned a) {
     if(a<0x300)return s->ram[a];
     if(a>=0xe00&&a<0xe50)return s->vram[a-0xe00];
@@ -53,8 +55,13 @@ static inline void ep_write(ep_state *s,unsigned a,unsigned v) {
     case 0x30:s->sd=(s->sd&0xf0)|v;break;case 0x31:s->sd=(s->sd&15)|(v<<4);break;
     case 0x54:s->io[a]=v;s->sound_on=s->sound_live=!(v&8);s->shot=0;s->env_count=(s->sound_on&&(s->io[0x75]&1))?((s->io[0x75]&2)?4096:2048):0;break;
     case 0x74:s->io[a]=v;if(s->sound_on)s->sound_live=1;break;
-    case 0x75:s->io[a]=v&3;if((v&8)&&!s->shot){s->shot=(s->io[0x74]&8)?2048:1024;if(!s->sound_on)s->sound_live=1;}
-        if(v&1)s->env_step=7;else{s->env_step=7;s->env_count=0;s->sound_live=0;}if(v&4)s->env_step=7;break;
+    case 0x75: /* ENVON and BZSHOT are independent. Do not mute a one-shot
+                  * when the ROM writes BZSHOT with ENVON clear (Digimon menu). */
+        s->io[a]=v&3;
+        if(v&1)s->env_step=7;else{s->env_step=7;s->env_count=0;}
+        if(v&4)s->env_step=7;
+        if((v&8)&&!s->shot)s->shot=(s->io[0x74]&8)?2048:1024;
+        s->sound_live=(s->sound_on||s->shot!=0);break;
     case 0x76:if(v&2)s->tm=0;break;
     case 0x77:if(v&2)s->swl=s->swh=0;s->io[a]=v&1;break;
     case 0x78:if(v&2)s->pt=s->rd;s->io[a]=v&1;break;
@@ -64,7 +71,7 @@ static inline void ep_write(ep_state *s,unsigned a,unsigned v) {
 static inline void ep_ptick(ep_state *s){if(--s->pt==0){s->pt=s->rd;s->io[2]|=1;}if(s->io[0x79]&8)s->io[0x53]^=8;}
 static inline void ep_keys(ep_cpu *c,unsigned down){ep_state *s=&c->s;down&=255;unsigned changed=(s->keys^down)&s->io[0x14];unsigned edge=changed & (down ^ (15^s->io[0x41]));unsigned k1edge=((s->keys^down)>>4)&(down>>4)&s->io[0x15];s->keys=down;if(edge){s->io[4]|=1;if(edge&8)ep_ptick(s);}if(k1edge)s->io[5]|=1;}
 static inline void ep_osc1(ep_state *s){
-    if(s->shot && !--s->shot)s->sound_live=0;
+    if(s->shot && !--s->shot)s->sound_live=s->sound_on;
     if(s->env_count && !--s->env_count){if(s->env_step){s->sound_live=1;s->env_step--;}s->env_count=(s->io[0x75]&2)?4096:2048;}
     unsigned ptc=s->io[0x79]&7;
     if(ptc>1 && --s->pt_phase<=0){s->pt_phase+=(128>>(ptc-2));ep_ptick(s);}
@@ -115,9 +122,9 @@ static unsigned ep_exec(ep_state *s,unsigned o){
     if(o==0xff8){s->halt=1;ep_next(s);return 5;}if(o==0xffb||o==0xfff){ep_next(s);return o==0xffb?5:7;}
     s->illegal++;return 5;
 }
-static inline uint32_t ep_step(ep_cpu *c){ep_state *s=&c->s;unsigned cyc=7;if(!s->halt){unsigned p=(s->pc&0x1fff)*2;if(p>=c->rom_size)p-=c->rom_size;unsigned op=((unsigned)c->rom[p]<<8)|c->rom[p+1];s->delay=0;cyc=ep_exec(s,op);s->instructions++;}
+static inline uint32_t ep_step(ep_cpu *c){ep_state *s=&c->s;ep_link_input_owner=c->p20_low?s:NULL;unsigned cyc=7;if(!s->halt){unsigned p=(s->pc&0x1fff)*2;if(p>=c->rom_size)p-=c->rom_size;unsigned op=((unsigned)c->rom[p]<<8)|c->rom[p+1];s->delay=0;cyc=ep_exec(s,op);s->instructions++;}
     if((s->f&EP_I)&&!s->delay){unsigned vec=0;if(s->io[2]&s->io[0x12])vec=12;else if(s->io[3]&s->io[0x13])vec=10;else if(s->io[5])vec=8;else if(s->io[4])vec=6;else if(s->io[1]&s->io[0x11])vec=4;else if(s->io[0]&s->io[0x10])vec=2;if(vec){ep_pushpc(s,s->pc);s->f&=~EP_I;s->halt=0;s->pc=s->npc=(s->npc&0x1000)|0x100|vec;cyc+=13;}}
-    uint32_t t=cyc*((s->io[0x70]&8)?EP_OSC1:c->osc3);s->ticks+=t;s->osc_phase-=(int32_t)t;while(s->osc_phase<=0){s->osc_phase+=(int32_t)c->osc3;ep_osc1(s);}return t;}
+    uint32_t t=cyc*((s->io[0x70]&8)?EP_OSC1:c->osc3);s->ticks+=t;s->osc_phase-=(int32_t)t;while(s->osc_phase<=0){s->osc_phase+=(int32_t)c->osc3;ep_osc1(s);}ep_link_input_owner=NULL;return t;}
 static inline bool ep_lcd(const ep_state *s,unsigned addr,unsigned bit){if(s->io[0x71]&8)return false;if(s->io[0x71]&4)return true;return (s->vram[addr]>>bit)&1;}
 static inline void ep_frame(const ep_cpu *c,bool alt,uint32_t out[16],uint8_t *icons){static const uint8_t cols[32]={0,2,4,6,8,10,12,14,18,20,22,24,26,28,30,32,72,70,68,66,64,62,60,58,54,52,50,48,46,44,42,40};static const uint8_t row[16]={0,0,0,0,1,1,1,1,80,80,80,80,81,81,81,81};static const uint8_t normal[8]={16,34,36,38,159,157,155,137};*icons=0;for(unsigned y=0;y<16;y++){uint32_t bits=0;for(unsigned x=0;x<32;x++)if(ep_lcd(&c->s,cols[x]+row[y],y&3))bits|=1u<<x;out[y]=bits;}for(unsigned k=0;k<8;k++)if(ep_lcd(&c->s,alt?(k<4?16:137):normal[k],alt?k&3:(k<4?0:3)))*icons|=1u<<k;}
 /* Digimon V1 ES/J, V2/V3/V4: coordinates from the pinned BrickEmuPy SVG segment IDs. */

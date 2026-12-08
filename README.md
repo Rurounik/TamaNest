@@ -42,19 +42,22 @@ English and Japanese dumps both work. Special editions are recognised automatica
 | Toy | Notes |
 |---|---|
 | Tamagotchi P1, P1 (Japan), P2 | |
-| Tamagotchi Angel, Morino, Umino, Genjintchi | Press A and C together for the toy's fourth input |
+| Tamagotchi Angel, Morino, Umino | Press A and C together for the toy's fourth input, or tap the device (motion sensor; what the games use it for is still being tested) |
+| Tamagotchi Genjintchi | Press A and C together for the toy's fourth input |
 | Tamagotchi Mothra | |
 | Tamagotchi Tamaotch | Shake the device (motion sensor), or press A and C together |
 | Tamagotchi Yasashii | Six lamp buttons above and below the game: tap them, or move the cursor with A and hold A to press; B and C are select and cancel |
-| Digimon V1 (English and Japanese), V2, V3, V4 | |
+| Digimon V1 (English and Japanese), V2, V3, V4 | Battles: choose connect in the battle menu, then tap the screen to fight one of your other Digimon ROMs |
 | Tamagotchi Mini (2017) | |
-| Digimon D-Tector (US v2) (beta) | Walk with the device to count steps (motion sensor). Touch the left half of the screen for the light sensor, the right half for the trigger |
+| Digimon D-Tector (US v2) (beta) | Walk with the device to count steps (motion sensor). Touch the left half of the screen for the light sensor, the right half for the trigger. The step counter, light sensor and trigger were reworked in 1.6.0 and are still untested |
 | Tamagotchi Connection V3 | |
-| Tamagotchi Friends, Tama-Go | Without figures or connecting to other toys |
+| Tamagotchi Friends | Bump: tap the screen in the Bump screen (BFF / Special); visiting a friend's pet is not supported yet |
+| Tamagotchi Tama-Go | Figures: put your figure dumps in `dlc/TAMAGO/`, then quick menu > DLC |
 
 Put the ROM files (12 KB to 768 KB `.bin`) in `roms/` like the others; TamaNest recognises these exact dumps and lists
 them under CLASSIC TMGC in the main menu. Their clock follows the device's clock: set it once on the toy's own clock
-screen and it jumps to the right time. Saves work as for the colour toys (no status bars, EZTOOLS, DLC or export).
+screen and it jumps to the right time. Saves work as for the colour toys (no status bars, EZTOOLS or export). Quick menu >
+PALETTE gives the LCD other colours (22 sets, or your own).
 
 > **Untested versions:** a firmware version that has not been tested and optimised yet will run, but it is likely to
 > be slow in busy scenes (TamaNest shows a note the first time). Please open an issue or a request on
@@ -105,7 +108,7 @@ roms/          your ROMs (.bin), loose or in folders (TamaNest can sort them int
                COLOR, ID, IDL, PS, 4U, 4UPLUS, ON, CLASSIC)
 saves/         TamaNest saves (one per game, plus safety copies;
                saves/backups/ keeps each game's save from the start of the last 7 days)
-dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS, ON
+dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS, ON (also locations), TAMAGO (figures)
 exports/       exported saves (quick menu > EXPORT SAVE)
 screenshots/   screenshots (quick menu > SCREENSHOT IN 3S)
 skins/         your own pictures for a game's shell and classic screens (see Skins below)
@@ -185,7 +188,8 @@ top to bottom).
 | **MyMeets (Meets/On/Some)** | Connect the MyMeets app (or MixingMeets) over Bluetooth, like the real toy: Gotchi Points, items and more. Bluetooth is only on while the game is in its app mode. |
 | **FAST MENUS (Meets/On/Some)** | Quick menu > EXTRAS: lists in the On's menus scroll faster than on the real toy (gameplay is not sped up). |
 | **Screenshots** | Quick menu > SCREENSHOT IN 3S: a 3-second countdown, then the game screen is saved to `screenshots/`. |
-| **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations) in the game's folder in `dlc/`, then quick menu > DLC > ADD FROM SD. Works for iD, iD L, P's, 4U, 4U+ and Meets/On/Some. |
+| **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations; locations for Meets/On/Some) in the game's folder in `dlc/`, then quick menu > DLC > ADD FROM SD. Works for iD, iD L, P's, 4U, 4U+ and Meets/On/Some. Files whose check number does not match (often fan-made) show a **!** and can be added anyway. |
+| **AUDIO** | Quick menu > AUDIO, for each game: ORIGINAL, FILTERED (softer) or ENHANCED (brighter). |
 | **Date and time** | Set it by hand, or once from the internet with your time zone. It is never changed automatically. |
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download and delete files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
@@ -224,8 +228,10 @@ TamaNest is free software under the **GNU GPL-3.0**.
   (https://github.com/azya52/BrickEmuPy, CC0); the Connection V3 and Tama-Go / Friends cores of **Paramix Studio**
   by mameise (GPL-3.0; the V3 core after BrickEmuPy, the Tama-Go core a port of **tamago** by asterick), and
   mameise's icons for those three toys.
-- Thanks to **Rurounik** for the classic toys (incl. the D-Tector's step counter and touch inputs), the MyMeets Bluetooth design, the button queue idea, several Meets/On
-  speed-up ideas and findings for the LCD 1.54 (from their own port to that board).
+- Thanks to **Rurounik** for the classic toys and their extras (Digimon battles, Tama-Go figures, Friends Bump, the
+  AUDIO modes, the classic palettes, case taps, the Connection V3 restart, the D-Tector's step counter and touch
+  inputs), the MyMeets Bluetooth design, the button queue idea, the Meets/On drawing and speed-up ideas and findings
+  for the LCD 1.54 (from their own port to that board).
 - Fonts: **Press Start 2P** (CodeMan38) and **Silkscreen** (Jason Kottke), SIL Open Font License 1.1.
 - Installer: **ESP Web Tools** (Apache-2.0), and Google's **web-serial-polyfill** (Apache-2.0) for Android.
   USB drive: Espressif **esp_tinyusb**.

@@ -32,7 +32,7 @@ enum { CLS_TAMA = 0, CLS_TAMA_ALT = 1, CLS_DIGI = 2,   /* LCD wiring: icon segme
 enum { CLS_CLK_NONE = 0, CLS_CLK_24, CLS_CLK_12, CLS_CLK_UMI, CLS_CLK_OTCH, CLS_CLK_MINI, CLS_CLK_V3, CLS_CLK_T7 };
 /* a motion input: CLS_MOT_OTCH = Tamaotch's shake switch on K03, read by a sampling loop that wants short pulses
  * (see cls_shake) */
-enum { CLS_MOT_NONE = 0, CLS_MOT_OTCH, CLS_MOT_DTECT };   /* CLS_MOT_DTECT: D-Tector's step counter, light sensor and
+enum { CLS_MOT_NONE = 0, CLS_MOT_OTCH, CLS_MOT_DTECT, CLS_MOT_CASE };   /* CLS_MOT_DTECT: D-Tector's step counter, light sensor and
                                                          * trigger (cls_extra) */
 
 typedef struct {
@@ -79,12 +79,38 @@ void cls_set_pad_art(const uint16_t *rgb, const uint8_t *alpha);
 bool cls_motion_wanted(void);
 bool cls_motion_listening(void);
 void cls_shake(void);
+/* CLS_MOT_CASE (Angel, Morino, Umino; Rurounik's case tap, 2026-12-08): a tap on the board's case = an 80 ms
+ * contact on the toy's 4th input K03 (the same input as A and C together). Emulator task. */
+void cls_case_tap(void);
+/* Digimon battles (Rurounik's link, classic_dm_link.h): opponents built from the player's Digimon ROMs (V1..V4) */
+bool cls_dm_make(const uint8_t *rom, unsigned species, void *out_state, volatile bool *stop);   /* builds one (slow) */
+unsigned cls_dm_state_size(void);
+void cls_dm_set(const uint8_t *const roms[4], const void *opp8);   /* (emulator task) opponents ready: battles possible */
+int cls_dm_status(void);                                            /* 0 none, 1 waiting for a connection, 2 battling */
+void cls_dm_request(void);                                          /* a touch: battle now (if still waiting) */
+bool cls_dm_test_child(void);                                       /* (developer test) make the pet a Child with energy */
+int cls_dm_event(int *opp);                                         /* 1 started, 2 finished, 3 stopped (once) */
 /* D-Tector's extra inputs (GPL191X key bits, after Rurounik's port): 8 = a step pulse, 16 = light sensor,
  * 32 = trigger. Held until changed; passed on with the next cls_run_us. */
 void cls_extra(uint8_t bits);
+void cls_dt_step(void);                                /* D-Tector: one footfall (3 pulses on its step input) */
+bool cls_has_figures(void);                             /* the game takes figures (Tama-Go) */
+void cls_figure(uint8_t *data, uint32_t len);           /* (emulator task) put a figure on, NULL = take it off; takes the
+                                                         * malloc'd data */
+void cls_figure_now(uint8_t *data, uint32_t len);       /* emulator stopped: put a figure on at once (it never left) */
+int cls_figure_state(void);                             /* 0 none, 1 going on, 2 on */
+bool cls_has_bump(void);                                /* Friends: the pretend Bump partner (tap) */
+void cls_tap(void);                                     /* Friends: one tap on the screen */
+int cls_bump(int *event);                               /* 0 / 1 game waits for a tap / 2 exchange running; event: last
+                                                         * 1 started, 2 finished, 3 cancelled (cleared when read) */
 /* the LCD as a 128x128 RGB565 picture (dot matrix + icons); true when it changed since the last call */
 bool cls_picture(uint16_t *pic128);
 void cls_force_picture(void);
+/* PALETTE (2026-12-08): the LCD's colours - paper, light, mid, dark (RGB565); NULL = TamaNest's original colours.
+ * 1-bit toys use paper and dark; Tama-Go / Friends all four. cls_ink / cls_paper: the colours in use. */
+void cls_set_palette(const uint16_t *p4);
+uint16_t cls_ink(void);
+uint16_t cls_paper(void);
 /* a player's own skin (copied; NULL = the plain look): bg 128x128 RGB565 behind the dots with alpha (NULL = opaque),
  * icons[8][16] bit masks (bit 15 = left pixel) in the toy's order, top row then bottom row */
 void cls_set_skin(const uint16_t *bg, const uint8_t *alpha, const uint16_t (*icons)[16]);

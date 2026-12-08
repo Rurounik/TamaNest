@@ -3,6 +3,7 @@
  * model (CC0); TamaNest only drives it: time, buttons, buzzer, the LCD picture and saves. */
 #include "classic_game.h"
 #include "classic/epson6200.h"
+#include "classic/classic_dm_link.h"   /* (Digimon battles: a second copy of the core, Rurounik) */
 #include "classic/mini191x.h"
 #include "classic/v3/v3cpu.h"
 #include "classic/v3/v3lcd.inc"
@@ -24,6 +25,8 @@ void t7_ram_write(uint16_t addr, uint8_t val);
 #define CLS_FREE(p)       free(p)
 #else
 #include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <unistd.h>
 #define CLS_ALLOC_FAST(n) heap_caps_calloc(1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 #define CLS_ALLOC_BIG(n)  heap_caps_calloc(1, n, MALLOC_CAP_SPIRAM)
@@ -36,9 +39,9 @@ static const ClsInfo KNOWN[] = {
     { "P1",             "1997", 0x5c864cb1u, 12288, 1600000, CLS_TAMA_ALT, false, 168, 200, 232, CLS_CLK_24, CLS_ICO_TAMA, 0 },
     { "P1 JAPAN",       "1996", 0x15647a14u, 12288, 1600000, CLS_TAMA_ALT, false, 236, 184, 204, CLS_CLK_24, CLS_ICO_TAMA, 0 },
     { "P2",             "1997", 0x9f97539eu, 12288, 1600000, CLS_TAMA_ALT, false, 176, 220, 188, CLS_CLK_24, CLS_ICO_TAMA, 0 },
-    { "ANGEL",          "1997", 0x87bcb59fu, 16384, 1060000, CLS_TAMA_ALT, true,  214, 200, 236, CLS_CLK_24, CLS_ICO_TAMA2, 0 },
-    { "MORINO",         "1998", 0x647ea772u, 16384, 1060000, CLS_TAMA_ALT, true,  190, 214, 160, CLS_CLK_24, CLS_ICO_MORINO, 0 },
-    { "UMINO",          "1998", 0xbaae4199u, 16384, 1060000, CLS_TAMA,     true,  160, 206, 220, CLS_CLK_UMI, CLS_ICO_TAMA2, 0 },
+    { "ANGEL",          "1997", 0x87bcb59fu, 16384, 1060000, CLS_TAMA_ALT, true,  214, 200, 236, CLS_CLK_24, CLS_ICO_TAMA2, CLS_MOT_CASE },
+    { "MORINO",         "1998", 0x647ea772u, 16384, 1060000, CLS_TAMA_ALT, true,  190, 214, 160, CLS_CLK_24, CLS_ICO_MORINO, CLS_MOT_CASE },
+    { "UMINO",          "1998", 0xbaae4199u, 16384, 1060000, CLS_TAMA,     true,  160, 206, 220, CLS_CLK_UMI, CLS_ICO_TAMA2, CLS_MOT_CASE },
     { "GENJINTCHI",     "1997", 0xbbf6b4feu, 16384, 1060000, CLS_TAMA,     true,  222, 196, 160, CLS_CLK_12, CLS_ICO_TAMA2, 0 },
     { "MOTHRA",         "1997", 0x85e4bee9u, 16384, 1060000, CLS_TAMA,     false, 232, 210, 150, CLS_CLK_12, CLS_ICO_TAMA2, 0 },
     { "DIGIMON V1",     "1997", 0xbd56e590u, 16384, 1060000, CLS_DIGI,     false, 186, 190, 196, CLS_CLK_12, CLS_ICO_DIGI, 0 },
@@ -89,6 +92,7 @@ const ClsInfo *cls_identify(uint32_t crc, uint32_t size)
 }
 
 static ep_cpu *s_c;                 /* internal RAM: touched by every instruction */
+static cl_dm_link *s_dm;            /* Digimon battles (see cls_dm_make): internal RAM if it fits */
 static ep_state *s_snap;            /* PSRAM: copy for saving while the game runs */
 static const ClsInfo *s_ci;
 static const uint8_t *s_rom;
@@ -112,9 +116,66 @@ static uint8_t *s_tsnap;                        /* PSRAM: copy for saving */
 static uint32_t s_tcore;                        /* the core's state size (the EEPROM follows it) */
 static uint64_t s_tcyc;                         /* T7 cycles run since cls_rebase */
 #define T7_SAVE_SIZE (s_tcore + TN_T7_EE_BYTES)
+/* Tama-Go figures (2026-12-08, after Rurounik's ClassicDLC21 and Paramix's T7Emu): a figure is a dump of the chip
+ * inside it, read by the toy over SPI. Changing figures takes the old one off, then puts the new one on 2.5 s of game
+ * time later, like on the real toy. Not in the save file: main.c remembers the figure per game and puts it back with
+ * cls_figure_now when the save loads or after RESTART (it stayed on the toy, so no gap). */
+void figure_rom_set_active(const unsigned char *p, unsigned int n);
+void tn_t7_figure_disconnect(void);
+static uint8_t *s_fig, *s_fig_next;             /* (malloc'd; owned here) on the toy / waiting to go on */
+static uint32_t s_fig_len, s_fig_next_len;
+static uint64_t s_fig_at;                       /* (s_us) when the waiting one goes on */
+static void fig_drop(void)
+{
+    tn_t7_figure_disconnect(); figure_rom_set_active(NULL, 0);
+    free(s_fig); free(s_fig_next); s_fig = s_fig_next = NULL; s_fig_len = s_fig_next_len = 0;
+}
+bool cls_has_figures(void) { return s_t7 && s_ci && s_ci->size == 655360; }   /* the Tama-Go (Friends has no port) */
+void cls_figure(uint8_t *data, uint32_t len)
+{
+    if (!cls_has_figures()) { free(data); return; }
+    tn_t7_figure_disconnect(); figure_rom_set_active(NULL, 0);
+    free(s_fig); s_fig = NULL; s_fig_len = 0;
+    free(s_fig_next); s_fig_next = data; s_fig_next_len = data ? len : 0;
+    s_fig_at = s_us + 2500000u;
+}
+int cls_figure_state(void) { return s_fig ? 2 : s_fig_next ? 1 : 0; }
+void cls_figure_now(uint8_t *data, uint32_t len)   /* (emulator stopped) a figure that never left the toy */
+{
+    if (!cls_has_figures() || !data) { free(data); return; }
+    fig_drop();
+    s_fig = data; s_fig_len = len;
+    figure_rom_set_active(s_fig, s_fig_len); t7_figure_set(1);
+}
+/* Friends Bump (2026-12-08, Rurounik's FriendsBump22; classic/t7/friends_bump.h): a tap in the game's own Bump screen
+ * makes a pretend friend (BFF) or Special kiosk answer. cls_tap() from the game loop; the exchange runs in game time. */
+extern void tn_friends_bump_reset(void);
+extern unsigned tn_friends_bump_wait(void), tn_friends_bump_active(void);
+extern unsigned tn_friends_bump_tick(uint64_t now, unsigned tap, bool paused, uint32_t seed);
+static volatile uint8_t s_fb_tap;
+static volatile uint8_t s_fb_state, s_fb_event;    /* 0 / 1 waiting for a tap / 2 exchanging; last event (1 start, 2 done, 3 cancelled) */
+bool cls_has_bump(void) { return s_t7 && s_ci && s_ci->size == 786432; }
+void cls_tap(void) { s_fb_tap = 1; }
+int cls_bump(int *event) { if (event) { *event = s_fb_event; s_fb_event = 0; } return s_fb_state; }
+static void fb_tick(void)
+{
+    unsigned tap = 0;
+    if (s_fb_tap) { s_fb_tap = 0; tap = tn_friends_bump_wait(); }
+    const unsigned ev = tn_friends_bump_tick(s_us, tap, false, tap ? (uint32_t)(s_us * 2654435761u ^ s_tcyc) : 0);
+    if (ev) s_fb_event = (uint8_t)ev;
+    s_fb_state = tn_friends_bump_active() ? 2 : tn_friends_bump_wait() ? 1 : 0;
+}
+static void fig_tick(void)
+{
+    if (!s_fig_next || s_us < s_fig_at) return;
+    s_fig = s_fig_next; s_fig_len = s_fig_next_len; s_fig_next = NULL; s_fig_next_len = 0;
+    figure_rom_set_active(s_fig, s_fig_len); t7_figure_set(1);
+}
+
 /* start the core (ee = the toy's EEPROM from a save, NULL = fresh); the order is Rurounik's (classic_6502.inc) */
 static bool t7_start(const uint8_t *ee)
 {
+    fig_drop(); tn_friends_bump_reset(); s_fb_tap = s_fb_state = s_fb_event = 0;
     t7_release();
     tn_t7_bind(s_rom, s_ci->size);
     if (ee) tn_t7_ee_import(ee);
@@ -127,6 +188,7 @@ static bool t7_start(const uint8_t *ee)
 }
 
 static void cls_rebase(void);
+static void dt_reset_inputs(void);
 bool cls_open(const ClsInfo *ci, const uint8_t *rom)
 {
     cls_close();
@@ -168,11 +230,12 @@ void cls_close(void)
 {
     CLS_FREE(s_sk_bg); s_sk_bg = NULL; s_sk_has_icons = false; s_keyed = false;
     CLS_FREE(s_pad_art); s_pad_art = NULL; CLS_FREE(s_pad_a); s_pad_a = NULL;
+    CLS_FREE(s_dm); s_dm = NULL;
     CLS_FREE(s_c); s_c = NULL;
     CLS_FREE(s_snap); s_snap = NULL;
     CLS_FREE(s_gsnap); s_gsnap = NULL; s_g = false;
     CLS_FREE(s_vsnap); s_vsnap = NULL; s_v3 = false;
-    if (s_t7) { t7_snd_set_mode(0); t7_release(); tn_t7_bind(NULL, 0); }
+    if (s_t7) { fig_drop(); t7_snd_set_mode(0); t7_release(); tn_t7_bind(NULL, 0); }
     CLS_FREE(s_tsnap); s_tsnap = NULL; s_t7 = false;
     s_ci = NULL; s_rom = NULL;
 }
@@ -180,11 +243,91 @@ void cls_close(void)
 static uint8_t s_sh_left, s_sh_phase;      /* pulses still to send; 1 = waiting to switch on, 2 = on */
 static uint64_t s_sh_next, s_sh_until;     /* (ticks) next pulse may start / give the pulse up */
 static uint8_t s_keys_prev;
+static volatile uint8_t s_ct_req;          /* (case tap) a tap is waiting / contact ends at s_ct_until (ticks) */
+static uint64_t s_ct_until;
+/* ---- Digimon battles (2026-12-08, Rurounik's R3i design and code, classic_dm_link.h): when the player's Digimon
+ * waits for a connection (battle menu > connect), a second E0C6200 runs an opponent Digimon (a Child of one of the
+ * player's Digimon ROMs, V1-V4) and the two are wired together on the toys' link pin, so the ROMs fight the battle
+ * themselves; nothing is decided or written by TamaNest. The opponent is not saved. main.c builds the opponents
+ * in the background (cls_dm_make) and hands them over with cls_dm_set once they are ready. */
+static volatile uint8_t s_dm_req;          /* a touch asked for a battle */
+static volatile int s_dm_ev, s_dm_opp;     /* last event for main.c's log: 1 started, 2 finished, 3 stopped */
+unsigned cls_dm_state_size(void) { return sizeof(ep_state); }
+bool cls_dm_make(const uint8_t *rom, unsigned species, void *out_state, volatile bool *stop)
+{
+    ep_state *out = out_state;
+    /* Rurounik's dm_matrix.c fixture: power on, set the clock (B, A+C, A, B, C), let the egg hatch and grow (420 s),
+     * make it a Child of the given species with energy, then battle menu > connect (A x4, B) */
+    ep_cpu *c = CLS_ALLOC_BIG(sizeof *c);
+    if (!c) return false;
+    ep_reset(c, rom);
+    static const struct { uint16_t ms; uint8_t keys; } S[] = {
+        {1000,0}, {100,2},{200,0}, {100,5},{200,0}, {100,4},{200,0}, {100,2},{200,0}, {100,1},{200,0} };
+    bool ok = true;
+    for (int phase = 0; phase < 4 && ok; phase++) {
+        unsigned n = phase == 0 ? sizeof S / sizeof S[0] : phase == 1 ? 1 : phase == 2 ? 1 : 10;
+        for (unsigned i = 0; i < n && ok; i++) {
+            unsigned ms, k;
+            if (phase == 0) { ms = S[i].ms; k = S[i].keys; }
+            else if (phase == 1) { ms = 420000; k = 0; }
+            else if (phase == 2) { c->s.ram[0xb] = (uint8_t)species; c->s.ram[0x8c] = 1; ms = 1000; k = 0; }
+            else { ms = (i & 1) ? 200 : 100; k = (i & 1) ? 0 : (i < 8 ? 4 : 2); }
+            uint64_t end = c->s.ticks + ep_profile_wall_ticks(ms * 1000ULL, c->osc3);
+            ep_keys(c, k);
+            unsigned cnt = 0;
+            while (c->s.ticks < end && !c->s.illegal) {
+                ep_step(c);
+                if (!(++cnt & 0x3fff)) {
+                    if (stop && *stop) ok = false;
+#ifndef CLS_HOST
+                    vTaskDelay(1);            /* (a background task: let the idle task run - task watchdog) */
+#endif
+                }
+                if (!ok) break;
+            }
+            if (c->s.illegal) ok = false;
+        }
+    }
+    ok = ok && c->s.ram[9] == 5 && c->s.ram[10] == 2;
+    if (ok) *out = c->s;
+    CLS_FREE(c);
+    return ok;
+}
+void cls_dm_set(const uint8_t *const roms[4], const void *opp8)
+{
+    const ep_state *opp = opp8;
+    if (!s_c || !s_ci || s_ci->kind != CLS_DIGI) return;
+    if (!s_dm) { s_dm = CLS_ALLOC_FAST(sizeof *s_dm); if (!s_dm) s_dm = CLS_ALLOC_BIG(sizeof *s_dm); }
+    if (!s_dm) return;
+    memset(s_dm, 0, sizeof *s_dm);
+    for (int i = 0; i < 4; i++) {
+        s_dm->roms[i] = (uint8_t *)roms[i];
+        if (roms[i]) { cl_dm_opponents[2 * i] = opp[2 * i]; cl_dm_opponents[2 * i + 1] = opp[2 * i + 1]; }
+    }
+}
+int cls_dm_status(void)                   /* 0 no battle possible, 1 waiting for a connection, 2 battling */
+{
+    if (!s_dm || !s_c) return 0;
+    return s_dm->active ? 2 : cl_dm_waiting(&s_c->s) ? 1 : 0;
+}
+void cls_dm_request(void) { s_dm_req = 1; }
+bool cls_dm_test_child(void)              /* (developer test) the battle fixture's poke: a Child (species 3) with energy */
+{
+    if (!s_c) return false;
+    s_c->s.ram[0xb] = 3; s_c->s.ram[0x8c] = 1;
+    return true;
+}
+#ifdef CLS_HOST
+void dmtest_poke(void) { cls_dm_test_child(); }   /* (Mac test only) */
+#endif
+int cls_dm_event(int *opp) { int e = s_dm_ev; s_dm_ev = 0; if (opp) *opp = s_dm_opp; return e; }
 static void cls_rebase(void)
 {
+    if (s_dm && s_dm->active) cl_dm_end(s_dm, s_c, false);
+    s_dm_req = 0;
     s_base = s_g || s_v3 || s_t7 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
     s_hz = s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? v3_tone_hz() : s_g ? mini_tone() : ep_hz(s_c);
-    s_force = true; s_sh_left = 0; s_keys_prev = 0; s_gkeys = 0; cls_clock_follow_reset();
+    s_force = true; s_sh_left = 0; s_keys_prev = 0; s_ct_req = 0; s_ct_until = 0; s_gkeys = 0; cls_clock_follow_reset(); dt_reset_inputs();
 }
 void cls_reset(void)
 {
@@ -226,6 +369,7 @@ void cls_shake(void)
     s_sh_next = s_c->s.ticks;
     s_sh_until = s_c->s.ticks + ep_profile_wall_ticks(180000, s_ci->osc3);
 }
+void cls_case_tap(void) { if (s_c && s_ci && s_ci->motion == CLS_MOT_CASE) s_ct_req = 1; }
 /* ---- Yasashii's lamp buttons (2026-12-07). Inputs from BrickEmuPy's TamagotchiYasashii.brick (as Rurounik
  * mapped them): food K13, smile K12, heart K11, duck K10, bulb K03, scale K02, Select K01, Cancel K00. The six lamps
  * are the core's P0 P1 P2 R2 R1 R0 outputs, active low, in the same order as the buttons. TamaNest: the buttons are
@@ -264,14 +408,46 @@ static uint64_t gpl_ticks(uint64_t us)          /* game microseconds -> core tic
     const uint64_t per_s = (uint64_t)s_ci->osc3 * 1024u;
     return us / 1000000u * per_s + us % 1000000u * per_s / 1000000u;
 }
-static uint8_t s_gx;                             /* D-Tector: step / light sensor / trigger bits (cls_extra) */
-void cls_extra(uint8_t bits) { s_gx = bits & 0x38; }
+static uint8_t s_gx;                             /* D-Tector: light sensor / trigger bits (cls_extra) */
+void cls_extra(uint8_t bits) { s_gx = bits & 0x30; }
+/* D-Tector inputs (2026-12-08, Rurounik's R3c/R3e, in game time):
+ * - Steps: the toy's step input clocks a timer that counts every third rising edge, so one step is 3 pulses of
+ *   12 ms high / 12 ms low, sent only while the toy has the input set up; steps wait in a queue (max 32).
+ * - Wave (battle): the toy listens in three windows (state byte $E0 = 81 / 83 / 85). Its trigger is latched by a
+ *   touch on the left half while Wave runs (C or the end of Wave lets it go); a new touch on the right half inside
+ *   a window is one 16 ms flash on the light sensor. Outside Wave the touches go through as before (scanning).
+ * - A red glow on the right of the picture while the toy listens (s_dt_glow). */
+static uint8_t s_dt_pend, s_dt_ph, s_dt_wlast, s_dt_prevt;
+static bool s_dt_hi, s_dt_hold, s_dt_glow;
+static uint64_t s_dt_due, s_dt_wend;
+void cls_dt_step(void) { if (s_dt_pend < 32) s_dt_pend++; }
+static void dt_reset_inputs(void) { s_dt_pend = s_dt_ph = s_dt_wlast = s_dt_prevt = 0; s_dt_hi = s_dt_hold = s_dt_glow = false; s_dt_due = s_dt_wend = 0; }
+static uint8_t dt_inputs(uint8_t k)
+{
+    const bool en = dt_step_input_ready();
+    if (!en) { s_dt_ph = 0; s_dt_hi = false; }
+    else if (!s_dt_ph && s_dt_pend) { s_dt_pend--; s_dt_ph = 6; s_dt_hi = true; s_dt_due = s_us + 12000; }
+    else if (s_dt_ph && s_us >= s_dt_due) { s_dt_ph--; s_dt_hi = s_dt_ph && !s_dt_hi; s_dt_due = s_us + 12000; }
+    if (s_dt_hi) k |= 8;
+    const uint8_t st = dt_wave_state(), el = dt_wave_elapsed(), touch = k & 32;
+    const bool gate = dt_wave_pin_enabled(), in_wave = gate && st >= 0x80 && st <= 0x85;
+    if (!in_wave || (k & 4)) s_dt_hold = false; else if (k & 16) s_dt_hold = true;
+    if (s_dt_hold) k |= 16;
+    const bool listening = in_wave && (st == 0x81 || st == 0x83 || st == 0x85);
+    if (touch && !s_dt_prevt && listening && el >= 10) { s_dt_wend = s_us + 16000; s_dt_wlast = st; }
+    if (gate && st >= 0x80 && st <= 0x86) { k &= (uint8_t)~32u; if (listening && st == s_dt_wlast && s_us < s_dt_wend) k |= 32; }
+    s_dt_prevt = touch;
+    const bool glow = listening && el >= 10 && dt_lcd_on();
+    if (glow != s_dt_glow) { s_dt_glow = glow; s_force = true; }
+    return k;
+}
 static void gpl_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
 {
     /* A B C -> the toy's three keys (bits 0..2, as in Rurounik's adapter; Mini: B = select), D-Tector extras 3..5 */
-    const uint8_t kk = (uint8_t)((keys & 7) | s_gx);
-    if (kk != s_gkeys) { s_gkeys = kk; mini_keys(kk); }
+    const bool dt = s_ci->kind == CLS_DTECT;
     while (us) {
+        const uint8_t kk = dt ? dt_inputs((uint8_t)((keys & 7) | s_gx)) : (uint8_t)(keys & 7);
+        if (kk != s_gkeys) { s_gkeys = kk; mini_keys(kk); }
         const uint32_t n = us > GPL_PIECE_US ? GPL_PIECE_US : us;
         const uint64_t a = gpl_ticks(s_us), b = gpl_ticks(s_us + n);
         s_us += n; us -= n;
@@ -308,6 +484,8 @@ static void t7_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsig
         }
         const unsigned hz = t7_snd_tone_hz(NULL);
         if (hz != s_hz) { s_hz = hz; if (tone) tone(s_us * 1000u, hz); }
+        fig_tick();
+        if (t7_is_friends()) fb_tick();
     }
 }
 void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
@@ -316,13 +494,30 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
     if (s_v3) { v3_run_us(us, keys, tone); return; }
     if (s_g) { gpl_run_us(us, keys, tone); return; }
     if (!s_c) return;
-    const unsigned base = map_keys(keys);
+    unsigned base = map_keys(keys);
     if (s_ci->motion == CLS_MOT_OTCH) {
         if ((keys & 5) == 5 && (s_keys_prev & 5) != 5) cls_shake();
         else if (base) s_sh_left = 0;                               /* a button press ends a shake */
     }
+    if (s_ci->motion == CLS_MOT_CASE) {           /* (case tap: a contact on K03 for 80 ms of game time; any key ends it) */
+        if (keys & 7) { s_ct_req = 0; s_ct_until = 0; }
+        else if (s_ct_req) {
+            s_ct_req = 0;
+            if (s_ct_until <= s_c->s.ticks) s_ct_until = s_c->s.ticks + ep_profile_wall_ticks(80000, s_ci->osc3);
+        }
+    }
     s_keys_prev = keys;
-    ep_keys(s_c, base | (s_sh_left && s_sh_phase == 2 ? 8 : 0));
+    if (s_dm) {
+        if (s_dm_req) {
+            s_dm_req = 0;
+            if (!keys) {
+                ep_keys(s_c, 0);
+                if (cl_dm_start(s_dm, s_c, (uint32_t)(s_c->s.ticks ^ (s_c->s.ticks >> 23)))) { s_dm_ev = 1; s_dm_opp = s_dm->choice; }
+            }
+        }
+        if (s_dm->active) base &= 1u;          /* (during the battle only C reaches the game: its cancel) */
+    }
+    ep_keys(s_c, base | (s_sh_left && s_sh_phase == 2 ? 8 : 0) | (s_ct_until > s_c->s.ticks ? 8 : 0));
     s_us += us;
     const uint64_t target = s_base + ep_profile_wall_ticks(s_us, s_ci->osc3);
     while (s_c->s.ticks < target) {
@@ -341,7 +536,11 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
                 }
             }
         }
-        ep_step(s_c);
+        if (s_ct_until && s_c->s.ticks >= s_ct_until) { s_ct_until = 0; ep_keys(s_c, base); }
+        if (s_dm && s_dm->active) {
+            cl_dm_step(s_dm, s_c);
+            if (!s_dm->active) s_dm_ev = s_dm->success ? 2 : 3;
+        } else ep_step(s_c);
         unsigned hz = ep_hz(s_c);
         if (hz != s_hz) { s_hz = hz; if (tone) tone(ep_profile_ns(s_c->s.ticks - s_base, s_ci->osc3), hz); }
         if (s_c->s.illegal) break;
@@ -509,14 +708,42 @@ bool cls_screen_on(void) { return s_t7 ? true : s_v3 ? v3_screen_on() : s_g ? dt
  * 1 px gap) in the middle (y 32..95), four icons above and four below (16x16, our own art). Dots and icons
  * that are off show faintly, like an LCD. */
 #define RGB565(r, g, b) (uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
-#define PAPER RGB565(196, 204, 182)
-#define GHOST RGB565(188, 196, 174)
-#define INK   RGB565(34, 38, 40)
+/* PALETTE (2026-12-08, Rurounik's classic palettes): s_pal = paper, light, mid, dark (ink). The 1-bit toys use paper
+ * and ink; Tama-Go / Friends also light and mid for their two grey shades. s_pal4: the light/mid tones come from the
+ * palette (else mixed from ink and paper, as before). ORIGINAL = TamaNest's own LCD colours below. */
+#define PAPER0 RGB565(196, 204, 182)
+#define GHOST0 RGB565(188, 196, 174)
+#define INK0   RGB565(34, 38, 40)
+static uint16_t s_pal[4] = { PAPER0, 0, 0, INK0 }, s_ghost = GHOST0;
+static bool s_pal4;
+#define PAPER s_pal[0]
+#define GHOST s_ghost
+#define INK   s_pal[3]
 static void fill(uint16_t *pic, int x, int y, int w, int h, uint16_t c)
 {
     for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) pic[j * 128 + i] = c;
 }
 void cls_force_picture(void) { s_force = true; }
+static uint16_t mix565(uint16_t a, uint16_t b, int wa, int wt);
+void cls_set_palette(const uint16_t *p4)
+{
+    if (!p4) { s_pal[0] = PAPER0; s_pal[3] = INK0; s_ghost = GHOST0; s_pal4 = false; }
+    else {
+        for (int i = 0; i < 4; i++) s_pal[i] = p4[i];
+        if (s_pal[3] == CLS_KEY_BG || s_pal[3] == CLS_KEY_GH || s_pal[3] == CLS_KEY_ION || s_pal[3] == CLS_KEY_IOFF) s_pal[3] = 0;   /* (never a key) */
+        if (s_pal[0] == s_pal[3]) s_pal[0] ^= 0x0841;                                           /* (ink must differ from paper) */
+        s_ghost = mix565(s_pal[3], s_pal[0], 3, 64); s_pal4 = true;
+    }
+    s_force = true;
+}
+uint16_t cls_ink(void) { return INK; }
+uint16_t cls_paper(void) { return PAPER; }
+static inline uint16_t shade(int v, uint16_t under)   /* Tama-Go / Friends shades 1..2 (and lit 3) */
+{
+    if (v == 3) return INK;
+    if (s_pal4 && !s_keyed && !s_sk_bg) return s_pal[v];
+    return mix565(INK, s_keyed ? PAPER : under, v * 21, 64);
+}
 static uint16_t mix565(uint16_t a, uint16_t b, int wa, int wt)   /* (a * wa + b * (wt - wa)) / wt per channel */
 {
     int r = ((a >> 11) * wa + (b >> 11) * (wt - wa)) / wt;
@@ -668,6 +895,17 @@ static bool gpl_picture(uint16_t *pic)
                     *q = on ? INK : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK, *q, 3, 64) : GHOST;
                 }
         }
+    if (dt && s_dt_glow)                         /* Wave: a soft red glow at the right edge (half an ellipse) */
+        for (int y = 36; y < 92; y++)
+            for (int x = 96; x < 128; x++) {
+                const int dx = 127 - x, dy = y - 63;
+                const int d = dx * dx * 784 / (32 * 32) + dy * dy * 784 / (28 * 28);   /* 0 at the edge .. 784 rim */
+                if (d >= 784) continue;
+                const int a = 30 - d * 30 / 784;
+                uint16_t *q = &pic[y * 128 + x];
+                const uint16_t under = *q == CLS_KEY_BG || *q == CLS_KEY_GH ? PAPER : *q;
+                *q = mix565(0xF964u, under, a, 64);
+            }
     return true;
 }
 /* mameise's 20x20 icons (Paramix Studio, GPL-3.0; classic/paramix_icons.h), five above and five below the picture,
@@ -680,8 +918,7 @@ static void px_icon(uint16_t *pic, const uint32_t *art, int ox, int oy, int v)
         for (int x = 0; x < 20; x++)
             if (art[y] & (0x80000u >> x)) {
                 uint16_t *q = &pic[(oy + y) * 128 + ox + x];
-                *q = v == 3 ? INK : v ? mix565(INK, s_keyed ? PAPER : *q, v * 21, 64)
-                   : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK, *q, 3, 64) : GHOST;
+                *q = v ? shade(v, *q) : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK, *q, 3, 64) : GHOST;
             }
     }
 }
@@ -740,8 +977,7 @@ static bool t7_picture(uint16_t *pic)
             for (int j = 0; j < 2; j++)
                 for (int i = 0; i < 2; i++) {
                     uint16_t *q = &pic[(33 + y * 2 + j) * 128 + 16 + x * 2 + i];
-                    *q = v == 3 ? INK : v ? mix565(INK, s_keyed ? PAPER : *q, v * 21, 64)
-                       : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK, *q, 3, 64) : GHOST;
+                    *q = v ? shade(v, *q) : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK, *q, 3, 64) : GHOST;
                 }
         }
     const uint32_t (*art)[20] = s_ci->size == 786432 ? CLS_PX_FRIENDS : CLS_PX_TAMAGO;

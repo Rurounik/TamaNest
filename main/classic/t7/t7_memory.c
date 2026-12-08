@@ -114,6 +114,15 @@ static uint8_t  spi_rxfifo[256];
 static uint8_t  spi_rxw = 0, spi_rxr = 0;
 static const unsigned char* spi_rom = 0;   // pro Transaktion gecacht (spart Aufrufe pro Byte)
 static unsigned int         spi_len = 0;
+/* TamaNest 2026-12-08 (Rurounik's ClassicDLC21): take the figure off before its data is freed or replaced - a
+ * transfer in progress keeps a pointer to the old data in spi_rom. */
+void tn_t7_figure_disconnect(void)
+{
+  t7_figure_set(0);
+  spi_rom = 0; spi_len = 0; spi_cs = 1;
+  spi_pos = 0; spi_cmd0 = 0; spi_addr = 0;
+  spi_is_read = false; spi_rxw = spi_rxr = 0;
+}
 
 static void spi_cs_set(uint8_t level)   // level: Bit4-Pegel von $3016
 {
@@ -331,6 +340,7 @@ static void io_write_porta(uint8_t reg, uint8_t value)
   (void)s_last_csn;   // PortA-Logging entfernt (war nur Rauschen + Serial-Flut)
 }
 
+static unsigned tn_friends_bump_mode(void);   /* TamaNest 2026-12-08: Friends Bump (friends_bump.h) */
 static uint8_t io_read_porta(uint8_t reg)
 {
   (void)reg;
@@ -339,6 +349,7 @@ static uint8_t io_read_porta(uint8_t reg)
   uint8_t spi_power = mask & value & 0x10;
   uint8_t inserted_figure = g_figure_id;
   uint8_t input = g_keys | ((spi_power ? 0 : inserted_figure) << 5);
+  if (g_t7_static_off && tn_friends_bump_mode()) input |= 0x80u; /* TamaNest 2026-12-08 (Bump): idle RF receiver */
   return (mask & value) | (~mask & input);
 }
 
@@ -493,3 +504,5 @@ void t7_fire_nmi(uint8_t i)
   if (~g_cpureg[0x76] & (0x80 >> i)) return;
   t7_cpu_nmi();
 }
+
+#include "friends_bump.h"   /* TamaNest 2026-12-08: Rurounik's Friends Bump */

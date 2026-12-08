@@ -69,10 +69,12 @@ bool motion_sample(int16_t a[3])
 
 void motion_keys(void) { s_quiet_until = esp_timer_get_time() + 120000; }
 
-/* One jolt = a sharp change between two samples (at least 0.4 g) while the total is clearly away from 1 g
- * (above 1.3 g or below 0.7 g): a shake, not a slow tilt. At most one per 300 ms (the game takes a burst of
- * pulses per shake). Pressing a button also jolts the board, so samples near a key press are ignored. */
-bool motion_jolt(void)
+/* One jolt = a sharp change between two samples (at least 0.35 g) while the total is clearly away from 1 g
+ * (above 1.25 g or below 0.75 g): a shake or a tap on the case, not a slow tilt (thresholds from Rurounik's
+ * classic motion filter, 2026-12-08; were 0.4 / 1.3 / 0.7 g). At most one per gap_ms (Tamaotch 300: the game
+ * takes a burst of pulses per shake; case taps 140). Pressing a button also jolts the board, so samples near a
+ * key press are ignored. */
+bool motion_jolt(int gap_ms)
 {
     if (!s_on) return false;
     uint8_t b[6];
@@ -85,7 +87,7 @@ bool motion_jolt(void)
     const int64_t now = esp_timer_get_time();
     if (s_warm < 3) { s_warm++; return false; }
     if (now < s_quiet_until || now < s_next_jolt) return false;
-    const int64_t D = 3277, HI = 10650, LO = 5734;       /* 0.4 g, 1.3 g, 0.7 g */
-    if (d2 >= D * D && (m2 >= HI * HI || m2 <= LO * LO)) { s_next_jolt = now + 300000; return true; }
+    const int64_t D = 2867, HI = 10240, LO = 6144;       /* 0.35 g, 1.25 g, 0.75 g */
+    if (d2 >= D * D && (m2 >= HI * HI || m2 <= LO * LO)) { s_next_jolt = now + (int64_t)gap_ms * 1000; return true; }
     return false;
 }

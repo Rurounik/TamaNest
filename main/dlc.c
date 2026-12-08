@@ -158,12 +158,23 @@ static const DlcDevice DEVICES[] = {
  * records in the game's save partition (flash 0x5E0000 on), fixed slot sizes; a slot shows only with its record AND
  * its counter (2 bits each, at most 3 pieces) in the pet data (Param +0x53..; the game keeps a copy of Param at flash
  * 0x7FE000). Food slots 0 and 1 and item slot 0 hold the start items (catalogue 10000-14999): never touched. The room:
- * one record, Param +0x70 = 0 uses it, 8 = the built-in room. Kinds 100+ = TG18 (the store calls below branch on it). */
+ * one record, Param +0x70 = 0 uses it, 8 = the built-in room. Kinds 100+ = TG18 (the store calls below branch on it).
+ * LOCATION (2026-12-08, TamaNest's own finding: the owner downloaded location tg18_ode10012 from MixingMeets over
+ * TamaNest's Bluetooth bridge, the recorded session was replayed on the Mac with a flash log): one record (kind word
+ * 0x94024702, ids tg18_ode..., ~27-33 KB) in the 64 KB block 0x710000 (the game draws its pictures from there), and
+ * Param +0x37C = 1 (0 = no downloaded location). Same block/layout in all nine Meets/On/Some firmwares on hand. A new
+ * location replaces the current one, like the room. */
 #define T18_PARAM_FLASH 0x7FE000u
 static const DlcKind T18_KINDS[] = {
     { 100, 0x630000, 0x0800, 22, "FOOD" }, { 101, 0x680000, 0x2000, 24, "ITEMS" },
     { 102, 0x640000, 0x2000, 16, "ACCESSORIES" }, { 103, 0x6D0000, 0x4000, 1, "ROOM" },
+    { 104, 0x710000, 0x10000, 1, "LOCATION" },
 };
+/* the one-record stores: their Param switch (offset, value when in use, value when not) */
+static bool t18_single(const DlcKind *k) { return k->kind == 103 || k->kind == 104; }
+static uint32_t t18_sw_off(const DlcKind *k) { return k->kind == 103 ? 0x70u : 0x37Cu; }
+static uint8_t t18_sw_on(const DlcKind *k) { return k->kind == 103 ? 0 : 1; }
+static uint8_t t18_sw_off_v(const DlcKind *k) { return k->kind == 103 ? 8 : 0; }
 static const uint8_t T18_IDX0[3] = { 0, 53, 37 };    /* first counter of food, items, accessories */
 static void route_t18(int typ, int cat, const char *id, int flag, const uint8_t *rec, size_t len, int *kind, const char **label)
 {
@@ -175,10 +186,11 @@ static void route_t18(int typ, int cat, const char *id, int flag, const uint8_t 
     else if (z == 0x81042A01u || z == 0x81042A03u) k = 101;                              /* item */
     else if (z == 0x81023400u || z == 0x81023500u) k = 102;                              /* accessory */
     else if (z == 0x81071F00u) k = 103;                                                  /* room */
+    else if (z == 0x94024702u) k = 104;                                                  /* location (outing) */
     *kind = k;
-    *label = k == 100 ? "FOOD" : k == 101 ? "ITEMS" : k == 102 ? "ACCESSORIES" : k == 103 ? "ROOM" : NULL;
+    *label = k == 100 ? "FOOD" : k == 101 ? "ITEMS" : k == 102 ? "ACCESSORIES" : k == 103 ? "ROOM" : k == 104 ? "LOCATION" : NULL;
 }
-static const DlcDevice T18_DEV = { 0, T18_KINDS, 4, 0x50, route_t18 };
+static const DlcDevice T18_DEV = { 0, T18_KINDS, 5, 0x50, route_t18 };
 const DlcDevice *dlc_device_t18(void) { return t18g_param_addr() ? &T18_DEV : NULL; }
 
 static void t18_rd(uint32_t a, uint8_t *d, size_t n) { for (size_t i = 0; i < n; i++) d[i] = t18_flash_rd(a + (uint32_t)i); }
@@ -211,7 +223,7 @@ static bool t18_slot(const DlcKind *k, int slot, uint8_t *hdr, size_t n)
     uint32_t o = k->base + (uint32_t)slot * k->slotsz;
     uint8_t h[6]; t18_rd(o, h, 6);
     if (memcmp(h, "TAMAGO", 6)) return false;
-    if (k->kind == 103) { if (t18g_param_rd(0x70, 1) != 0) return false; }
+    if (t18_single(k)) { if (t18g_param_rd(t18_sw_off(k), 1) != t18_sw_on(k)) return false; }
     else if (!t18_count(T18_IDX0[k->kind - 100] + slot) || t18_basic(k, slot)) return false;
     if (hdr && n) t18_rd(o, hdr, n < k->slotsz ? n : k->slotsz);
     return true;
@@ -231,25 +243,25 @@ static int t18_install(const DlcKind *k, const uint8_t *p, size_t len, int *slot
         if (t18_slot(k, s, NULL, 0)) {
             t18_rd(k->base + (uint32_t)s * k->slotsz, cur, len);
             if (!memcmp(cur, p, len)) { free(cur); if (slot_out) *slot_out = s; return 1; }   /* already there */
-        } else if (free_slot < 0 && (k->kind == 103 || !t18_basic(k, s))) free_slot = s;
+        } else if (free_slot < 0 && (t18_single(k) || !t18_basic(k, s))) free_slot = s;
     }
     free(cur);
-    if (k->kind == 103) free_slot = 0;                     /* one room: a new one replaces the current one */
+    if (t18_single(k)) free_slot = 0;                      /* one room / location: a new one replaces the current one */
     if (free_slot < 0) return -1;
     uint32_t o = k->base + (uint32_t)free_slot * k->slotsz;
     t18g_flash_fill(o, 0xFF, k->slotsz);
     t18g_flash_put(o, p, (uint32_t)len);
-    if (k->kind == 103) {                                  /* the room becomes the active room */
-        uint8_t z = 0; t18g_param_wr(0x70, 0, 1); t18g_flash_put(T18_PARAM_FLASH + 0x70, &z, 1);
+    if (t18_single(k)) {                                   /* the room becomes the active room / the location is there */
+        uint8_t z = t18_sw_on(k); t18g_param_wr(t18_sw_off(k), z, 1); t18g_flash_put(T18_PARAM_FLASH + t18_sw_off(k), &z, 1);
     } else t18_set_count(T18_IDX0[k->kind - 100] + free_slot, 1);
     if (slot_out) *slot_out = free_slot;
     return 0;
 }
 static int t18_remove(const DlcKind *k, int slot)
 {
-    if (k->kind != 103 && t18_basic(k, slot)) return -1;
+    if (!t18_single(k) && t18_basic(k, slot)) return -1;
     t18g_flash_fill(k->base + (uint32_t)slot * k->slotsz, 0xFF, k->slotsz);
-    if (k->kind == 103) { uint8_t z = 8; t18g_param_wr(0x70, 8, 1); t18g_flash_put(T18_PARAM_FLASH + 0x70, &z, 1); }
+    if (t18_single(k)) { uint8_t z = t18_sw_off_v(k); t18g_param_wr(t18_sw_off(k), z, 1); t18g_flash_put(T18_PARAM_FLASH + t18_sw_off(k), &z, 1); }
     else t18_set_count(T18_IDX0[k->kind - 100] + slot, 0);
     return 0;
 }
@@ -282,8 +294,11 @@ static const uint8_t *find(const uint8_t *h, size_t hn, const uint8_t *n, size_t
     for (size_t i = 0; hn >= nn && i + nn <= hn; i++) if (!memcmp(h + i, n, nn)) return h + i;
     return NULL;
 }
-int dlc_extract(const char *path, uint8_t **out, size_t *len, const char **why)
+int dlc_extract(const char *path, uint8_t **out, size_t *len, const char **why) { return dlc_extract2(path, out, len, why, false); }
+int dlc_extract2(const char *path, uint8_t **out, size_t *len, const char **why, bool lenient)
 {
+    /* lenient: a record whose check sum does not add up is taken whole, as it is (fan-made / hand-edited items often
+     * keep the original's sum; the games do not seem to check it - the record checks in the On only look at its type) */
     *out = NULL; *len = 0;
     FILE *f = fopen(path, "rb");
     if (!f) { *why = "CANNOT OPEN"; return -1; }
@@ -314,6 +329,7 @@ int dlc_extract(const char *path, uint8_t **out, size_t *len, const char **why)
         if (c < 0x60 || c < declared) continue;
         if (sum_ok(blob, c)) { n = c; break; }
     }
+    if (!n && lenient && bn >= 0x60 && !memcmp(blob, "TAMAGO", 6)) n = bn;
     if (!n) { free(d); *why = "DAMAGED FILE"; return -1; }
     uint8_t *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
     if (!p) { free(d); *why = "OUT OF MEMORY"; return -1; }

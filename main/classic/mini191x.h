@@ -7,6 +7,12 @@
 bool dt_init(const uint8_t *rom,size_t size);
 void dt_display(uint8_t pixels[960]);
 bool dt_lcd_on(void);
+uint8_t dt_wave_state(void);
+uint8_t dt_wave_elapsed(void);
+uint8_t dt_wave_result(void);
+bool dt_wave_pin_enabled(void);
+uint16_t dt_step_timer(void);
+bool dt_step_input_ready(void);
 bool mini_init(const uint8_t *rom,size_t size);
 bool mini_run(uint32_t ticks);
 void mini_keys(uint8_t mask);

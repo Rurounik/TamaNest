@@ -17,6 +17,7 @@ const DlcKind *dlc_kind(const DlcDevice *d, int kind);
 
 /* Read a file (raw TAMAGO record, or a JPEG with the record after it). 0 = ok; *out malloc'd (PSRAM). */
 int dlc_extract(const char *path, uint8_t **out, size_t *len, const char **why);
+int dlc_extract2(const char *path, uint8_t **out, size_t *len, const char **why, bool lenient);   /* lenient: wrong check sum accepted */
 /* Which store a record goes to: kind (-1 = none) and a short description. */
 void dlc_route(const DlcDevice *d, const uint8_t *p, size_t len, int *kind, const char **label);
 /* A printable name for a record: ASCII from its own name or id, else "" (the caller uses the file name). */
