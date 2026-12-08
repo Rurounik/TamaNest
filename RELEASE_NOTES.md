@@ -1,5 +1,12 @@
 # TamaNest 1.6.1
 
+## A big thank you to Rurounik
+
+1.6.1 is a small fix on top of 1.6.0, and most of 1.6.0 is **Rurounik**'s work. They built and researched the Digimon
+battles, Tama-Go figures, Friends Bump, the AUDIO modes, the classic palettes, case taps, the Connection V3 restart and
+the new D-Tector inputs, and shared the ideas behind the faster Meets/On drawing. I brought their work over into
+TamaNest and tested it on both boards. Thank you, Rurounik! See the 1.6.0 notes below for everything that is new.
+
 ## Fixes
 
 - **Online updates:** CHECK ONLINE could keep downloading the update over and over, mostly on the LCD 1.54 after
