@@ -33,5 +33,5 @@ h = open('web/index.html').read()
 h = re.sub(r'manifest="manifest\.json(\?b=\d+)?"', 'manifest="manifest.json?b=' + b + '"', h)
 open('web/index.html', 'w').write(h)
 PYEOF
-grep -q 'UPDATE_URL_DEFAULT ""' main/main.c && echo "NOTE: UPDATE_URL_DEFAULT in main/main.c is empty - boards cannot check online (see RELEASE.md)"
+grep -q 'UPDATE_URL_DEFAULT ""' main/main.c && echo "NOTE: UPDATE_URL_DEFAULT in main/main.c is empty - boards cannot check online (see docs/RELEASE.md)"
 echo "web/ updated to TamaNest $VER (build $BUILD) (also the file for SD:/UPDATE/TAMANEST.BIN: web/firmware/tamanest.bin)"

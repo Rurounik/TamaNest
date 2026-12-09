@@ -3,5 +3,5 @@ menu "TamaNest"
         bool "Build for the Waveshare ESP32-S3-Touch-LCD-1.54 (instead of the AMOLED 2.16)"
         default n
         help
-            Set by sdkconfig.defaults.lcd154 (idf.py -B build-lcd154 -DTAMANEST_BOARD=lcd154 ...).
+            Set by bsp/sdkconfig.defaults.lcd154 (idf.py -B build-lcd154 -DTAMANEST_BOARD=lcd154 ...).
 endmenu
