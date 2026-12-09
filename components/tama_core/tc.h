@@ -154,7 +154,7 @@ typedef struct Emu {
     uint32_t flash_big_ops;      /* erases and writes in 64 KB sectors (for the display) */
     /* Blocks without their own storage (erased in the original): written 8 KB parts live in
      * spare pages (device). pg_blk: bit per block, pg_map: page index per 8 KB (0xFF = erased, 0xFE = unchanged: the original ROM). */
-    const uint8_t *pg_base;
+    const uint8_t *pg_base;      /* (unused since 2026-12-09: tc_pg_page[]; kept so saves keep their layout) */
     uint32_t pg_blk[4];
     uint8_t  pg_map[1024];
 } Emu;
@@ -221,6 +221,7 @@ extern int (*tc_ovl_evict)(Emu *e);
 /* Erase a 64 KB sector of the guest in the backing store (host image or Paradise flash).
  * Returns 1 if done. Without it, such erases are lost as before. */
 extern int (*tc_big_erase)(Emu *e, uint32_t base);
+extern uint8_t *tc_pg_page[256];   /* spare pages by number (pg_map); filled by the device */
 #ifdef TC_LZ
 extern const uint8_t *tc_lz_tab;   /* 1.7.3 GUEST_LZ: table of the packed cold blocks (0 = none) */
 extern uint32_t tc_lz_gone[4];

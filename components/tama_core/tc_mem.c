@@ -16,6 +16,9 @@ static void sector_of(Emu *e, uint32_t off, uint32_t *base, uint32_t *size)
 /* Pointer to the current byte (overlay or original). Erased
  * blocks read 0xFF. */
 static const uint8_t rom_ff[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+/* Spare pages (2026-12-09): one 8 KB buffer per page number, given by the device as the game needs them
+ * (was one 1 MB pool at e->pg_base: a P's English patch needs ~144 pages, the pool had 128). */
+uint8_t *tc_pg_page[256];
 /* Start of the stored 8 KB part (0 = erased). */
 static inline const uint8_t *rom_chunk(Emu *e, uint32_t base)
 {
@@ -23,7 +26,7 @@ static inline const uint8_t *rom_chunk(Emu *e, uint32_t base)
     if ((e->pg_blk[b >> 5] >> (b & 31u)) & 1u) {
         uint8_t k = e->pg_map[(base >> 13) & 1023u];
         if (k == 0xFEu) { const uint8_t *p = e->rom_src[b]; return p ? p + (base & 0xE000u) : 0; }   /* unchanged part: the ROM (2026-11-23) */
-        return k == 0xFFu ? 0 : e->pg_base + (uint32_t)k * 0x2000u;
+        return k == 0xFFu ? 0 : tc_pg_page[k];
     }
     const uint8_t *p = e->rom_src[b];
     return p ? p + (base & 0xE000u) : 0;

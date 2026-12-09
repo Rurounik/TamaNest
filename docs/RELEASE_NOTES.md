@@ -1,3 +1,20 @@
+# TamaNest 1.6.2
+
+## Fixes
+
+- **Tamagotchi P's English patches:** Mr. Blinky's English patches now install completely. Before, patches 3 and 4
+  ran out of room and the game could end up broken. TamaNest now has room for 2 MB of changes
+  to a game's flash memory (it was 1 MB), and only uses the memory a game actually needs. If a game ever does run out
+  of room, the NOT SAVED screen now says so, and your last good save is kept.
+- **Date in iD L and P's:** the date now follows TamaNest's clock for every pet. Before, it was only corrected for
+  some pets, so many players saw the time update but not the date. The 4U now follows the date too.
+
+**Patching tip:** the patches take about a minute and a half each on TamaNest. The P's holds only two destinations
+at a time, so remove EP001 and EP002 in the DLC menu before adding EP003 and EP004. Patching changes your pet's
+game permanently, so it is worth keeping a copy of your save first.
+
+<br>
+
 # TamaNest 1.6.1
 
 ## A big thank you to Rurounik

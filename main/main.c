@@ -3316,11 +3316,48 @@ static volatile bool s_quit_req;                   /* quick menu SAVE & QUIT: le
  * for data that never arrived. Now an erased 64 KB block is marked "paged" (pg_blk / pg_map in Emu: each
  * 8 KB part 0xFF = erased or a page of this pool), and when the overlay slots run out the oldest written
  * part is moved into a page. The used pages are written into the save file after the normal data. */
-#define PG_PAGES 128                              /* 128 x 8 KB = 1 MB (PSRAM): room for imported items, VDPs */
+#define PG_PAGES 252                              /* up to 252 x 8 KB = 2 MB (PSRAM), taken page by page as the game writes.
+                                                     2026-12-09: was a fixed 1 MB pool (128 pages); turning a Japanese P's into
+                                                     English with Mr. Blinky's patches changes 144 parts of 8 KB, so patches 3
+                                                     and 4 ran out of room, writes were lost and the game broke. pg_map holds
+                                                     page numbers in a byte (0xFE/0xFF are taken), so 252 is the most. */
 #define PG_MAGIC 0x31504750u                      /* "PGP1" */
 #define RSIG_MAGIC 0x31474953u                    /* "SIG1": the ROM's content signature (s_rom_sig), after the pages */
-static uint8_t *s_pg_pool, *s_pg_snap;
+static bool s_pg_on;                               /* page store usable (PSRAM found at start-up) */
+static uint8_t *s_pg_snap[PG_PAGES];               /* the periodic-save copies of the pages (taken as needed) */
 static uint32_t s_pg_snap_n;
+static bool s_pg_snap_bad;                         /* a copy could not be made: that snapshot must not be saved */
+static bool s_pg_nomem_said;
+static const uint8_t s_pg_zero[OVL_SIZE / 1024] = {0};
+
+static uint8_t *pg_page(uint32_t k)                /* the page's buffer, made on first use (NULL = no memory) */
+{
+    if (!tc_pg_page[k]) tc_pg_page[k] = heap_caps_malloc(OVL_SIZE, MALLOC_CAP_SPIRAM);
+    return tc_pg_page[k];
+}
+static void pg_free_all(void)                      /* game ended: the PSRAM goes back */
+{
+    for (int k = 0; k < PG_PAGES; k++) {
+        heap_caps_free(tc_pg_page[k]); tc_pg_page[k] = NULL;
+        heap_caps_free(s_pg_snap[k]); s_pg_snap[k] = NULL;
+    }
+    s_pg_snap_n = 0; s_pg_snap_bad = false; s_pg_nomem_said = false;
+}
+static uint32_t pg_count(const Emu *e)             /* pages holding data */
+{
+    uint32_t n = 0;
+    for (uint32_t b = 0; b < 128; b++)
+        if ((e->pg_blk[b >> 5] >> (b & 31u)) & 1u) for (int p = 0; p < 8; p++) if (e->pg_map[b * 8 + p] < PG_PAGES) n++;
+    return n;
+}
+static bool pg_write_pages(FILE *f, uint8_t *const *pg, uint32_t n)   /* n pages; a missing one is written as zeros */
+{
+    for (uint32_t k = 0; k < n; k++) {
+        if (pg[k]) { if (fwrite(pg[k], OVL_SIZE, 1, f) != 1) return false; }
+        else for (int i = 0; i < 1024; i++) if (fwrite(s_pg_zero, sizeof s_pg_zero, 1, f) != 1) return false;
+    }
+    return true;
+}
 
 static inline bool pg_block(const Emu *e, uint32_t b) { return (e->pg_blk[b >> 5] >> (b & 31u)) & 1u; }
 
@@ -3343,7 +3380,7 @@ static int pg_alloc(const Emu *e)
 
 static int pg_big_erase(Emu *e, uint32_t base)    /* tc_big_erase: a 64 KB sector was erased */
 {
-    if (!s_pg_pool) return 0;
+    if (!s_pg_on) return 0;
     uint32_t b = (base >> 16) & 127u;
     e->pg_blk[b >> 5] |= 1u << (b & 31u);
     memset(&e->pg_map[b * 8], 0xFF, 8);           /* all 8 parts erased; their pages become free */
@@ -3363,7 +3400,7 @@ static bool pg_same_as_rom(const Emu *e, uint32_t b, uint32_t part, const uint8_
 static bool pg_all_ff(const uint8_t *d) { for (uint32_t i = 0; i < OVL_SIZE; i += 4) if (*(const uint32_t *)(d + i) != 0xFFFFFFFFu) return false; return true; }
 static int pg_evict(Emu *e)                       /* tc_ovl_evict: overlay slots full, move one into a page */
 {
-    if (!s_pg_pool) return 0;
+    if (!s_pg_on) return 0;
     for (int i = 0; i < e->ovl.n; i++) {
         uint32_t base = e->ovl.base[i];
         if (base == 0xFFFFFFFFu || base - e->par_base < 0x10000u) continue;   /* keep parameter sectors */
@@ -3378,7 +3415,14 @@ static int pg_evict(Emu *e)                       /* tc_ovl_evict: overlay slots
         else if (pg_all_ff(d)) k = 0xFF;                     /* erased */
         else {
             if (k >= PG_PAGES) { int nk = pg_alloc(e); if (nk < 0) { ESP_LOGW(TAG, "Flash: page store full (%d pages)", PG_PAGES); return 0; } k = (uint8_t)nk; }
-            memcpy(s_pg_pool + (uint32_t)k * OVL_SIZE, d, OVL_SIZE);
+            uint8_t *pg = pg_page(k);
+            if (!pg) {
+                if (!s_pg_nomem_said) ESP_LOGE(TAG, "Flash: no memory left for page %u (PSRAM free %u KB)", (unsigned)k,
+                                               (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+                s_pg_nomem_said = true;
+                return 0;
+            }
+            memcpy(pg, d, OVL_SIZE);
         }
         e->pg_map[b * 8 + part] = k;
         tc_ovl_free(e, i);
@@ -3389,8 +3433,14 @@ static int pg_evict(Emu *e)                       /* tc_ovl_evict: overlay slots
 
 static void snap_capture(void)                     /* emulator must be between chunks or stopped */
 {
-    s_pg_snap_n = s_pg_pool ? pg_used_max(s_emu) : 0;
-    if (s_pg_snap_n) memcpy(s_pg_snap, s_pg_pool, s_pg_snap_n * OVL_SIZE);
+    s_pg_snap_n = s_pg_on ? pg_used_max(s_emu) : 0;
+    s_pg_snap_bad = false;
+    for (uint32_t k = 0; k < s_pg_snap_n; k++) {
+        if (!tc_pg_page[k]) continue;              /* a free number below the highest one: saved as zeros */
+        if (!s_pg_snap[k]) s_pg_snap[k] = heap_caps_malloc(OVL_SIZE, MALLOC_CAP_SPIRAM);
+        if (!s_pg_snap[k]) { s_pg_snap_bad = true; continue; }
+        memcpy(s_pg_snap[k], tc_pg_page[k], OVL_SIZE);
+    }
     memcpy(s_snap, s_emu, sizeof(Emu));
     memcpy(s_snap + sizeof(Emu), s_ovl_pool, SAVE_POOL_BYTES);
     memcpy(s_snap + sizeof(Emu) + SAVE_POOL_BYTES, s_gram, SAVE_GRAM_BYTES);
@@ -3487,6 +3537,7 @@ static void sd_organise(void)
 
 static uint32_t s_lost0;                           /* flash writes lost when the game started (from its save) */
 static bool s_game_broken;                         /* the game crashed or lost flash writes: saving stops */
+static bool s_broken_room;                         /* ... because its flash writes found no room (not a crash) */
 /* DAILY SAVE BACKUPS (owner 2026-11-24: a 4U game ran wild while asleep, the 5-minute autosave stored that state and
  * the next load replaced <rom>.sav.prev with it - no good copy was left). At the first save of each day the current
  * save is MOVED (not copied: instant) to saves/backups/<game>_<YYYY-MM-DD>.sav = the save as it was at the start of
@@ -3557,7 +3608,12 @@ static bool save_write_snap(const char *romfile)
     if (s_emu && (s_emu->stopped || s_emu->flash_lost_writes != s_lost0)) {   /* (2026-11-23: the 4U patch crash got saved) */
         if (!s_game_broken) ESP_LOGE(TAG, "NOT SAVED: the game %s - the last good save is kept",
                                      s_emu->stopped ? "stopped (crashed)" : "lost flash writes (no room)");
+        if (!s_game_broken) s_broken_room = !s_emu->stopped;
         s_game_broken = true;
+        return false;
+    }
+    if (s_emu && s_pg_snap_bad) {                  /* (no memory for a page copy: a save without it would be wrong) */
+        ESP_LOGE(TAG, "Save skipped: no memory to copy the game's flash pages (the last save is kept)");
         return false;
     }
     char path[160], tmp[160];
@@ -3571,7 +3627,7 @@ static bool save_write_snap(const char *romfile)
     bool ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(s_snap, 1, total, f) == total;
     if (ok && s_pg_snap_n) {                       /* flash page store, after the normal data */
         uint32_t pg_h[2] = { PG_MAGIC, s_pg_snap_n };
-        ok = fwrite(pg_h, sizeof pg_h, 1, f) == 1 && fwrite(s_pg_snap, OVL_SIZE, s_pg_snap_n, f) == s_pg_snap_n;
+        ok = fwrite(pg_h, sizeof pg_h, 1, f) == 1 && pg_write_pages(f, s_pg_snap, s_pg_snap_n);
     }
     if (ok && s_rom_sig) { uint32_t sg[2] = { RSIG_MAGIC, s_rom_sig }; ok = fwrite(sg, sizeof sg, 1, f) == 1; }
     ok = (fclose(f) == 0) && ok;
@@ -3619,9 +3675,13 @@ static bool save_load(const char *romfile, Emu *e)
               fread(s_snap, 1, total, f) == total;
     uint32_t pg_h[2] = {0, 0}, pg_n = 0, sig = 0, ch[2];
     if (ok && fread(ch, sizeof ch, 1, f) == 1) {   /* optional chunks: pages ("PGP1"), then the ROM signature ("SIG1") */
-        if (ch[0] == PG_MAGIC && ch[1] <= PG_PAGES && s_pg_snap) {
+        if (ch[0] == PG_MAGIC && ch[1] <= PG_PAGES && s_pg_on) {   /* (read straight into the game's pages) */
             pg_h[0] = ch[0]; pg_h[1] = ch[1];
-            pg_n = fread(s_pg_snap, OVL_SIZE, pg_h[1], f) == pg_h[1] ? pg_h[1] : 0;
+            pg_n = pg_h[1];
+            for (uint32_t k = 0; k < pg_n; k++) {
+                uint8_t *pg = pg_page(k);
+                if (!pg || fread(pg, OVL_SIZE, 1, f) != 1) { ok = false; ESP_LOGE(TAG, "Save: could not read flash page %lu", (unsigned long)k); break; }
+            }
             if (fread(ch, sizeof ch, 1, f) != 1) ch[0] = 0;
         }
         if (ch[0] == RSIG_MAGIC) sig = ch[1];
@@ -3662,7 +3722,7 @@ static bool save_load(const char *romfile, Emu *e)
         FILE *fp = fopen(prev, "wb");
         if (fp) {
             bool w = fwrite(&h, sizeof h, 1, fp) == 1 && fwrite(s_snap, 1, total, fp) == total;
-            if (w && pg_n) { fwrite(pg_h, sizeof pg_h, 1, fp); fwrite(s_pg_snap, OVL_SIZE, pg_n, fp); }
+            if (w && pg_n) { fwrite(pg_h, sizeof pg_h, 1, fp); pg_write_pages(fp, tc_pg_page, pg_n); }
             if (w && sig) { uint32_t sg[2] = { RSIG_MAGIC, sig }; fwrite(sg, sizeof sg, 1, fp); }
             fclose(fp);
         }
@@ -3679,8 +3739,8 @@ static bool save_load(const char *romfile, Emu *e)
         }
     }
     snap_restore(e, s_snap);
-    if (pg_n && s_pg_pool) memcpy(s_pg_pool, s_pg_snap, pg_n * OVL_SIZE);
-    ESP_LOGI(TAG, "Restored progress from %s%s", path, pg_n ? " (with flash pages)" : "");
+    if (pg_n) ESP_LOGI(TAG, "Restored progress from %s (with %lu flash pages, %lu KB)", path, (unsigned long)pg_count(e), (unsigned long)pg_count(e) * 8);
+    else ESP_LOGI(TAG, "Restored progress from %s", path);
     return true;
 }
 
@@ -3696,6 +3756,7 @@ static bool date_plausible(const uint8_t *d)
     return d[0] >= 1 && d[0] <= 12 && d[1] >= 1 && d[1] <= 31 && d[2] <= 23 && d[3] <= 59;
 }
 
+static uint8_t *s_dc_p; static int s_dc_min;      /* date copy candidate, waiting for the game's next minute */
 static uint8_t *find_game_date(Emu *e)
 {
     if (s_hexa) return NULL;                       /* not understood yet (see s_hexa) */
@@ -3703,18 +3764,40 @@ static uint8_t *find_game_date(Emu *e)
     {   /* 4U+ (2026-11-22, owner's snapshots: minute counted up 24..31 over 6 min): A0RAM 0x121f, no marker */
         const CareInfo *c = care_find(e);
         if (c && c->rv == 0x024F6256u) { uint8_t *d = e->a0ram + 0x121f; return date_plausible(d) ? d : NULL; }
+        /* confirmed addresses (2026-11-18 with saves, 2026-12-09 fresh P's snapshot) */
+        if (c && c->rv == 0x024FDFE6u) { uint8_t *d = e->a0ram + 0x130d; return date_plausible(d) ? d : NULL; }    /* P's */
+        if (c && c->rv == 0x024CAA72u) { uint8_t *d = e->dstram + 0x283; return date_plausible(d) ? d : NULL; }   /* iD L EN */
     }
+    /* iD L, P's and the rest (2026-12-09): the date copy is month, day, hour, minute, and the game keeps its hour and
+     * minute equal to its clock chip, so look for the place that holds the chip's current hour and minute (2 minutes
+     * either way) after a plausible month and day; use it only if there is exactly one. Before, the search looked for
+     * the bytes eb e4 ec 00 in front of it - those are the PET'S NAME in the owner's games, so for anyone else's pet
+     * (or a fresh game) the date was never found and never corrected. Checked on a fresh P's: one match, A0RAM 0x130d. */
+    const uint8_t *io = e->ioram;
+    if ((io[0x1908] & 2) || (io[0x190C] & 1)) return NULL;          /* clock being set / stopped */
+    int ch = (io[0x1918] >> 4) * 10 + (io[0x1918] & 15), cm = (io[0x1914] >> 4) * 10 + (io[0x1914] & 15);
+    if (ch > 23 || cm > 59) return NULL;
+    int now = ch * 60 + cm;
     uint8_t *areas[3] = { e->a0ram, e->ivram, e->dstram };
     const uint32_t lens[3] = { A0RAM_MAX, IVRAM_MAX, DSTRAM_MAX };
     uint8_t *found = NULL;
     for (int k = 0; k < 3; k++)
-        for (uint32_t o = 0; o + 8 <= lens[k]; o++) {
+        for (uint32_t o = 0; o + 4 <= lens[k]; o++) {
             uint8_t *p = areas[k] + o;
-            if (p[0] == 0xeb && p[1] == 0xe4 && p[2] == 0xec && p[3] == 0x00 && date_plausible(p + 4)) {
-                if (found) return NULL;            /* more than one: do not guess */
-                found = p + 4;
-            }
+            if (p[2] > 23 || p[3] > 59 || !date_plausible(p)) continue;
+            int d = (p[2] * 60 + p[3] - now + 1440) % 1440;
+            if (d > 2 && d < 1438) continue;
+            if (found) { s_dc_p = NULL; return NULL; }   /* more than one: do not guess */
+            found = p;
         }
+    /* a place counts only once the game has moved its minute on there (so a chance match is never written to) */
+    if (!found) { s_dc_p = NULL; return NULL; }
+    if (found != s_dc_p) { s_dc_p = found; s_dc_min = found[3]; return NULL; }
+    if (found[3] == s_dc_min) return NULL;
+    ESP_LOGI(TAG, "Game's own date copy found at %s %04lx", found >= e->dstram && found < e->dstram + DSTRAM_MAX ? "DSTRAM" :
+             found >= e->a0ram && found < e->a0ram + A0RAM_MAX ? "A0RAM" : "IVRAM",
+             (unsigned long)(found - (found >= e->dstram && found < e->dstram + DSTRAM_MAX ? e->dstram :
+                                      found >= e->a0ram && found < e->a0ram + A0RAM_MAX ? e->a0ram : e->ivram)));
     return found;
 }
 
@@ -3925,7 +4008,7 @@ static void emu_task(void *arg)
                          (unsigned long)tc_prof.io_addr[2], (unsigned long)tc_prof.io_cnt[2]);
                 ESP_LOGW(TAG, "  behind: longest emulator run %lld ms (%lu guest cycles, pc %06lx -> %06lx), longest pause between runs %lld ms, overlays %d, pages in use %d",
                          s_dg_run_max / 1000, (unsigned long)s_dg_run_cyc, (unsigned long)s_dg_run_pc0, (unsigned long)s_dg_run_pc1,
-                         s_dg_gap_max / 1000, (int)s_emu->ovl.n, (int)(s_pg_pool ? pg_used_max(s_emu) : 0));
+                         s_dg_gap_max / 1000, (int)s_emu->ovl.n, (int)(s_pg_on ? pg_count(s_emu) : 0));
                 double ex = s_dg_rcyc ? (double)s_dg_rcyc : 1;
                 ESP_LOGW(TAG, "  behind (3): CPU %.0f MHz while running | per executed guest cycle: %.1f ESP cycles, data-cache stalls %.1f, code-cache stalls %.1f (%.1f M executed)",
                          s_dg_rus ? (double)s_dg_ccyc / (double)s_dg_rus : 0, (double)s_dg_ccyc / ex, (double)s_dg_dst / ex, (double)s_dg_ist / ex, s_dg_rcyc / 1e6);
@@ -4009,7 +4092,7 @@ static void emu_task(void *arg)
             }
             if (s_emu->flash_dirty) {                     /* the game wrote its own save memory (flash) */
                 s_emu->flash_dirty = false;
-                ESP_LOGI(TAG, "The game saved to its flash (pages in use %lu)", (unsigned long)(s_pg_pool ? pg_used_max(s_emu) : 0));
+                ESP_LOGI(TAG, "The game saved to its flash (pages in use %lu)", (unsigned long)(s_pg_on ? pg_count(s_emu) : 0));
             }
             {   /* freeze diagnosis: guest busy-waiting (idle skip ~100%) with no screen writes */
                 static int stuck_dumps;
@@ -5000,9 +5083,10 @@ static bool game_start(const char *filename)
     tc_init(s_emu, rom_ptr, s_gram, s_ovl_pool, OVL_SLOTS);
     rom_apply_map(s_emu);
     rom_sig_compute(s_emu->dev.rom_size);
-    s_emu->pg_base = s_pg_pool;
-    tc_big_erase = s_pg_pool ? pg_big_erase : NULL;
-    tc_ovl_evict = s_pg_pool ? pg_evict : NULL;
+    pg_free_all();                                 /* (a fresh page store; a save fills it) */
+    s_emu->pg_base = NULL;
+    tc_big_erase = s_pg_on ? pg_big_erase : NULL;
+    tc_ovl_evict = s_pg_on ? pg_evict : NULL;
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     bool restored = save_load(filename, s_emu);
     s_game_restored = restored;
@@ -5092,6 +5176,7 @@ static bool game_start(const char *filename)
     else                                                 s_bezel_col = RGB565(166, 196, 176);   /* mint */
     s_shell_rom_col = s_bezel_col;
     shell_load(filename);
+    s_dc_p = NULL;
     s_date = find_game_date(s_emu);
     {
         uint32_t now_s;
@@ -5186,6 +5271,7 @@ static void game_stop(void)
         else if (s_rom_is_mmap && s_emu->rom) { esp_partition_munmap(s_mmap_handle); s_rom_is_mmap = false; }
         else if (s_emu->rom) free((void *)s_emu->rom);
         s_emu = NULL;                             /* s_emu_buf stays allocated for the next ROM */
+        pg_free_all();                            /* (saved before game_stop) */
     }
     s_btn_mask = 0;
 }
@@ -5474,9 +5560,12 @@ static void game_broken_screen(void)               /* after a game that crashed:
     vlcd_clear(0);
     vlcd_title(IC_ABOUT " NOT SAVED");
     static const char *const L[] = { "THE GAME STOPPED WORKING", "PROPERLY, SO THIS SESSION", "WAS NOT SAVED.", "", "YOUR LAST GOOD SAVE IS KEPT." };
+    static const char *const R[] = { "THE GAME RAN OUT OF ROOM", "FOR ITS SAVED DATA, SO THIS", "SESSION WAS NOT SAVED.", "", "YOUR LAST GOOD SAVE IS KEPT." };
+    const char *const *T = s_broken_room ? R : L;
+    s_broken_room = false;
     const int n = sizeof L / sizeof L[0];
     vlcd_rect(6, 44, VL - 12, 10 + n * 9, 1);
-    for (int i = 0; i < n; i++) vlcd_text_small_center(49 + i * 9, L[i], 2);
+    for (int i = 0; i < n; i++) vlcd_text_small_center(49 + i * 9, T[i], 2);
     vlcd_text_center(134, "B:OK", 1);
     vlcd_clock(); vlcd_battery(); vlcd_present();
     while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
@@ -7683,7 +7772,7 @@ static void game_restart(void)
     rom_apply_map(e);
     e->ovl = ovl;
     memcpy(e->ovl_blk, ovl_blk, sizeof ovl_blk); memcpy(e->pg_blk, pg_blk, sizeof pg_blk); memcpy(e->pg_map, pg_map, sizeof pg_map);
-    e->pg_base = s_pg_pool;
+    e->pg_base = NULL;                             /* (pages stay in tc_pg_page) */
     for (uint32_t b = 0; b < 128; b++) tc_blk_update(e, b);
     uint32_t now_s;
     if (shared_time(&now_s)) periph_rtc_set(e, now_s);
@@ -11229,9 +11318,7 @@ void app_main(void)
                      st.t[0], st.t[1], st.t[2], st.t[3], st.cnt, st.rej);
     }
     s_snap = heap_caps_malloc(sizeof(Emu) + SAVE_POOL_BYTES + SAVE_GRAM_BYTES, MALLOC_CAP_SPIRAM);
-    s_pg_pool = heap_caps_calloc(PG_PAGES, OVL_SIZE, MALLOC_CAP_SPIRAM);
-    s_pg_snap = heap_caps_malloc((size_t)PG_PAGES * OVL_SIZE, MALLOC_CAP_SPIRAM);
-    if (!s_pg_pool || !s_pg_snap) { ESP_LOGE(TAG, "No PSRAM for the flash page store"); free(s_pg_pool); free(s_pg_snap); s_pg_pool = s_pg_snap = NULL; }
+    s_pg_on = s_snap != NULL;                      /* flash page store: pages are taken as a game needs them */
     ESP_LOGI(TAG, "PSRAM free after setup: %u bytes", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     ESP_LOGI(TAG, "Internal RAM free %u bytes, largest DMA block %u bytes (the menu screen needs ~15 KB)",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
