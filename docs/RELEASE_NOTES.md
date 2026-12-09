@@ -427,7 +427,6 @@ request (issue) on GitHub.
 - **English patches** may apply slowly (about 80 seconds for the 4U patch). Leave the game running until it finishes.
 - **TamaNest's own status bars** (the hunger and happiness display around the game) are not available yet for iD,
   iD Lovely Melody or Hexagontchi. The games' own status screens work normally. TamaNest status bars for these firmwares is planned.
-- **P's Pierces** are not supported yet.
 
 ## If something goes wrong
 
