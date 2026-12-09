@@ -2,7 +2,7 @@
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
-A colour Tamagotchi emulator for the **Waveshare ESP32-S3-Touch-AMOLED-2.16** and the **Waveshare ESP32-S3-LCD-1.54**,
+A Tamagotchi emulator for the **Waveshare ESP32-S3-Touch-AMOLED-2.16** and the **Waveshare ESP32-S3-LCD-1.54**,
 built on the emulators by **maragotchi**
 ([TamaEmu](https://github.com/maragotchi/tamaemu)) and **mameise** ([Paramix Studio](https://github.com/mameise/Paramix-Studio)).
 
