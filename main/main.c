@@ -27,7 +27,7 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
-#if CONFIG_ESP_SYSTEM_MEMPROT
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
 #include "esp_memprot.h"
 #include "esp_private/esp_memprot_internal.h"
 #endif
@@ -162,7 +162,7 @@ static volatile bool s_skin_hi_dirty;              /* classic screen picture: bu
 static int s_draw_mode = 2;
 /* Optional host presentation limit (all cores); never changes guest clocks or input.
  * New pixel effects are restricted to the colour game renderer. */
-static volatile int s_display_hz = 60;
+static volatile int s_display_hz = 40;
 static int s_pixel_filter = 0, s_filter_strength = 1;
 static const char *const PIXEL_FILTER_NAME[] = { "OFF", "RGB STRIPE", "MATRIX" };
 static const char *const DISPLAY_HZ_NAME[] = { "40 HZ", "50 HZ", "60 HZ" };
@@ -1551,7 +1551,7 @@ static void display_task(void *arg)
             const int hz = s_display_hz;
             const int64_t period = (1000000LL + hz - 1) / hz;
             int64_t left;
-            while (s_present_on && (left = last_picture + period - esp_timer_get_time()) > 0) {
+            while (s_present_on && !s_show_all && (left = last_picture + period - esp_timer_get_time()) > 0) {
                 vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
             }
         }
@@ -1804,6 +1804,47 @@ static void flash_hook(Emu *e, int kind, uint32_t off)            /* emulator ta
     if (off > s_fs.hi) s_fs.hi = off;
     s_fs.last_cyc = e->cycles;
 }
+/* Native28 family: complete-window grouping in SMOOTH, on the producer.
+ * No copy of a half-written LCD window; display task owns the host rate cap. */
+static uint32_t r02_colour_area;
+static inline bool r02_colour_active(const Emu *e)
+{
+    return e && s_draw_mode == 2 && s_present_on && !s_vlcd_direct && !s_lcd_off_shown &&
+           e->lcd.disp_on && e->lcd.sleep_out;
+}
+typedef struct {
+    uint64_t writes, quiet_ns, since_ns;
+    bool entered, pending;
+    uint8_t madctl, inv;
+} r02_colour_gate_t;
+static void r02_colour_step(r02_colour_gate_t *g, Emu *e, uint64_t ns)
+{
+    if (!r02_colour_active(e)) { g->entered=false; g->pending=false; r02_colour_area=0; return; }
+    const Lcd *l=&e->lcd;
+    const bool complete=l->cmd!=0x2C || (!l->pix_n && l->cx==l->xs && l->cy==l->ys);
+    const bool meta=!g->entered || g->madctl!=l->madctl || g->inv!=l->inverted;
+    if (!g->entered || ns<g->quiet_ns) {
+        g->entered=true; g->pending=true; g->writes=e->lcd_writes;
+        g->quiet_ns=g->since_ns=ns; g->madctl=l->madctl; g->inv=l->inverted;
+    } else if (g->writes!=e->lcd_writes || !complete || meta || r02_colour_area) {
+        if (!g->pending) g->since_ns=ns;
+        if (g->writes!=e->lcd_writes || !complete || meta) g->quiet_ns=ns;
+        g->writes=e->lcd_writes; g->pending=true;
+    }
+    if (!g->pending || !complete) return;
+    const uint64_t settle=r02_colour_area>=2048u?12000000ULL:6000000ULL;
+    if (ns-g->quiet_ns<settle && ns-g->since_ns<300000000ULL) return;
+    xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
+    const bool different=memcmp(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t))!=0;
+    if (different) memcpy(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
+    if (different || meta || s_show_all) {
+        s_ready_new=true; s_ready_big=false; s_ready_t=esp_timer_get_time();
+    }
+    const bool pending=s_ready_new;
+    xSemaphoreGive(s_ready_mtx);
+    g->madctl=l->madctl; g->inv=l->inverted; g->pending=false; r02_colour_area=0;
+    if (pending && r02_colour_active(e)) xSemaphoreGive(s_present_req);
+}
 static void lcd_done_hook(Emu *e, int x0, int y0, int x1, int y1)   /* emulator task, inside tc_run */
 {
     if (s_tr_t0) {                                 /* trace: windows finish in groups, note each group once */
@@ -1811,6 +1852,10 @@ static void lcd_done_hook(Emu *e, int x0, int y0, int x1, int y1)   /* emulator 
         static int64_t last;
         if (t - last > 4000) tr_add(s_tr_draw, &s_tr_nd, t);
         last = t;
+    }
+    if (r02_colour_active(e)) {
+        if (r02_colour_area < 2048u) r02_colour_area += (uint32_t)(x1-x0+1)*(uint32_t)(y1-y0+1);
+        return;
     }
     xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
     for (int y = y0; y <= y1; y++) memcpy(&s_ready[y][x0], &s_gram[y][x0], (size_t)(x1 - x0 + 1) * 2);
@@ -1840,31 +1885,39 @@ static void ready_take_all(void)                  /* fallback: the whole screen 
     xSemaphoreGive(s_ready_mtx);
 }
 
-/* RGB565 is byte-swapped in the panel lines. Anchor masks to physical panel
- * pixels, not dirty rectangles or source-pixel boundaries. LCD154 averages
- * 2x2 virtual pixels, so give every member of that block the same mask.
- * Use bounded attenuation only; no interpolation, colour LUT or scale changes. */
-static inline uint16_t pixel_filter_apply(uint16_t wire, int px, int py, int mode, int strength)
+/* R02 LCD52: exact historical gains and 2x physical cell on LCD154.
+ * AMOLED uses the same pair of complementary half-cell phases at 4x.
+ * Uniform source cells, clipped centered viewport, no interpolation. */
+static const uint8_t r02_half_1[64] = { 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 30, 30, 31, 31, 32 };
+static const uint8_t r02_green_1[64] = { 0, 1, 2, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 10, 11, 11, 12, 13, 14, 14, 15, 16, 17, 17, 18, 19, 20, 20, 21, 22, 23, 23, 24, 25, 26, 26, 27, 28, 29, 29, 30, 31, 32, 32, 33, 34, 35, 35, 36, 37, 38, 38, 39, 40, 41, 41, 42, 43, 44, 44, 45, 46, 47, 47 };
+static const uint8_t r02_edge_1[64] = { 0, 1, 1, 2, 3, 3, 4, 4, 5, 6, 6, 7, 8, 8, 9, 9, 10, 11, 11, 12, 13, 13, 14, 14, 15, 16, 16, 17, 18, 18, 19, 19, 20, 21, 21, 22, 23, 23, 24, 24, 25, 26, 26, 27, 28, 28, 29, 29, 30, 31, 31, 32, 33, 33, 34, 34, 35, 36, 36, 37, 38, 38, 39, 39 };
+static const uint8_t r02_half_2[64] = { 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15, 16, 16 };
+static const uint8_t r02_green_2[64] = { 0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 10, 10, 11, 11, 12, 12, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 19, 19, 20, 20, 21, 21, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27, 28, 28, 29, 29, 30, 30, 31, 32, 32, 33, 33, 34, 34, 35, 35 };
+static const uint8_t r02_edge_2[64] = { 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 7, 7, 7, 8, 8, 9, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 14, 15, 15, 16, 16, 16, 17, 17, 18, 18, 18, 19, 19, 20, 20, 20, 21, 21, 21, 22, 22, 23, 23, 23, 24, 24, 25 };
+static const uint8_t r02_half_3[64] = { 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8 };
+static const uint8_t r02_green_3[64] = { 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6, 6, 7, 7, 8, 8, 8, 9, 9, 10, 10, 11, 11, 11, 12, 12, 13, 13, 14, 14, 14, 15, 15, 16, 16, 16, 17, 17, 18, 18, 19, 19, 19, 20, 20, 21, 21, 22, 22, 22, 23, 23, 24, 24, 24, 25, 25, 26, 26, 27 };
+static const uint8_t r02_edge_3[64] = { 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15 };
+static inline uint16_t r02_lcd_mask(uint16_t c, unsigned ex, unsigned ey, int mode, int strength)
 {
-#if CONFIG_TAMANEST_BOARD_LCD154
-    px >>= 1; py >>= 1;
-#endif
-    unsigned c = (uint16_t)((wire >> 8) | (wire << 8));
-    unsigned r = c >> 11, g = (c >> 5) & 63u, b = c & 31u;
-    unsigned gain = 256u - 20u * (unsigned)strength;
+    const uint8_t *half = strength == 3 ? r02_half_3 : strength == 2 ? r02_half_2 : r02_half_1;
+    const uint8_t *green = strength == 3 ? r02_green_3 : strength == 2 ? r02_green_2 : r02_green_1;
+    const uint8_t *edge = strength == 3 ? r02_edge_3 : strength == 2 ? r02_edge_2 : r02_edge_1;
+    unsigned r=c>>11, g=(c>>5)&63u, b=c&31u;
     if (mode == 1) {
-        int phase = px % 3;
-        if (phase != 0) r = (r * gain + 128u) >> 8;
-        if (phase != 1) g = (g * gain + 128u) >> 8;
-        if (phase != 2) b = (b * gain + 128u) >> 8;
-    } else if (mode == 2 && ((px & 1) || (py & 1))) {
-        r = (r * gain + 128u) >> 8;
-        g = (g * gain + 128u) >> 8;
-        b = (b * gain + 128u) >> 8;
+        if (ex) b=half[b]; else r=half[r];
+        g=green[g];
+    } else if (mode == 2) {
+        if (!ex && !ey) return c;
+        const uint8_t *gain = ex && ey ? half : edge;
+        r=gain[r]; g=gain[g]; b=gain[b];
     }
-    c = (r << 11) | (g << 5) | b;
-    return (uint16_t)((c >> 8) | (c << 8));
+    return (uint16_t)((r<<11)|(g<<5)|b);
 }
+#if CONFIG_TAMANEST_BOARD_LCD154
+void bsp_r02_frame_begin(void);
+void bsp_r02_frame_stage(int x0,int y0,int x1,int y1,const uint16_t *src);
+bool bsp_r02_frame_end(int x0,int y0,int x1,int y1,bool native_pixels);
+#endif
 
 static void game_present(void)
 {
@@ -1929,6 +1982,9 @@ static void game_present(void)
         s_show_all = true;
     }
     const bool bgr = (madctl & 0x08) != 0;
+    const int pixel_filter = s_cls ? 0 : s_pixel_filter;
+    const int filter_strength = s_filter_strength;
+    const int crop = (GRAM_W * 4 - s_area) / 2;
 
     /* 1. what changed since the last frame (in the finished picture) */
     xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
@@ -1961,8 +2017,14 @@ static void game_present(void)
      * at (s_ax, s_ax); s_srcx / s_edge map panel pixels to game pixels (3x, or 3.25x..3.75x with mixed widths). */
     int X0 = (s_ax + s_pstart[x0]) & ~1, X1 = (s_ax + s_pstart[x1 + 1] + 1) & ~1;
     int Y0 = (s_ax + s_pstart[y0]) & ~1, Y1 = (s_ax + s_pstart[y1 + 1] + 1) & ~1;
+    if (pixel_filter) {
+        X0 = s_ax + x0 * 4 - crop; X1 = s_ax + (x1 + 1) * 4 - crop;
+        Y0 = s_ax + y0 * 4 - crop; Y1 = s_ax + (y1 + 1) * 4 - crop;
+        if (X0 < s_ax) X0 = s_ax; if (Y0 < s_ax) Y0 = s_ax;
+    }
     if (X1 > s_ax + s_area) X1 = s_ax + s_area;
     if (Y1 > s_ax + s_area) Y1 = s_ax + s_area;
+    if (X1 <= X0 || Y1 <= Y0) return; /* change entirely outside the LCD52 crop */
     int w = X1 - X0, rows = (STRIP_BYTES / (w * 2)) & ~1;
 
     s_pr_rows += (uint32_t)(Y1 - Y0);
@@ -1971,19 +2033,46 @@ static void game_present(void)
      * game pixel darker with the LCD shader) and the grid line (all darker). Panel rows are copies. */
     static uint16_t lineN[SCR_W], lineG[SCR_W];
     const bool fx = colour_fx_on() && s_col_lut && s_grid_lut;
-    const int pixel_filter = s_cls ? 0 : s_pixel_filter;
-    const int filter_strength = s_filter_strength;
-    /* A custom spatial mask replaces the original grid, but keeps the
-     * original LCD shader colour LUT. OFF takes the exact original path. */
+    /* A custom spatial mask replaces the original grid; OFF retains the original path. */
     const bool grid = fx && s_lcd_look && !s_cls && !pixel_filter;
     const int lx0 = X0 - s_ax;                         /* slice of the lines that is sent */
     int built = -1;
+#if CONFIG_TAMANEST_BOARD_LCD154
+    bsp_r02_frame_begin();
+#endif
     for (int Y = Y0; Y < Y1; Y += rows) {
         int Ye = Y + rows < Y1 ? Y + rows : Y1;
         uint16_t *o = s_strip;
         for (int yy = Y; yy < Ye; yy++) {
             int py = yy - s_ax;
             int sy = s_srcx[py];
+            if (pixel_filter) {
+                sy = (py + crop) / 4;
+                if (sy != built) {
+                    built = sy;
+                    const uint16_t *src = s_shown[sy];
+                    int last_sx = -1; uint16_t c = 0;
+                    uint16_t n[2] = {0,0}, g[2] = {0,0};
+                    for (int p = lx0; p < lx0 + w; p++) {
+                        const unsigned pos = (unsigned)(p + crop), sx = pos / 4;
+                        const unsigned ex = (pos & 2u) == 0u;
+                        if ((int)sx != last_sx) {
+                            last_sx = (int)sx; c = src[sx];
+                            if (bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
+                            if (inv) c = (uint16_t)~c;
+                            if (fx) c = s_col_lut[c];
+                            for (unsigned e = 0; e < 2; e++) {
+                                n[e] = __builtin_bswap16(r02_lcd_mask(c,e,0,pixel_filter,filter_strength));
+                                g[e] = __builtin_bswap16(r02_lcd_mask(c,e,1,pixel_filter,filter_strength));
+                            }
+                        }
+                        lineN[p] = n[ex]; lineG[p] = g[ex];
+                    }
+                }
+                memcpy(o, (((py + crop) & 2) == 0 ? lineG : lineN) + lx0, (size_t)w * 2);
+                o += w;
+                continue;
+            }
             if (s_cls && s_skin_hi && s_skin_hl && s_skin_hi_n == s_area) {   /* classic with a screen picture: every panel row */
                 const uint16_t *src = s_shown[sy], *bg = s_skin_hi + py * s_area, *gh = s_skin_hi_gh + py * s_area;
                 const uint16_t *bgl = s_skin_hl + py * s_area, *ghl = s_skin_ghl + py * s_area;
@@ -2068,17 +2157,21 @@ static void game_present(void)
                     lineG[p] = out_g;
                 }
             }
-            const uint16_t *line = ((grid && s_edge[py]) ? lineG : lineN) + lx0;
-            if (pixel_filter) {
-                for (int p = 0; p < w; p++)
-                    o[p] = pixel_filter_apply(line[p], X0 + p, yy, pixel_filter, filter_strength);
-            } else {
-                memcpy(o, line, (size_t)w * 2);
-            }
+            memcpy(o, ((grid && s_edge[py]) ? lineG : lineN) + lx0, (size_t)w * 2);
             o += w;
         }
+#if CONFIG_TAMANEST_BOARD_LCD154
+        bsp_r02_frame_stage(X0,Y,X1,Ye,s_strip);
+#else
         esp_lv_adapter_dummy_draw_blit(s_disp, X0, Y, X1, Ye, s_strip, true);
+#endif
     }
+#if CONFIG_TAMANEST_BOARD_LCD154
+    if (!bsp_r02_frame_end(X0,Y0,X1,Y1,pixel_filter != 0 && !(crop & 1))) {
+        s_show_all = true; s_ready_new = true;
+        ESP_LOGW(TAG,"[R02] LCD transfer failed: redraw pending");
+    }
+#endif
 }
 
 static void screen_fill(uint16_t c)
@@ -3886,6 +3979,9 @@ static void emu_task(void *arg)
     uint64_t next_ms = 1000000;        /* guest time of the next clock millisecond */
     int64_t  st_t0 = last, st_busy = 0;
     uint64_t st_g0 = 0, st_c0 = s_emu->cycles;
+    r02_colour_gate_t r02_gate={0};
+    r02_colour_area=0;
+    bool r02_screen=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
 
     while (s_emu_running) {
         int64_t now = esp_timer_get_time();
@@ -3986,6 +4082,12 @@ static void emu_task(void *arg)
                     periph_buttons(s_emu, s_btn_mask & (uint8_t)~s_btn_hide);
                 }
                 publish_cycles(gns);
+                r02_colour_step(&r02_gate,s_emu,gns);
+                const bool lit=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
+                if (lit != r02_screen) {
+                    r02_screen=lit;
+                    if (s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
+                }
 
                 if (esp_timer_get_time() - now > 20000) break;   /* yield at least every 20 ms */
             }
@@ -4327,6 +4429,7 @@ static void t18_emu_task(void *arg)
     extern uint32_t t18_fp_calls; uint32_t sv_prev = t18_fp_calls; int64_t sv_last = 0; bool sv_on = false; int sv_boosts = 0;
     int64_t dg_last = 0, dg_gap = 0, dg_step = 0, dg_nap = 0, dg_out = 0, dg_napmax = 0; int dg_naps = 0, dg_longnaps = 0;   /* longest gap between steps / step, time napping / outside */
     t18g_set_cpu_k(cpu_k);
+    int r02_mode=-1, r02_rate=0;
     while (s_emu_running) {
         int64_t now = esp_timer_get_time();
         owed += (now - last) * 1000 * s_time_warp;
@@ -4348,7 +4451,11 @@ static void t18_emu_task(void *arg)
                 uint32_t us = (uint32_t)(owed / 1000);
                 if (us == 0) break;
                 if (us > 2000) us = 2000;                       /* 2 ms steps: buttons and tones at the right time */
-                t18g_set_draw_mode(s_draw_mode);
+                const int mode=s_draw_mode, rate=s_display_hz;
+                if (mode!=r02_mode || rate!=r02_rate) {
+                    t18g_set_native_rate((unsigned)rate); t18g_set_draw_mode(mode);
+                    r02_mode=mode; r02_rate=rate;
+                }
                 uint64_t idle0 = t18g_idle_ticks();
                 int64_t s0_ = esp_timer_get_time();
                 if (dg_last && s0_ - dg_last > dg_gap) dg_gap = s0_ - dg_last;   /* (2026-12-03 diagnostics) */
@@ -4391,13 +4498,20 @@ static void t18_emu_task(void *arg)
                 }
                 gns += us * 1000ULL; owed -= (int64_t)us * 1000;
                 tone_push(gns, t18g_tone_hz());
+                bool r02_publish=false;
                 if (t18g_take_picture(&s_gram[0][0])) {
                     xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
-                    memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));
-                    s_ready_new = true; s_ready_t = esp_timer_get_time(); s_t18_pic_n++;
+                    const bool different=memcmp(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t))!=0;
+                    if (different) memcpy(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
+                    s_t18_pic_n++;
+                    if (different || s_show_all || s_lcd_off_shown) {
+                        s_ready_new=true; s_ready_t=esp_timer_get_time(); r02_publish=true;
+                    }
                     xSemaphoreGive(s_ready_mtx);
                 }
-                s_t18_scr_on = t18g_screen_on();
+                const bool lit=t18g_screen_on(), wake=(lit!=s_t18_scr_on);
+                s_t18_scr_on=lit;
+                if ((r02_publish||wake) && s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
                 publish_cycles(gns);
                 if (esp_timer_get_time() - now > 20000) break;  /* yield at least every 20 ms */
             }
@@ -4564,10 +4678,21 @@ void t18_bt_unlend_memory(void)
     extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t);
     if (!s_bt_lent) return;
     s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (s_emu_buf) { s_bt_lent = false; t18_xjit_set_cache(s_emu_buf, sizeof(Emu)); t18_extra_cache(); t18_xjit_on = 1; }
+    if (s_emu_buf) {
+        extern int t18_xjit_cache_ready(void);
+        s_bt_lent=false; t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
+        if (t18_xjit_cache_ready()) { t18_extra_cache(); t18_xjit_on=1; }
+        else { t18_xjit_free(); t18_xjit_on=0; }
+    }
     ESP_LOGI(TAG, "MyMeets: translator memory back: %s", s_emu_buf ? "yes" : "NO (the game runs without it; TamaNest restarts after the game)");
 }
 static void t18_extra_cache_free(void) { for (int i = 0; i < s_xjx_n; i++) heap_caps_free(s_xjx[i]); s_xjx_n = 0; s_xjx_bytes = 0; for (int i = 0; i < 2; i++) { heap_caps_free(s_xjp[i]); s_xjp[i] = NULL; } }
+static void game_stop(void);
+static void r02_t18_worker(void *arg)
+{
+    ulTaskNotifyTake(pdTRUE,portMAX_DELAY); /* stack exists before extra cache */
+    t18_emu_task(arg);
+}
 static bool t18_start(const char *filename)
 {
     char path[160];
@@ -4588,11 +4713,22 @@ static bool t18_start(const char *filename)
     /* 2026-12-02: the translator (game code -> ESP32 code) gets the colour core's fast internal block (unused while a T18
      * game runs) as its code cache, the core's state goes to PSRAM. Without that block: no translator, the state there. */
     extern int t18_xjit_on; void t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t), t18_xjit_reset(void);
-    bool xjit = s_emu_buf && !s_emu_lent;
-    void *mem = !xjit && s_emu_buf && !s_emu_lent && sizeof(Emu) >= t18g_state_bytes() ? (void *)s_emu_buf : NULL;
+    extern int t18_xjit_cache_ready(void);
     t18_xjit_free();
-    if (xjit) t18_xjit_set_cache(s_emu_buf, sizeof(Emu));   /* (extra pieces: after loading, see below) */
-    t18_xjit_on = xjit;
+    bool xjit=s_emu_buf && !s_emu_lent && esp_ptr_in_diram_dram(s_emu_buf);
+    if (xjit) {
+        t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
+        xjit=t18_xjit_cache_ready()!=0;
+        if (!xjit) t18_xjit_free();
+    }
+    void *mem=NULL;
+    t18_xjit_on=xjit;
+    ESP_LOGI(TAG,"[R02] ON start: JIT %s | PSRAM free %u largest %u | internal free %u largest %u",
+        xjit?"permission verified":"safe interpreter fallback",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     s_emu = NULL;
 #if defined(T18_TF_STATS) && defined(T18_PROF_CC)
     { void t18_tfs_reset(void); t18_tfs_reset(); }   /* (measuring build) */
@@ -4614,10 +4750,26 @@ static bool t18_start(const char *filename)
     s_t18rec_save = copy_file(sp, "/sdcard/snaps/t18_session.sav");
     if (!s_t18rec_save) remove("/sdcard/snaps/t18_session.sav");
 #endif
+    struct stat save_st;
+    const bool had_save=stat(sp,&save_st)==0;
     s_game_restored = t18g_load(sp);
+    if (had_save && !s_game_restored) {
+        ESP_LOGE(TAG,"[R02] Existing T18 save could not be restored; left untouched: %s",sp);
+        game_stop();
+        show_error("CANNOT LOAD SAVE",s_loading_name);
+        return false;
+    }
     skin_shell_prepare(filename);                  /* (the player's shell picture, while the loading screen is up) */
     loading_finish();
-    if (xjit) t18_extra_cache();   /* (2026-12-03: after loading - the loading screen held ~16 KB of internal RAM) */
+    s_emu_task_h=NULL;
+    if (xTaskCreatePinnedToCore(r02_t18_worker,"t18_task",8192,NULL,7,&s_emu_task_h,1)!=pdPASS) {
+        ESP_LOGE(TAG,"[R02] T18 worker allocation failed; internal free %u largest %u",
+            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+        s_emu_task_alive=false; game_stop();
+        show_error("OUT OF MEMORY",s_loading_name); return false;
+    }
+    if (xjit) t18_extra_cache(); /* reserve worker first; cache uses only remaining memory */
     t18_board_time();                              /* the game always starts at the real date and time */
     s_time_warp = 1;
     s_bar_hunger = s_bar_happy = s_bar_loc = s_bar_hmax = -1; s_bars_wait_frame = false; s_bars_shown_loc = 0;
@@ -4639,7 +4791,8 @@ static bool t18_start(const char *filename)
     s_btn_mask = 0;
     s_emu_running = true;
     s_emu_task_alive = true;
-    xTaskCreatePinnedToCore(t18_emu_task, "t18_task", 8192, NULL, 7, &s_emu_task_h, 1);
+    xTaskNotifyGive(s_emu_task_h);
+    ESP_LOGI(TAG,"[R02] T18 worker started");
     return true;
 }
 static void t18_restart(void)                      /* RESTART ROM: the toy's reset button; its flash (save) is kept */
@@ -4688,12 +4841,13 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
      * game time, or after 100 ms of drawing without such a pause. */
     const uint64_t gt = cls_time_ns();
     const bool ch = cls_picture(&s_gram[0][0]);
+    bool r02_publish=false;
     if (ch) { if (!s_cpic_pend) s_cpic_since = gt; s_cpic_pend = true; s_cpic_last = gt; }
     if (s_cpic_pend && (gt - s_cpic_last >= 25000000ULL || gt - s_cpic_since >= 100000000ULL)) {
         s_cpic_pend = false;
         xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
         memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));
-        s_ready_new = true; s_ready_t = esp_timer_get_time();
+        s_ready_new = true; s_ready_t = esp_timer_get_time(); r02_publish=true;
         xSemaphoreGive(s_ready_mtx);
     }
     if (!s_cls_act) s_cls_act = esp_timer_get_time();
@@ -4701,7 +4855,9 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
         s_cls_dark = true;
         ESP_LOGI(TAG, "SCREEN OFF: no button for %d min, screen blanked (the game keeps running)", s_cls_off_min);
     }
-    s_cls_scr_on = cls_screen_on() && !s_cls_dark;
+    const bool lit=cls_screen_on() && !s_cls_dark, wake=(lit!=s_cls_scr_on);
+    s_cls_scr_on=lit;
+    if ((r02_publish||wake) && s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
     publish_cycles(gt);
     return ch;
 }
@@ -5800,7 +5956,8 @@ static void game_loop_run(void)
             last_lcd = s_emu->lcd_writes; last_change = now; dirty = true; sleeps_mark = tc_sleeps; idle_mark = tc_idle_events;
         }
         bool slept = tc_sleeps != sleeps_mark;
-        if (dirty && !s_ready_new && now - s_ready_t >= 300000 && (now - last_change >= 60000 || now - dirty_since >= 300000)) {
+        const bool r02_native=r02_colour_active(s_emu);
+        if (!r02_native && dirty && !s_ready_new && now - s_ready_t >= 300000 && (now - last_change >= 60000 || now - dirty_since >= 300000)) {
             ready_take_all();                         /* no finished window for a while: take what is there */
             dirty = false;
             s_why[1]++;
@@ -5811,10 +5968,10 @@ static void game_loop_run(void)
          * another; wait until the game is idle again (slept, or an idle/busy loop was skipped), or 50 ms
          * without screen writes, or at most 300 ms. */
         bool idled = tc_idle_events != idle_mark;
-        bool quick = ((slept || now - s_ready_t >= 6000) && now - last_frame >= 16000) || now - last_frame >= 40000;
-        bool show = s_draw_mode != 2 ? quick
-            : s_ready_big ? (((slept || idled || now - last_change >= 50000) && now - last_frame >= 16000) || now - last_frame >= 300000)
-                          : quick;               /* SMOOTH: only sprites/small parts changed - show them like BALANCED */
+        bool quick = slept || now - s_ready_t >= 6000 || now - last_frame >= 40000;
+        bool show = s_t18 || s_cls || s_show_all || (!r02_native && (s_draw_mode != 2 ? quick
+            : s_ready_big ? (slept || idled || now - last_change >= 50000 || now - last_frame >= 300000)
+                          : quick));
         if (s_ready_new && show) {
             s_why[slept ? 0 : now - last_frame >= 40000 ? 2 : 1]++;
             s_ready_big = false;
@@ -11146,7 +11303,7 @@ void app_main(void)
     esp_log_level_set("I2S_IF", ESP_LOG_WARN);
     esp_log_level_set("Adev_Codec", ESP_LOG_WARN);
     nvs_flash_init();
-#if CONFIG_ESP_SYSTEM_MEMPROT
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
     {   /* (2026-12-05) memory protection on; the Meets/On translator opens "code from RAM" only while it runs */
         uint32_t f = 0; bool mon = false, lk = false;
         esp_mprot_get_pms_area(MEMPROT_PMS_AREA_IRAM0_3, &f, DEFAULT_CPU_NUM);
