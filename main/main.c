@@ -160,6 +160,14 @@ static volatile bool s_skin_hi_dirty;              /* classic screen picture: bu
  * at once), 2 SMOOTH (complete screens: after a big area changed, wait until the game is idle again;
  * small things like sprites are shown at once, so busy arcade games stay smooth) */
 static int s_draw_mode = 2;
+/* Optional host presentation limit (all cores); never changes guest clocks or input.
+ * New pixel effects are restricted to the colour game renderer. */
+static volatile int s_display_hz = 60;
+static int s_pixel_filter = 0, s_filter_strength = 1;
+static const char *const PIXEL_FILTER_NAME[] = { "OFF", "RGB STRIPE", "MATRIX" };
+static const char *const DISPLAY_HZ_NAME[] = { "40 HZ", "50 HZ", "60 HZ" };
+static const int DISPLAY_HZ_VALUE[] = { 40, 50, 60 };
+static const char *const FILTER_STRENGTH_NAME[] = { "1X", "2X", "3X" };
 static const char *const DRAW_MODE_NAME[3] = { "AUTHENTIC", "BALANCED", "SMOOTH" };
 static volatile bool s_ready_big;                 /* a big window (2048+ pixels) finished since the last frame */
 static int s_size_q = 12;                         /* SIZE: game scale in quarters: 12 = 3x (default), 13, 14, 15 = 3.75x (fullscreen) */
@@ -1530,9 +1538,23 @@ static void tr_add(volatile uint16_t *a, volatile int *n, int64_t t)
 }   /* frame sent because: slept / 40 ms quiet / 120 ms max; game still drawing */
 static void display_task(void *arg)
 {
+    int64_t last_picture = 0;
     while (1) {
         xSemaphoreTake(s_present_req, portMAX_DELAY);
         s_presenting = true;
+        /* Rate-limit finished gameplay pictures, not LCD wake/off or forced redraws.
+         * Wait only on demand, outside the display power lock; the binary semaphore
+         * coalesces pending requests. Leave the UI/keys and guest timing untouched. */
+        if (s_present_on && s_ready_new && !s_show_all && !s_lcd_off_shown &&
+            (s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on :
+             s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) {
+            const int hz = s_display_hz;
+            const int64_t period = (1000000LL + hz - 1) / hz;
+            int64_t left;
+            while (s_present_on && (left = last_picture + period - esp_timer_get_time()) > 0) {
+                vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
+            }
+        }
         pm_hold(s_pm_disp, true);
         if (s_present_on && (s_emu || s_t18 || s_cls)) {
             if (s_bat_redraw) { s_bat_redraw = false; if (!s_lcd_off_shown) battery_draw(); }
@@ -1548,6 +1570,7 @@ static void display_task(void *arg)
             game_present();
             if (s_pr_rows != r0 && s_emu && s_emu->lcd_writes != w0) s_middraw++;   /* the game drew more while we sent */
             if (s_pr_rows != r0) {
+                last_picture = t0;
                 uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
                 if (s_tr_t0) { tr_add(s_tr_sent, &s_tr_ns, esp_timer_get_time()); if ((int32_t)us > s_tr_send_max) s_tr_send_max = (int32_t)us; }
                 if (s_bars_wait_frame && s_pr_rows - r0 >= 150) {   /* the new screen (home / destination menu) is up */
@@ -1817,6 +1840,32 @@ static void ready_take_all(void)                  /* fallback: the whole screen 
     xSemaphoreGive(s_ready_mtx);
 }
 
+/* RGB565 is byte-swapped in the panel lines. Anchor masks to physical panel
+ * pixels, not dirty rectangles or source-pixel boundaries. LCD154 averages
+ * 2x2 virtual pixels, so give every member of that block the same mask.
+ * Use bounded attenuation only; no interpolation, colour LUT or scale changes. */
+static inline uint16_t pixel_filter_apply(uint16_t wire, int px, int py, int mode, int strength)
+{
+#if CONFIG_TAMANEST_BOARD_LCD154
+    px >>= 1; py >>= 1;
+#endif
+    unsigned c = (uint16_t)((wire >> 8) | (wire << 8));
+    unsigned r = c >> 11, g = (c >> 5) & 63u, b = c & 31u;
+    unsigned gain = 256u - 20u * (unsigned)strength;
+    if (mode == 1) {
+        int phase = px % 3;
+        if (phase != 0) r = (r * gain + 128u) >> 8;
+        if (phase != 1) g = (g * gain + 128u) >> 8;
+        if (phase != 2) b = (b * gain + 128u) >> 8;
+    } else if (mode == 2 && ((px & 1) || (py & 1))) {
+        r = (r * gain + 128u) >> 8;
+        g = (g * gain + 128u) >> 8;
+        b = (b * gain + 128u) >> 8;
+    }
+    c = (r << 11) | (g << 5) | b;
+    return (uint16_t)((c >> 8) | (c << 8));
+}
+
 static void game_present(void)
 {
 #if TL_AUTOTEST
@@ -1922,7 +1971,11 @@ static void game_present(void)
      * game pixel darker with the LCD shader) and the grid line (all darker). Panel rows are copies. */
     static uint16_t lineN[SCR_W], lineG[SCR_W];
     const bool fx = colour_fx_on() && s_col_lut && s_grid_lut;
-    const bool grid = fx && s_lcd_look && !s_cls;    /* (classics draw their own LCD dots) */
+    const int pixel_filter = s_cls ? 0 : s_pixel_filter;
+    const int filter_strength = s_filter_strength;
+    /* A custom spatial mask replaces the original grid, but keeps the
+     * original LCD shader colour LUT. OFF takes the exact original path. */
+    const bool grid = fx && s_lcd_look && !s_cls && !pixel_filter;
     const int lx0 = X0 - s_ax;                         /* slice of the lines that is sent */
     int built = -1;
     for (int Y = Y0; Y < Y1; Y += rows) {
@@ -2015,7 +2068,13 @@ static void game_present(void)
                     lineG[p] = out_g;
                 }
             }
-            memcpy(o, ((grid && s_edge[py]) ? lineG : lineN) + lx0, (size_t)w * 2);
+            const uint16_t *line = ((grid && s_edge[py]) ? lineG : lineN) + lx0;
+            if (pixel_filter) {
+                for (int p = 0; p < w; p++)
+                    o[p] = pixel_filter_apply(line[p], X0 + p, yy, pixel_filter, filter_strength);
+            } else {
+                memcpy(o, line, (size_t)w * 2);
+            }
             o += w;
         }
         esp_lv_adapter_dummy_draw_blit(s_disp, X0, Y, X1, Ye, s_strip, true);
@@ -6294,6 +6353,9 @@ static void brightness_load_apply(void)
         }
         if (nvs_get_i32(nvs, "flip", &v) == ESP_OK && v >= 0 && v <= 3) s_flip = (int)v;
         if (nvs_get_i32(nvs, "drawmode", &v) == ESP_OK && v >= 0 && v <= 2) s_draw_mode = (int)v;
+        if (nvs_get_i32(nvs, "disp_hz", &v) == ESP_OK && (v == 40 || v == 50 || v == 60)) s_display_hz = (int)v;
+        if (nvs_get_i32(nvs, "pix_filter", &v) == ESP_OK && v >= 0 && v <= 2) s_pixel_filter = (int)v;
+        if (nvs_get_i32(nvs, "pix_strength", &v) == ESP_OK && v >= 1 && v <= 3) s_filter_strength = (int)v;
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
         if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
         if (nvs_get_i32(nvs, "clsoff", &v) == ESP_OK && (v == 0 || v == 1 || v == 2 || v == 5)) s_cls_off_min = (int)v;
@@ -8712,12 +8774,41 @@ static void theme_pick(void)
     }
 }
 
+static void display_hz_pick(void)
+{
+    int cur = (s_display_hz - 40) / 10;
+    int r = run_list(IC_ROWS " DISPLAY TIMING", DISPLAY_HZ_NAME, 3, cur);
+    if (r >= 0 && r < 3 && r != cur) {
+        s_display_hz = DISPLAY_HZ_VALUE[r];
+        save_flag("disp_hz", s_display_hz);
+    }
+}
+static void pixel_filter_pick(void)
+{
+    int r = run_list(IC_GRID " PIXEL FILTER", PIXEL_FILTER_NAME, 3, s_pixel_filter);
+    if (r >= 0 && r < 3 && r != s_pixel_filter) {
+        s_pixel_filter = r;
+        save_flag("pix_filter", r);
+    }
+}
+static void pixel_strength_pick(void)
+{
+    int r = run_list(IC_GRID " INTENSITY", FILTER_STRENGTH_NAME, 3, s_filter_strength - 1);
+    if (r >= 0 && r < 3 && r + 1 != s_filter_strength) {
+        s_filter_strength = r + 1;
+        save_flag("pix_strength", s_filter_strength);
+    }
+}
 static void screen_menu(bool in_game)
 {
     /* SIZE and DISPLAY only matter in a game: quick menu only (owner 2026-11-22) */
     int sel = 0;
     while (1) {
         char sa[24], lk[24], ld[24], fl[24], sz[24], mb[24], lo[24], th[24], v[12];
+        char hz[24], pf[24], pi[24];
+        list_item(hz, sizeof hz, IC_ROWS " TIMING", DISPLAY_HZ_NAME[(s_display_hz - 40) / 10]);
+        list_item(pf, sizeof pf, IC_GRID " FILTER", PIXEL_FILTER_NAME[s_pixel_filter]);
+        list_item(pi, sizeof pi, IC_GRID " INTENSITY", FILTER_STRENGTH_NAME[s_filter_strength - 1]);
         list_item(sz, sizeof sz, IC_SIZE " SIZE", SIZE_NAME[size_index()]);
         snprintf(v, sizeof v, "%d%%", s_colour); list_item(sa, sizeof sa, IC_SATUR " SATURATION", v);
         list_item(lk, sizeof lk, IC_GRID " LCD SHADER", s_lcd_look ? "ON" : "OFF");
@@ -8728,12 +8819,17 @@ static void screen_menu(bool in_game)
         static const char *const LO[2] = { "ROLL", "SPIN" };
         list_item(lo, sizeof lo, IC_LOADING " LOADING", LO[s_loader]);
         list_item(th, sizeof th, IC_THEME " THEME", THEMES[s_theme].n);   /* ("MENU COLOUR" + a long name did not fit 19 characters) */
-        enum { S_SIZE, S_SAT, S_LCD, S_DISP, S_BTN, S_BAR, S_LOAD, S_THEME };
-        const char *items[9]; int ids[9], n = 0;
+        enum { S_SIZE, S_SAT, S_LCD, S_DISP, S_BTN, S_BAR, S_LOAD, S_THEME, S_HZ, S_FILTER, S_INTENSITY };
+        const char *items[12]; int ids[12], n = 0;
         if (in_game) { items[n] = sz; ids[n++] = S_SIZE; }
         items[n] = sa; ids[n++] = S_SAT;
         items[n] = lk; ids[n++] = S_LCD;
         if (in_game) { items[n] = ld; ids[n++] = S_DISP; }
+        items[n] = hz; ids[n++] = S_HZ;        /* global limit, including Classics */
+        if (in_game && !s_cls && (s_t18 || s_emu)) {
+            items[n] = pf; ids[n++] = S_FILTER;
+            items[n] = pi; ids[n++] = S_INTENSITY;
+        }
         items[n] = fl; ids[n++] = S_BTN;
         items[n] = mb; ids[n++] = S_BAR;
         items[n] = lo; ids[n++] = S_LOAD;
@@ -8746,6 +8842,9 @@ static void screen_menu(bool in_game)
         case S_SAT:  saturation_edit(in_game); break;
         case S_LCD:  lcd_look_toggle(); break;
         case S_DISP: display_pick(); break;
+        case S_HZ: display_hz_pick(); break;
+        case S_FILTER: pixel_filter_pick(); break;
+        case S_INTENSITY: pixel_strength_pick(); break;
         case S_BTN:  flip_toggle(); break;
         case S_LOAD: loader_pick(); break;
         case S_THEME: theme_pick(); break;
