@@ -46,3 +46,16 @@ set_source_files_properties(classic/v3/v3cpu.c PROPERTIES COMPILE_OPTIONS "-DV3_
 set_source_files_properties(classic/t7/t7.c classic/t7/t7_cpu.c classic/t7/t7_memory.c classic/t7/t7_eeprom.c classic/t7/t7_sound.c classic/t7/figure_data.c classic/t7/tn_t7_port.c PROPERTIES COMPILE_OPTIONS "-Wno-error;-Wno-unused-variable;-Wno-unused-function;-Wno-error=misleading-indentation;-O2"
     # Paramix ESP options (as Paramix t7/src/app/build.sh and Rurounik's port): small buffers, no trace, game clock in real time at 3.03 MHz
     COMPILE_DEFINITIONS "T7_FASTRUN;T7_VIDEO_CYCLES;T7_NO_SYNTH;T7_STOP;T7_STOP_KEYACT=4000000u;T7_PW_FIX;SPI_TRACE_MAX=1;T7_SND_RING=256u;T7_SND_SYN_N=4u;T7_TBH_RATE=1515150u;T7_HOT=")
+
+# An alternate Classics engine must be actually compiled, never a stub and
+# never an alias to Wavie's cls_start. Off until the port has been integrated.
+if(TAMANEST_OUR_CLASSICS)
+    if(NOT CONFIG_TAMANEST_BOARD_LCD154)
+        message(FATAL_ERROR "Our Classics runtime currently targets LCD154 only")
+    endif()
+    if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/our_classics/entry.inc" OR NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/our_classics/sources.cmake")
+        message(FATAL_ERROR "Independent Classics runtime missing: integrate verified contributor sources first")
+    endif()
+    include("${CMAKE_CURRENT_LIST_DIR}/our_classics/sources.cmake")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TN_OUR_CLASSICS=1)
+endif()

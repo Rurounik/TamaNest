@@ -1,0 +1,11 @@
+# R03 — Wi-Fi recovery and independent Classics integration boundary
+
+Base: `e5f41482635e363b204672ed2415f7d34149b769` (R02 hardware approved by Cristiano, 2026-12-10).
+
+Wi-Fi: retry station scan/connect once with the idle emulator's borrowed internal RAM when the normal path fails (not for a reported wrong password or missing network). Existing menu teardown returns the RAM or uses the upstream controlled restart. Log exact IDF errors, check setup/scan/config return codes, and retain full-length SSID/PSK bytes. Do not alter the BLE protocol, renderer, T18 core, or Classic core.
+
+Independent Classics: source-level dispatch and persisted Settings toggle are gated by TAMANEST_OUR_CLASSICS=1. The current branch does NOT contain the complete alternate engine. Do not enable the option or advertise it as functional until the actual independent runtime is built. Missing entry.inc or sources.cmake is a fatal configuration error. The default build is Wi-Fi only; Wavie's classic_menu and cls_start are unchanged.
+
+Provider contract (LCD154): main/our_classics/entry.inc defines static void our_classics_menu(void), enters and exits the old mode synchronously from the UI task, does not call Wavie's cls_start or save_path, does not auto-launch a ROM, and hands back display/audio/PM resources before returning. main/our_classics/sources.cmake compiles isolated namespaced sources, no conflicting globals or old partition table. Our original mode uses /sdcard/classics/roms, /sdcard/classics/art, /sdcard/classics/saves (A/B files .sav, .6502, MINX-specific files); Wavie uses /sdcard/roms and /sdcard/saves. No copying or migration. The old CleanOTA partition map differs from upstream: do not flash the old full image or repurpose an OTA slot.
+
+Validation: source comparison only; hardware Wi-Fi and full ESP-IDF build pending. The alternative runtime requires the authoritative generated source and vendor dependencies from the current independent build, then a full integration and regression test.

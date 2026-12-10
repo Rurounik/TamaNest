@@ -9494,7 +9494,8 @@ static void lent_trace_dump(void) {}
 static void emu_lend(void)
 {
     portal_prepare();
-    if (!s_emu && s_emu_buf && esp_ptr_internal(s_emu_buf) && !s_emu_lent) {
+    if (!s_emu && !s_t18 && !s_cls && !s_emu_running && !s_emu_task_alive &&
+        !s_bt_lent && s_emu_buf && esp_ptr_internal(s_emu_buf) && !s_emu_lent) {
 #if CONFIG_HEAP_TRACING_STANDALONE
         s_lent_at = (uintptr_t)s_emu_buf;
 #endif
@@ -9503,6 +9504,40 @@ static void emu_lend(void)
         s_emu_lent = true;
         lent_trace_start();
     }
+}
+/* R03: first preserve the normal path. Retry once with the idle
+ * emulator's RAM only if the network failed to initialize/connect.
+ * The surrounding net_ui_end() always returns the borrowed RAM. */
+static esp_err_t r03_wifi_connect(const char *ssid,const char *pass,int timeout_ms,const char **why)
+{
+    const char *reason = NULL;
+    esp_err_t err=wifi_connect(ssid,pass,timeout_ms,&reason);
+    if (err != ESP_OK && !s_emu_lent &&
+        (!reason || (strcmp(reason,"WRONG PASSWORD?") && strcmp(reason,"NETWORK NOT FOUND")))) {
+        ESP_LOGW(TAG,"[R03] Wi-Fi connection failed: %s (%s), internal %u largest %u",
+            esp_err_to_name(err),reason?reason:"unknown",
+            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        wifi_off();
+        emu_lend();
+        if (s_emu_lent) {
+            ESP_LOGI(TAG,"[R03] Retrying Wi-Fi with idle emulator RAM");
+            err=wifi_connect(ssid,pass,timeout_ms,&reason);
+        }
+    }
+    if (why) *why=reason;
+    return err;
+}
+static int r03_wifi_scan(wifi_ap_t *out,int max)
+{
+    int n=wifi_scan(out,max);
+    if (n<0 && !s_emu_lent) {
+        wifi_off();
+        ESP_LOGW(TAG,"[R03] Scan failed; retry with idle emulator RAM");
+        emu_lend();
+        if (s_emu_lent) n=wifi_scan(out,max);
+    }
+    return n;
 }
 static void net_ui_end(void)
 {
@@ -9708,7 +9743,7 @@ static bool text_entry(const char *title, const char *prompt, char *buf, size_t 
 static esp_err_t wifi_test_keep(const char *ssid, const char *pass, const char **why)
 {
     connecting_screen(ssid, update_screen);
-    esp_err_t e = wifi_connect(ssid, pass, 15000, why);
+    esp_err_t e = r03_wifi_connect(ssid, pass, 15000, why);
     wifi_off();
     if (e != ESP_OK) return e;
     snprintf(s_wifi_ssid, sizeof s_wifi_ssid, "%s", ssid);
@@ -9820,7 +9855,7 @@ static void wifi_setup(void)
     const char *const S[1] = { "LOOKING FOR WI-FI..." };
     update_screen(S, 1, "");
     static wifi_ap_t aps[12];
-    int n = wifi_scan(aps, 12);
+    int n = r03_wifi_scan(aps, 12);
     wifi_off();                                      /* not needed while choosing and typing */
     ESP_LOGI(TAG, "Wi-Fi scan: %d networks", n);
     if (n < 0) {
@@ -9924,7 +9959,7 @@ static void update_online(const char *now)
     connecting_screen(s_wifi_ssid, update_screen);
     const char *why = NULL;
     char msg[48], ver[24] = "";
-    if (wifi_connect(s_wifi_ssid, s_wifi_pass, 15000, &why) != ESP_OK) {
+    if (r03_wifi_connect(s_wifi_ssid, s_wifi_pass, 15000, &why) != ESP_OK) {
         wifi_off();
         const char *const F[3] = { "COULD NOT CONNECT:", why, "B:CHOOSE WI-FI" };
         update_screen(F, 3, "B:WI-FI C:BACK");
@@ -10130,7 +10165,7 @@ static void time_run(void)
     if (!s_wifi_ssid[0]) { net_ui_end(); return; }
     connecting_screen(s_wifi_ssid, time_screen);
     const char *why = NULL;
-    if (wifi_connect(s_wifi_ssid, s_wifi_pass, 15000, &why) != ESP_OK) {
+    if (r03_wifi_connect(s_wifi_ssid, s_wifi_pass, 15000, &why) != ESP_OK) {
         wifi_off();
         const char *const F[2] = { "COULD NOT CONNECT:", why };
         time_screen(F, 2, "B:WI-FI C:BACK");
@@ -10233,7 +10268,7 @@ static void xfer_run(void)
     connecting_screen(s_wifi_ssid, update_screen);
     const char *why = NULL;
     char ip[20];
-    if (wifi_connect(s_wifi_ssid, s_wifi_pass, 15000, &why) != ESP_OK || !wifi_ip(ip, sizeof ip)) {
+    if (r03_wifi_connect(s_wifi_ssid, s_wifi_pass, 15000, &why) != ESP_OK || !wifi_ip(ip, sizeof ip)) {
         wifi_off();
         const char *const F[3] = { "COULD NOT CONNECT:", why ? why : "NO ADDRESS", "B: CHOOSE ANOTHER WI-FI" };
         update_screen(F, 3, "B:WI-FI C:BACK");
@@ -10512,6 +10547,32 @@ static void fast_load_menu(void)
 }
 
 /* SETTINGS: brightness, sound, SCREEN >, DATE/TIME >, ROM ORDER. A next, B change/open, C back. */
+/* The contributor runtime is deliberately a separate translation/include
+ * boundary. Do not route old saves into cls_start() or Wavie's save_path().
+ * The build only defines TN_OUR_CLASSICS when a real provider is present. */
+#if TN_OUR_CLASSICS
+#include "our_classics/entry.inc"
+static bool s_our_classics;
+static void our_classics_load_pref(void)
+{
+    nvs_handle_t h; uint8_t on=0;
+    if (nvs_open("settings",NVS_READONLY,&h)==ESP_OK) {
+        nvs_get_u8(h,"our_classics",&on); nvs_close(h);
+    }
+    s_our_classics=on==1;
+}
+static void our_classics_toggle(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("settings",NVS_READWRITE,&h)!=ESP_OK) return;
+    const uint8_t on=!s_our_classics;
+    esp_err_t e=nvs_set_u8(h,"our_classics",on);
+    if (e==ESP_OK) e=nvs_commit(h);
+    nvs_close(h);
+    if (e==ESP_OK) s_our_classics=on!=0;
+    else ESP_LOGE(TAG,"OUR CLASSICS preference: %s",esp_err_to_name(e));
+}
+#endif
 static void settings_menu(void)
 {
     int sel = 0;
@@ -10528,8 +10589,13 @@ static void settings_menu(void)
         char fl[24], rf[24];
         list_item(fl, sizeof fl, IC_FAST " FAST LOAD", ">");
         list_item(rf, sizeof rf, IC_FOLDER " ROM FOLDERS", s_rom_sort == 1 ? "AUTO" : "OFF");
+#if TN_OUR_CLASSICS
+        char oc[24]; list_item(oc,sizeof oc,"OUR CLASSICS",s_our_classics?"ON":"OFF");
+        const char *const items[] = { b, so, sc, dt, ro, rf, fl, IC_UPDATE " UPDATE", oc };
+#else
         const char *const items[] = { b, so, sc, dt, ro, rf, fl, IC_UPDATE " UPDATE" };
-        int r = run_list("\x01 SETTINGS", items, 8, sel);
+#endif
+        int r = run_list("\x01 SETTINGS",items,sizeof items/sizeof items[0],sel);
         if (r < 0) return;
         sel = r;
         if (r == 0) brightness_edit();               /* level editor: A lower, B higher */
@@ -10539,7 +10605,10 @@ static void settings_menu(void)
         else if (r == 4) rom_order_step();
         else if (r == 5) rom_sort_toggle();
         else if (r == 6) { if (!s_rom_count) scan_roms(); fast_load_menu(); }
-        else update_menu();
+        else if (r == 7) update_menu();
+#if TN_OUR_CLASSICS
+        else if (r == 8) our_classics_toggle();
+#endif
     }
 }
 
@@ -10547,6 +10616,9 @@ static void ui_task(void *arg)
 {
     keys_init();
     brightness_load_apply();
+#if TN_OUR_CLASSICS
+    our_classics_load_pref();
+#endif
     tz_load();
     startup_time_check();
     sys_time_from_rtc();                           /* again now that everything is up (the boot-time try may be too early) */
@@ -10646,7 +10718,12 @@ static void ui_task(void *arg)
             while (!(keys_poll() & 4)) vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-        if (cat_sel == 1) { classic_menu(); continue; }
+        if (cat_sel == 1) {
+#if TN_OUR_CLASSICS
+            if (s_our_classics) { our_classics_menu(); continue; }
+#endif
+            classic_menu(); continue;
+        }
         scan_roms();                                  /* read the SD card's ROM list when the list opens */
         rom_sort_check();                             /* loose ROMs: sort into folders (asked once) */
         while (1) {
