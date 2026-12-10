@@ -164,7 +164,7 @@ static int s_draw_mode = 2;
  * New pixel effects are restricted to the colour game renderer. */
 static volatile int s_display_hz = 40;
 static int s_pixel_filter = 0, s_filter_strength = 1;
-static const char *const PIXEL_FILTER_NAME[] = { "OFF", "RGB STRIPE", "MATRIX" };
+static const char *const PIXEL_FILTER_NAME[] = { "OFF", "RGB STRIPE", "MATRIX", "PIXEL PERFECT" };
 static const char *const DISPLAY_HZ_NAME[] = { "40 HZ", "50 HZ", "60 HZ" };
 static const int DISPLAY_HZ_VALUE[] = { 40, 50, 60 };
 static const char *const FILTER_STRENGTH_NAME[] = { "1X", "2X", "3X" };
@@ -1814,7 +1814,7 @@ static inline bool r02_colour_active(const Emu *e)
 }
 typedef struct {
     uint64_t writes, quiet_ns, since_ns;
-    bool entered, pending;
+    bool entered, pending, meta_pending;
     uint8_t madctl, inv;
 } r02_colour_gate_t;
 static void r02_colour_step(r02_colour_gate_t *g, Emu *e, uint64_t ns)
@@ -1824,12 +1824,13 @@ static void r02_colour_step(r02_colour_gate_t *g, Emu *e, uint64_t ns)
     const bool complete=l->cmd!=0x2C || (!l->pix_n && l->cx==l->xs && l->cy==l->ys);
     const bool meta=!g->entered || g->madctl!=l->madctl || g->inv!=l->inverted;
     if (!g->entered || ns<g->quiet_ns) {
-        g->entered=true; g->pending=true; g->writes=e->lcd_writes;
+        g->entered=true; g->pending=true; g->meta_pending=true; g->writes=e->lcd_writes;
         g->quiet_ns=g->since_ns=ns; g->madctl=l->madctl; g->inv=l->inverted;
     } else if (g->writes!=e->lcd_writes || !complete || meta || r02_colour_area) {
         if (!g->pending) g->since_ns=ns;
         if (g->writes!=e->lcd_writes || !complete || meta) g->quiet_ns=ns;
         g->writes=e->lcd_writes; g->pending=true;
+        if (meta) { g->meta_pending=true; g->madctl=l->madctl; g->inv=l->inverted; }
     }
     if (!g->pending || !complete) return;
     const uint64_t settle=r02_colour_area>=2048u?12000000ULL:6000000ULL;
@@ -1837,12 +1838,12 @@ static void r02_colour_step(r02_colour_gate_t *g, Emu *e, uint64_t ns)
     xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
     const bool different=memcmp(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t))!=0;
     if (different) memcpy(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
-    if (different || meta || s_show_all) {
+    if (different || g->meta_pending || s_show_all) {
         s_ready_new=true; s_ready_big=false; s_ready_t=esp_timer_get_time();
     }
     const bool pending=s_ready_new;
     xSemaphoreGive(s_ready_mtx);
-    g->madctl=l->madctl; g->inv=l->inverted; g->pending=false; r02_colour_area=0;
+    g->madctl=l->madctl; g->inv=l->inverted; g->pending=false; g->meta_pending=false; r02_colour_area=0;
     if (pending && r02_colour_active(e)) xSemaphoreGive(s_present_req);
 }
 static void lcd_done_hook(Emu *e, int x0, int y0, int x1, int y1)   /* emulator task, inside tc_run */
@@ -2020,7 +2021,8 @@ static void game_present(void)
     if (pixel_filter) {
         X0 = s_ax + x0 * 4 - crop; X1 = s_ax + (x1 + 1) * 4 - crop;
         Y0 = s_ax + y0 * 4 - crop; Y1 = s_ax + (y1 + 1) * 4 - crop;
-        if (X0 < s_ax) X0 = s_ax; if (Y0 < s_ax) Y0 = s_ax;
+        if (X0 < s_ax) X0 = s_ax;
+        if (Y0 < s_ax) Y0 = s_ax;
     }
     if (X1 > s_ax + s_area) X1 = s_ax + s_area;
     if (Y1 > s_ax + s_area) Y1 = s_ax + s_area;
@@ -4675,7 +4677,7 @@ bool t18_bt_lend_memory(void)
 }
 void t18_bt_unlend_memory(void)
 {
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t);
+    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void);
     if (!s_bt_lent) return;
     s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (s_emu_buf) {
@@ -5969,7 +5971,7 @@ static void game_loop_run(void)
          * without screen writes, or at most 300 ms. */
         bool idled = tc_idle_events != idle_mark;
         bool quick = slept || now - s_ready_t >= 6000 || now - last_frame >= 40000;
-        bool show = s_t18 || s_cls || s_show_all || (!r02_native && (s_draw_mode != 2 ? quick
+        bool show = s_show_all || (!r02_native && !s_t18 && !s_cls && (s_draw_mode != 2 ? quick
             : s_ready_big ? (slept || idled || now - last_change >= 50000 || now - last_frame >= 300000)
                           : quick));
         if (s_ready_new && show) {
@@ -6511,7 +6513,7 @@ static void brightness_load_apply(void)
         if (nvs_get_i32(nvs, "flip", &v) == ESP_OK && v >= 0 && v <= 3) s_flip = (int)v;
         if (nvs_get_i32(nvs, "drawmode", &v) == ESP_OK && v >= 0 && v <= 2) s_draw_mode = (int)v;
         if (nvs_get_i32(nvs, "disp_hz", &v) == ESP_OK && (v == 40 || v == 50 || v == 60)) s_display_hz = (int)v;
-        if (nvs_get_i32(nvs, "pix_filter", &v) == ESP_OK && v >= 0 && v <= 2) s_pixel_filter = (int)v;
+        if (nvs_get_i32(nvs, "pix_filter", &v) == ESP_OK && v >= 0 && v <= 3) s_pixel_filter = (int)v;
         if (nvs_get_i32(nvs, "pix_strength", &v) == ESP_OK && v >= 1 && v <= 3) s_filter_strength = (int)v;
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
         if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
@@ -8942,8 +8944,8 @@ static void display_hz_pick(void)
 }
 static void pixel_filter_pick(void)
 {
-    int r = run_list(IC_GRID " PIXEL FILTER", PIXEL_FILTER_NAME, 3, s_pixel_filter);
-    if (r >= 0 && r < 3 && r != s_pixel_filter) {
+    int r = run_list(IC_GRID " PIXEL FILTER", PIXEL_FILTER_NAME, 4, s_pixel_filter);
+    if (r >= 0 && r < 4 && r != s_pixel_filter) {
         s_pixel_filter = r;
         save_flag("pix_filter", r);
     }
