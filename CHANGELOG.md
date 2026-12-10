@@ -2,7 +2,7 @@
 
 ## R04 FIX08B — Vintage Classics (2026-12-10)
 
-Based on Wavie's TamaNest 1.6.2 and the Rurounik R02/R03 work. This release records the owner-tested LCD154 build. The separate Vintage runtime source is being consolidated into this branch; the documentation commit alone is not a complete R04 build.
+Based on Wavie's TamaNest 1.6.2 and the Rurounik R02/R03 work. This release records the owner-tested LCD154 build. This branch contains the consolidated Vintage runtime source through FIX08B. The tested incremental patch set was replayed without introducing additional gameplay changes.
 
 ### Added
 - Persistent **Settings > Vintage Classics** toggle (default OFF): OFF uses the existing Wavie Classic TMGC runtime; ON opens the independent R3k Vintage runtime on the Waveshare ESP32-S3 Touch LCD 1.54.

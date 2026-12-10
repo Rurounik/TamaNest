@@ -450,6 +450,16 @@ static void tp_read(lv_indev_t *indev, lv_indev_data_t *data)
     data->state = LV_INDEV_STATE_PRESSED;
 }
 lv_indev_t *bsp_display_get_input_dev(void) { return s_indev; }
+/* Direct touch sampling for the independent Vintage runtime only.
+ * It retains the LCD154 native physical 240x240 coordinates. */
+bool bsp_vintage_touch_point(int *x,int *y)
+{
+    lv_indev_data_t data = {0};
+    tp_read(NULL,&data);
+    if(data.state != LV_INDEV_STATE_PRESSED) return false;
+    *x=data.point.x/2; *y=data.point.y/2;
+    return true;
+}
 static lv_display_t *s_disp;
 lv_display_t *bsp_display_start_with_config(bsp_display_cfg_t *cfg)
 {

@@ -193,6 +193,13 @@ static void shell_load(const char *filename);     /* (2026-12-06, issue #12) per
  * CL_AUDIO_FILTERED, CL_AUDIO_ENHANCED (classic_audio.h). Per game in NVS settings "au<fnv of file name>", default
  * ORIGINAL; loaded with the shell at game start, back to ORIGINAL when a game ends. */
 static volatile uint8_t s_audio_mode;
+#if TN_OUR_CLASSICS
+/* Only the independent vintage menu owns these session flags. */
+static volatile bool s_vintage_active;
+static volatile unsigned s_vintage_audio;
+static bool s_pmm_b_hold_inhibit;
+#include "our_classics/pmmini_core.h"
+#endif
 static void skin_shell_free(void);                 /* (2026-12-06) players' own pictures, SD:/skins */
 static void skin_shell_prepare(const char *filename);
 static void skin_classic_load(const char *filename);
@@ -2402,6 +2409,10 @@ static uint8_t keys_poll(void)
     {   /* middle key held POWER_HOLD_S: save and switch off (once per hold) */
         static int64_t b_t0; static bool b_done;
         int64_t t = esp_timer_get_time();
+#if TN_OUR_CLASSICS
+        if (s_vintage_active && s_pmm_b_hold_inhibit && (raw & 2)) { b_t0 = 0; b_done = true; }
+        else
+#endif
         if (raw & 2) {
             if (!b_t0) b_t0 = t;
             else if (!b_done && t - b_t0 > POWER_HOLD_S * 1000000LL) {
@@ -2621,12 +2632,44 @@ static void audio_task(void *arg)
             if (chime) for (int o = 0; o < chime_n; o += AUDIO_CHUNK) esp_codec_dev_write(s_spk_dev, chime + o, (chime_n - o < AUDIO_CHUNK ? chime_n - o : AUDIO_CHUNK) * 2);
             continue;
         }
+#if TN_OUR_CLASSICS
+        if (s_vintage_active && pmm_audio_active() && s_emu_running && !s_vlcd_direct) {
+            started=false; hz=0;
+            if(!s_spk_dev){vTaskDelay(pdMS_TO_TICKS(10));continue;}
+            if (!s_audio_open && !pmm_audio_pending()) {
+                ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(1000));continue;
+            }
+            if (!s_audio_open && pmm_audio_pending()) {
+                audio_power(true);last_sound=esp_timer_get_time();
+                vTaskDelay(pdMS_TO_TICKS(AUDIO_WAKE_MS));
+                if(!pmm_audio_active())continue;
+            }
+            pmm_audio_read(pcm,AUDIO_CHUNK);
+            bool pmm_loud=false;
+            for(int i=0;i<AUDIO_CHUNK;i++) {
+                pcm[i]=(int16_t)((int32_t)pcm[i]*s_sound/100);
+                if(pcm[i])pmm_loud=true;
+            }
+            int64_t pmm_now=esp_timer_get_time();
+            if(pmm_loud)last_sound=pmm_now;
+            if(s_audio_open&&pmm_now-last_sound>AUDIO_OFF_AFTER_MS*1000LL&&!pmm_audio_pending())audio_power(false);
+            if(s_audio_open)esp_codec_dev_write(s_spk_dev,pcm,AUDIO_CHUNK*sizeof(int16_t));
+            else vTaskDelay(pdMS_TO_TICKS(8));
+            continue;
+        }
+#endif
         if (!s_spk_dev || !s_emu_running || !ghz) {
             started = false; hz = 0;
             if (!s_audio_open) audio_power(true);         /* menus: speaker stays on, so menu beeps are never cut */
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
+#if TN_OUR_CLASSICS
+        /* The original R3k Classics keeps the codec awake while the LCD is on. */
+        if (s_vintage_active && !s_pet_asleep && s_sound > 0 && !s_audio_open) {
+            audio_power(true); last_sound = esp_timer_get_time();
+        }
+#endif
         uint64_t emu = read_cycles();                                   /* guest ns */
         const uint32_t lat_ms = s_t18 ? AUDIO_LATENCY_T18_MS : s_cls ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
         const uint64_t look = (uint64_t)(s_t18 ? T18_NOTE_LOOK_MS : s_cls ? CLASSIC_NOTE_LOOK_MS : COLOUR_NOTE_LOOK_MS) * 1000000ULL;
@@ -2711,6 +2754,26 @@ static void audio_task(void *arg)
                 hz = ev->hz;
                 s_tone_tail++;
             }
+#if TN_OUR_CLASSICS
+            if (s_vintage_active) {
+                /* Original R3k audio is isolated from the official audio setting. */
+                static cl_audio vintage_pcm;
+                const int amp = BUZZER_AMPLITUDE * s_sound / 100;
+                const unsigned mode = s_vintage_audio;
+                if (mode) {
+                    pcm[i] = mode == CL_AUDIO_ENHANCED
+                        ? dt_audio_sample(&vintage_pcm,hz,AUDIO_RATE,amp)
+                        : cl_audio_sample(&vintage_pcm,hz,AUDIO_RATE,amp);
+                } else {
+                    vintage_pcm = (cl_audio){0};
+                    if (hz > 40 && hz < 8000) {
+                        inc = (uint32_t)(((uint64_t)hz * 2 << 16) / AUDIO_RATE);
+                        phase += inc; pcm[i] = (int16_t)(((phase >> 16) & 1) ? amp : -amp);
+                    } else pcm[i]=0;
+                }
+                if (pcm[i]) loud=true;
+            } else
+#endif
             if (s_audio_mode) {                                             /* FILTERED / ENHANCED (classic_audio.h) */
                 static cl_audio cla;
                 const uint32_t th = hz > 40 && hz < 8000 ? hz : 0;            /* (0: the note fades out over its edge) */
@@ -2746,7 +2809,11 @@ static void audio_task(void *arg)
         if (loud) { last_sound = tnow; audio_power(true); }
         /* classics with their screen on keep the speaker on: their beeps answer button presses, and waking the speaker
          * first held every beep back by AUDIO_WAKE_MS (2026-12-06). They keep the board awake anyway. */
-        const bool cls_awake = s_cls && s_cls_scr_on;
+        const bool cls_awake = (s_cls && s_cls_scr_on)
+#if TN_OUR_CLASSICS
+            || (s_vintage_active && s_emu_running && !s_pet_asleep)
+#endif
+            ;
         if (cls_awake && !s_audio_open) { audio_power(true); last_sound = tnow; }
         if (s_audio_open && tnow - last_sound > AUDIO_OFF_AFTER_MS * 1000LL && !cls_awake) audio_power(false);
         if (s_audio_open) esp_codec_dev_write(s_spk_dev, pcm, AUDIO_CHUNK * sizeof(int16_t));   /* paces this loop */
@@ -10570,7 +10637,7 @@ static void our_classics_toggle(void)
     if (e==ESP_OK) e=nvs_commit(h);
     nvs_close(h);
     if (e==ESP_OK) s_our_classics=on!=0;
-    else ESP_LOGE(TAG,"OUR CLASSICS preference: %s",esp_err_to_name(e));
+    else ESP_LOGE(TAG,"VINTAGE CLASSICS preference: %s",esp_err_to_name(e));
 }
 #endif
 static void settings_menu(void)
@@ -10590,7 +10657,7 @@ static void settings_menu(void)
         list_item(fl, sizeof fl, IC_FAST " FAST LOAD", ">");
         list_item(rf, sizeof rf, IC_FOLDER " ROM FOLDERS", s_rom_sort == 1 ? "AUTO" : "OFF");
 #if TN_OUR_CLASSICS
-        char oc[24]; list_item(oc,sizeof oc,"OUR CLASSICS",s_our_classics?"ON":"OFF");
+        char oc[24]; list_item(oc,sizeof oc,"VINTAGE CLASSICS",s_our_classics?"ON":"OFF");
         const char *const items[] = { b, so, sc, dt, ro, rf, fl, IC_UPDATE " UPDATE", oc };
 #else
         const char *const items[] = { b, so, sc, dt, ro, rf, fl, IC_UPDATE " UPDATE" };
@@ -11666,5 +11733,14 @@ void app_main(void)
 #endif
     s_present_req = xSemaphoreCreateBinary();
     xTaskCreatePinnedToCore(display_task, "display_task", 4096, NULL, 4, NULL, 0);
+#if TN_OUR_CLASSICS && CONFIG_TAMANEST_BOARD_LCD154
+    /* FIX06: restore the independent R3k UI stack for Friends V8 transactions. */
+    ESP_LOGI(TAG,"[FV8_FIX06] boot reset_reason=%d; UI stack=12288",(int)esp_reset_reason());
+    if (xTaskCreatePinnedToCore(ui_task, "ui_task", 12288, NULL, 5, &s_ui_task_h, 0) != pdPASS) {
+        ESP_LOGW(TAG,"[FV8_FIX06] 12288-byte UI stack allocation failed; fallback=8192");
+        xTaskCreatePinnedToCore(ui_task, "ui_task", 8192, NULL, 5, &s_ui_task_h, 0);
+    }
+#else
     xTaskCreatePinnedToCore(ui_task, "ui_task", 8192, NULL, 5, &s_ui_task_h, 0);
+#endif
 }

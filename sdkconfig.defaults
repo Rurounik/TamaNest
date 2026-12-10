@@ -87,7 +87,6 @@ CONFIG_LWIP_SNTP_MAX_SERVERS=3
 # not available while Wi-Fi runs ("esp-aes: Failed to allocate memory" -> update check failed)
 # CONFIG_MBEDTLS_HARDWARE_AES is not set
 CONFIG_LV_USE_QRCODE=y
-CONFIG_FATFS_API_ENCODING_UTF_8=y
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=17280
 CONFIG_HTTPD_MAX_URI_LEN=1024
 # 2026-12-03: MyMeets (Bluetooth LE, NimBLE peripheral only, controller code in flash) and an LVGL trimmed to what TamaNest uses
@@ -194,3 +193,9 @@ CONFIG_ESP_SYSTEM_MEMPROT_PMS=y
 # ESP-IDF 5.5.x spelling of the same session-scoped JIT protection policy.
 CONFIG_ESP_SYSTEM_MEMPROT_FEATURE=y
 # CONFIG_ESP_SYSTEM_MEMPROT_FEATURE_LOCK is not set
+# CONFIG_FATFS_LFN_NONE is not set
+CONFIG_FATFS_LFN_HEAP=y
+# CONFIG_FATFS_LFN_STACK is not set
+CONFIG_FATFS_MAX_LFN=255
+# CONFIG_FATFS_API_ENCODING_ANSI_OEM is not set
+CONFIG_FATFS_API_ENCODING_UTF_8=y
