@@ -196,6 +196,7 @@ static volatile uint8_t s_audio_mode;
 #if TN_OUR_CLASSICS
 /* Only the independent vintage menu owns these session flags. */
 static volatile bool s_vintage_active;
+static bool s_vintage_native_chords; /* scoped to the five Epson sensor games */
 static volatile unsigned s_vintage_audio;
 static bool s_pmm_b_hold_inhibit;
 #include "our_classics/pmmini_core.h"
@@ -2410,7 +2411,8 @@ static uint8_t keys_poll(void)
         static int64_t b_t0; static bool b_done;
         int64_t t = esp_timer_get_time();
 #if TN_OUR_CLASSICS
-        if (s_vintage_active && s_pmm_b_hold_inhibit && (raw & 2)) { b_t0 = 0; b_done = true; }
+        if (s_vintage_active && (raw & 2) && (s_pmm_b_hold_inhibit ||
+            (s_vintage_native_chords && s_emu_running && !s_vlcd_direct && (raw & 5)))) { b_t0 = 0; b_done = true; }
         else
 #endif
         if (raw & 2) {

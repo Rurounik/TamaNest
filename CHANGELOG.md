@@ -1,5 +1,16 @@
 # Changelog — Rurounik / TamaNest
 
+## R04 — Controls, Brightness & ESPConnect (2026-12-11)
+
+- Consolidated the Digimon MOD, SAV compatibility, battle display and cross-version battle fixes.
+- Restored native button chords for the five sensor-equipped Epson Classics.
+- Reduced LCD154 PWM at 10–60%; preserved 70–100%.
+- Added ESPConnect full image generation and the existing 2,000,000-baud Windows scripts.
+- Included the approved V2–V4 SD backgrounds (V4 aligned).
+- Cutoff: no Santa, Devilgotchi or Digimon 20th integrations.
+
+See [R04 Controls & ESPConnect](docs/R04_CONTROLS_ESPConnect.md).
+
 ## R04 FIX08B — Vintage Classics (2026-12-10)
 
 Based on Wavie's TamaNest 1.6.2 and the Rurounik R02/R03 work. This release records the owner-tested LCD154 build. This branch contains the consolidated Vintage runtime source through FIX08B. The tested incremental patch set was replayed without introducing additional gameplay changes.

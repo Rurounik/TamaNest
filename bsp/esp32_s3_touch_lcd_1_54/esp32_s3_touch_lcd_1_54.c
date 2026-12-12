@@ -171,6 +171,9 @@ esp_err_t bsp_display_brightness_set(int pct)
     s_brightness = pct;
     /* a gentle curve: TamaNest's low settings (10-40 %) stay readable on this LCD */
     uint32_t duty = pct ? (uint32_t)(40 + pct * 983 / 100) : 0;
+    /* Preserve the current curve except at the six requested menu levels. */
+    if (pct == 10 || pct == 20 || pct == 30) duty = (duty + 1u) / 3u;
+    else if (pct == 40 || pct == 50 || pct == 60) duty = (duty + 1u) / 2u;
     ledc_set_duty(BL_MODE, BL_CH, duty);
     return ledc_update_duty(BL_MODE, BL_CH);
 }

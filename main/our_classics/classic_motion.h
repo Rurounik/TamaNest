@@ -45,7 +45,7 @@ static void cl_motion_open(cl_motion *m){
         ESP_LOGI(TAG,"[CLASSIC_IMU] addr=0x%02x ID=%02x CTRL1=%02x CTRL2=%02x init failed",addr,id,ctrl1,ctrl2);
         i2c_master_bus_rm_device(m->dev);m->dev=NULL;
     }
-    ESP_LOGI(TAG,"[CLASSIC_IMU] not detected; A+C remains available");
+    ESP_LOGI(TAG,"[CLASSIC_IMU] not detected; manual sensor chord available");
 }
 /* power permits warm-up before the listening state; gate permits delivery only
  * while the ROM listens. In R2b keep sampling during button suppression, so

@@ -42,7 +42,7 @@ typedef struct {
     ep_cpu cpu; ep_state snap; cl_ui_scratch *ui; cl_video_latch video;
     uint8_t *rom,*art,*hd; uint16_t *alt_bg; unsigned bg_mode; uint16_t *yas_buttons; uint8_t yas_pressed,yas_last_pressed; uint16_t *bg_cache,*icon_cache,*dot_cache; bool cache_wall,cache_valid; unsigned cache_pal;
     uint8_t keys,physical; bool input_paused;volatile bool input_alive; bool fault,motion_pending,motion_cancel; cl_motion motion; unsigned motion_delivered;
-    uint32_t seq,rom_crc,sound_seq;
+    uint32_t seq,rom_crc,sound_seq,rom_size;
     cl_dm_link *dm; bool dm_request,dm_busy;
     int slot,game;
     uint64_t start_ticks;
@@ -54,21 +54,30 @@ static void cl_msg(const char *title,const char *l1,const char *l2){
     while(!(keys_poll()&6)&&!s_power_req)vTaskDelay(pdMS_TO_TICKS(10));
 }
 static bool cl_read_exact(const char *path,void *ptr,size_t n){FILE *f=fopen(path,"rb");if(!f)return false;bool ok=fread(ptr,1,n,f)==n&&fgetc(f)==EOF&&!ferror(f);fclose(f);return ok;}
-/* Preload only CRC-checked opponent ROMs, without opening or writing any saves.
- * Missing ROMs simply reduce the available Child roster. */
+/* Fixed menu names, with no ROM CRC check for Digimon V1-V4. */
+static size_t cl_dm_rom_size(const char *path){
+    FILE *f=fopen(path,"rb");if(!f)return 0;
+    long n=-1;if(fseek(f,0,SEEK_END)==0)n=ftell(f);fclose(f);
+    return n==EP_ROM_BYTES||n==EP_ROM_EXPANDED_BYTES?(size_t)n:0;
+}
+/* Load actual SD ROMs, including mods. No separate peer directory or saves. */
 static void cl_dm_load_peers(cl_session *g){
     if(!cl_games[g->game].digimon)return;
     g->dm=heap_caps_calloc(1,sizeof *g->dm,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     if(!g->dm){ESP_LOGI(TAG,"[CLASSIC_DM_R3i] peer RAM unavailable");return;}
+    g->dm->player_version=(uint8_t)(g->game<=10?0:g->game-10);
     unsigned n=0;
     for(unsigned i=0;i<4;i++){
         unsigned game=10+i;char path[96];snprintf(path,sizeof path,CL_BASE "roms/%s",cl_games[game].rom);
-        uint8_t *rom=heap_caps_malloc(EP_ROM_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-        if(rom&&cl_read_exact(path,rom,EP_ROM_BYTES)&&cl_crc32(rom,EP_ROM_BYTES)==cl_games[game].crc){g->dm->roms[i]=rom;n++;}
-        else free(rom);
+        size_t size=cl_dm_rom_size(path);
+        if(i==0&&!size){snprintf(path,sizeof path,CL_BASE "roms/%s",cl_games[9].rom);size=cl_dm_rom_size(path);}
+        uint8_t *rom=size?heap_caps_malloc(size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT):NULL;
+        if(rom&&cl_read_exact(path,rom,size)){g->dm->roms[i]=rom;g->dm->rom_sizes[i]=(uint32_t)size;n++;ESP_LOGI(TAG,"[DM_PEER] V%u loaded %s bytes=%u",i+1,path,(unsigned)size);}
+        else {free(rom);ESP_LOGI(TAG,"[DM_PEER] V%u unavailable: %s",i+1,path);}
     }
     if(!n){free(g->dm);g->dm=NULL;}
-    ESP_LOGI(TAG,"[CLASSIC_DM_R3i] available Child opponents=%u",n*2u);
+    if(g->dm){bool visual=dm_sprite_configure(&g->dm->sprite,&g->cpu,g->dm->player_version);
+        ESP_LOGI(TAG,"[DM_PEER] versions=%u roster=%u enhanced_sprite=%d",n,n*12u,visual);}
 }
 static void cl_dm_free_peers(cl_session *g){if(g->dm){for(unsigned i=0;i<4;i++)free(g->dm->roms[i]);free(g->dm);g->dm=NULL;}}
 static bool cl_load_art(cl_session *g){char path[96];snprintf(path,sizeof path,CL_BASE "art/%s.art",cl_games[g->game].slug);FILE *f=fopen(path,"rb");if(!f)return false;uint8_t h[16];bool ok=fread(h,1,16,f)==16&&!memcmp(h,"TCA1",4)&&h[4]==240&&h[5]==0&&h[6]==240&&h[7]==0;uint32_t size=0,crc=0;if(ok){memcpy(&size,h+8,4);memcpy(&crc,h+12,4);ok=size==CL_ART_BYTES&&fread(g->art,1,CL_ART_BYTES,f)==CL_ART_BYTES&&fgetc(f)==EOF&&!ferror(f)&&crc==cl_crc32(g->art,CL_ART_BYTES);}fclose(f);return ok;}
@@ -112,6 +121,7 @@ static void cl_bg_apply(cl_session *g,unsigned mode,bool *wallpaper){
     ESP_LOGI(TAG,"[CLASSIC_R3k_DigimonBG09] %s bg=%s new=%d",cl_games[g->game].slug,cl_bg_names[g->bg_mode],g->alt_bg!=NULL);
 }
 static int cl_restore(cl_session *g){
+    if(cl_games[g->game].digimon){int r=cl_dm_save_read(g->save[0],g->rom_size,&g->ui->snapshot.s);if(r==1){g->cpu.s=g->ui->snapshot.s;ep_keys(&g->cpu,0);}return r;}
     ep_state *a=&g->ui->snapshot.s,*b=&g->ui->verify;uint32_t sa=0,sb=0;int ra=cl_save_read(g->save[0],g->rom_crc,a,&sa),rb=cl_save_read(g->save[1],g->rom_crc,b,&sb);
     if(ra!=1&&rb!=1)return ra==0&&rb==0?0:-1;
     if(ra==1&&(rb!=1||sa>=sb)){g->cpu.s=*a;g->slot=0;g->seq=sa;}else{g->cpu.s=*b;g->slot=1;g->seq=sb;}
@@ -119,6 +129,7 @@ static int cl_restore(cl_session *g){
 }
 static bool cl_save_now(cl_session *g,bool stopped){
     ep_state *snap=&g->ui->snapshot.s;if(stopped)*snap=g->cpu.s;else{portENTER_CRITICAL(&cl_mux);if(g->dm_busy){portEXIT_CRITICAL(&cl_mux);return false;}*snap=g->snap;portEXIT_CRITICAL(&cl_mux);}
+    if(cl_games[g->game].digimon)return cl_dm_save_write(g->save[0],g->rom_size,snap);
     /* Never write a faulted/invalid state over the last good slot. */
     int slot=g->slot^1;uint32_t seq=g->seq+1;if(!seq)return false;
     bool ok=cl_save_write_buf(g->save[slot],g->rom_crc,snap,seq,&g->ui->verify);
@@ -129,6 +140,10 @@ static bool cl_is_yas(const cl_session *g){return !strcmp(cl_games[g->game].slug
 /* CRC-checked roster entries; only these three case-tap ROMs and Tamaotch. */
 static bool cl_case_tap(const cl_session *g){return g->game==2||g->game==3||g->game==4;}
 static bool cl_sensor_worker(const cl_session *g){return cl_case_tap(g)||g->game==5;}
+/* The five sensor-equipped Epson ROMs need their real native A+C/A+B pins.
+ * A+B+C is now the optional manual sensor contact (no guest button bits). */
+static bool cl_native_chords(int game){return game==0||game==2||game==3||game==4||game==5;}
+static uint8_t cl_native_key_mask(unsigned k){return (uint8_t)(((k&1)<<2)|(k&2)|((k&4)>>2));}
 
 static void cl_input_task(void *arg){
     /* InputRAM45: the CPU task must be allocated before sensor/keys start. */
@@ -149,7 +164,7 @@ static void cl_input_task(void *arg){
             if(bsp_vintage_touch_point(&x,&y)){cl_touch_orient(s_flip,&x,&y);touch=cl_yas_touch(x,y);}
         }else if(paused)touch=0;
         if(sensor&&paused!=was_paused){cl_motion_reset(&g->motion);if(paused)cl_motion_suspend(&g->motion);was_paused=paused;}
-        const bool tap=sensor&&(stable&5)==5;
+        const bool tap=sensor&&stable==7;
         bool shaken=false,new_motion=false;
         if(sensor&&!paused){
             if(case_tap)shaken=cl_motion_case_poll(&g->motion,now,stable!=0);
@@ -159,11 +174,11 @@ static void cl_input_task(void *arg){
         if(sensor)previous_events=g->motion.events;
         portENTER_CRITICAL(&cl_mux);
         g->physical=stable;
-        g->keys=g->input_paused?0:(cl_map_phys(stable,yas)|touch);
+        g->keys=g->input_paused?0:((cl_native_chords(g->game)?(tap?0:cl_native_key_mask(stable)):cl_map_phys(stable,yas))|touch);
         if(sensor){
             if(g->input_paused||!gate||(stable&&!tap)){g->motion_pending=false;g->motion_cancel=true;}
             else if(new_motion||(tap&&!previous_tap))g->motion_pending=true;
-            /* Case-tap held by physical A+C is still a direct original pin. */
+            /* Manual A+B+C is a direct original case-contact pin. */
             if(case_tap&&!g->input_paused&&tap)g->keys=8;
         }
         portEXIT_CRITICAL(&cl_mux);
@@ -229,9 +244,9 @@ static void cl_emu_task(void *arg){
         uint64_t target=c->s.ticks+ep_profile_wall_ticks(cl_dm44_slice(dm_fast,lag_ticks,ep_profile_wall_ticks(12000u,c->osc3)),c->osc3);if(target>wanted)target=wanted;
         uint8_t keys;bool pending,cancel,dm_request;portENTER_CRITICAL(&cl_mux);keys=g->keys;pending=g->motion_pending;cancel=g->motion_cancel;dm_request=g->dm_request&&!g->input_paused;g->dm_request=false;g->motion_pending=g->motion_cancel=false;portEXIT_CRITICAL(&cl_mux);
         if(dm_request&&g->dm&&!keys)ep_keys(c,0);
-        if(dm_request&&g->dm&&!keys&&cl_dm_start(g->dm,c,esp_random())){
+        if(dm_request&&g->dm&&!keys&&cl_dm_start(g->dm,c,esp_random)){
             portENTER_CRITICAL(&cl_mux);g->dm_busy=true;portEXIT_CRITICAL(&cl_mux);
-            ESP_LOGI(TAG,"[CLASSIC_DM_R3i] start CPU version=%u Child slot=%u",1+g->dm->choice/2,3+g->dm->choice%2);
+            ESP_LOGI(TAG,"[DM_PEER] player V%u id=%u vs V%u id=%u cross_sprite=%d",1u+g->dm->player_version,(unsigned)c->s.ram[11],1u+g->dm->peer_version,(unsigned)g->dm->peer_species,g->dm->sprite.engaged);
         }
         if(g->dm&&g->dm->active)keys&=1u; /* No simultaneous local A/B initiation. C remains guest cancel. */
         if(tama){if(cancel||keys)cl_tama_cancel(&edge,c,keys);else if(pending)cl_tama_arm(&edge,c);ep_keys(c,keys|(edge.phase==2?8:0));}
@@ -248,6 +263,8 @@ static void cl_emu_task(void *arg){
                 cl_dm_step(g->dm,c);
                 if(!g->dm->active){portENTER_CRITICAL(&cl_mux);g->snap=c->s;g->dm_busy=false;portEXIT_CRITICAL(&cl_mux);
                     ESP_LOGI(TAG,"[CLASSIC_DM_R3i] link %s edges=%u/%u",g->dm->success?"OK":"STOP",g->dm->edges[0],g->dm->edges[1]);}
+            }else if(g->dm){bool visual=g->dm->sprite.engaged;cl_dm_step(g->dm,c);
+                if(visual&&!g->dm->sprite.engaged)ESP_LOGI(TAG,"[DM_PEER] sprite draws=%lu failures=%lu",(unsigned long)g->dm->sprite.draws,(unsigned long)g->dm->sprite.failures);
             }else ep_step(c);
             unsigned hz=ep_hz(c);if(hz!=last_hz){tone_push(ep_profile_ns(c->s.ticks-base,c->osc3),hz);if(hz)++sound_seq;last_hz=hz;}if(c->s.illegal)break;}pm_hold(s_pm_emu,false);}
         publish_cycles(ep_profile_ns(c->s.ticks-base,c->osc3));
@@ -628,7 +645,7 @@ static bool cl_input45_tight(void){
 }
 static bool cl_input45_spill_rom(cl_session *g){
     if(!g->rom||!esp_ptr_internal(g->rom))return false;
-    const size_t n=cl_games[g->game].size;
+    const size_t n=g->rom_size;
     uint8_t *p=heap_caps_malloc(n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!p)return false; /* original ROM remains valid */
     memcpy(p,g->rom,n);
@@ -683,12 +700,15 @@ static const char *cl_input45_start(cl_session *g,bool touch_active){
 static bool cl_play_once(int game){
     if(s_emu_running||s_t18||s_emu){cl_msg("CLASSIC TMGC","OTHER CORE ACTIVE",NULL);return false;}
     cl_session *g=heap_caps_calloc(1,sizeof *g,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!g){cl_msg("CLASSIC TMGC","NOT ENOUGH RAM",NULL);return false;}g->game=game;g->rom_crc=cl_games[game].crc;g->slot=1;bool reset_requested=false,panel_off=false,relight=false;
-    g->rom=heap_caps_malloc(cl_games[game].size,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!g->rom)g->rom=heap_caps_malloc(cl_games[game].size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);g->art=heap_caps_malloc(CL_ART_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     const char *error=NULL;bool display_owned=false;char path[112];snprintf(path,sizeof path,CL_BASE "roms/%s",cl_games[game].rom);
+    g->rom_size=cl_games[game].digimon?(uint32_t)cl_dm_rom_size(path):cl_games[game].size;
+    if(g->rom_size){if(g->rom_size!=EP_ROM_EXPANDED_BYTES)g->rom=heap_caps_malloc(g->rom_size,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!g->rom)g->rom=heap_caps_malloc(g->rom_size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);}
+    g->art=heap_caps_malloc(CL_ART_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     g->ui=heap_caps_calloc(1,sizeof *g->ui,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!g->rom||!g->art||!g->ui)error="NOT ENOUGH RAM";
-    else if(!cl_read_exact(path,g->rom,cl_games[game].size))error="ROM MISSING / SIZE";
-    else if(cl_crc32(g->rom,cl_games[game].size)!=g->rom_crc)error="ROM NOT VERIFIED";
+    if(!g->rom_size)error="ROM MISSING / SIZE";
+    else if(!g->rom||!g->art||!g->ui)error="NOT ENOUGH RAM";
+    else if(!cl_read_exact(path,g->rom,g->rom_size))error="ROM MISSING / SIZE";
+    else if(!cl_games[game].digimon&&cl_crc32(g->rom,g->rom_size)!=g->rom_crc)error="ROM NOT VERIFIED";
     else if(!cl_load_art(g))error="ART MISSING / BAD CRC";
     if(error)goto done;
     g->bg_cache=heap_caps_malloc(CL_BG_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT); /* Optional; exact fallback if unavailable. */
@@ -698,8 +718,9 @@ static bool cl_play_once(int game){
     if(cl_is_yas(g))g->yas_buttons=cl_optional_art("yasashii","buttons2","TCY2",6*3*80*60*2);
     if(cl_is_yas(g)&&!g->bg_cache){error="NOT ENOUGH RAM FOR TOUCH UI";goto done;}
     mkdir(CL_BASE "saves",0777);
-    for(int k=0;k<2;k++)snprintf(g->save[k],sizeof g->save[k],CL_BASE "saves/%s.%c.sav",cl_games[game].slug,'a'+k);
-    ep_reset_profile(&g->cpu,g->rom,cl_games[game].size,cl_games[game].osc3);int restored=cl_restore(g);if(restored<0){error="SAVE INVALID - KEPT";goto done;}
+    if(cl_games[game].digimon){const char *name=cl_games[game].rom;snprintf(g->save[0],sizeof g->save[0],CL_BASE "saves/%.*s.sav",(int)strlen(name)-4,name);}
+    else for(int k=0;k<2;k++)snprintf(g->save[k],sizeof g->save[k],CL_BASE "saves/%s.%c.sav",cl_games[game].slug,'a'+k);
+    ep_reset_profile(&g->cpu,g->rom,g->rom_size,cl_games[game].osc3);int restored=cl_restore(g);if(restored<0){error="SAVE INVALID - KEPT";goto done;}
     g->snap=g->cpu.s;g->start_ticks=g->cpu.s.ticks;
     cl_dm_load_peers(g);
     const bool is_tamaotch=!strcmp(cl_games[game].slug,"tamaotch");
@@ -714,7 +735,8 @@ static bool cl_play_once(int game){
     }
     cl_dm44_load(game);
     cl_prepare_cache(g,wallpaper); /* one-time work before the CPU starts */
-    ESP_LOGI(TAG,"TamaNest Classic R3h: %s ROM=%08lx %s state=%u internal=%u PSRAM=%u",cl_games[game].slug,(unsigned long)g->rom_crc,restored?"RESTORED":"NEW",(unsigned)sizeof(ep_state),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    if(cl_games[game].digimon)ESP_LOGI(TAG,"[CLASSIC_DM] %s bytes=%lu %s",cl_games[game].rom,(unsigned long)g->rom_size,restored?"RESTORED":"NEW");
+    else ESP_LOGI(TAG,"TamaNest Classic R3h: %s ROM=%08lx %s state=%u internal=%u PSRAM=%u",cl_games[game].slug,(unsigned long)g->rom_crc,restored?"RESTORED":"NEW",(unsigned)sizeof(ep_state),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     if(cl_games[game].digimon)ESP_LOGI(TAG,"[CLASSIC_DM_R3i] native buzzer + virtual CPU link enabled=%d",g->dm!=NULL);
     cl_release_keys();if(s_power_req)goto done;
     /* Reuse official display ownership and audio service, not Colour presenter/engine. */
@@ -733,15 +755,16 @@ static bool cl_play_once(int game){
     cl_idle_panel idle={0};int64_t idle_report=0;
     cl_pm_begin(cl_games[game].slug);
     ESP_LOGI(TAG,"[CLASSIC_TIMING46] %s timing=%u Hz (0=legacy), Epson compact LCD and adaptive CPU slices",cl_games[game].slug,cl_dm44_rate());
+    s_vintage_native_chords=cl_native_chords(game);
     while(!leave&&!s_power_req){
-        keys_poll();int64_t now=esp_timer_get_time();unsigned k=s_keys;if(fast_input){portENTER_CRITICAL(&cl_mux);k=g->physical;portEXIT_CRITICAL(&cl_mux);}bool tap=cl_games[game].tap&&(k&5)==5;
+        keys_poll();int64_t now=esp_timer_get_time();unsigned k=s_keys;if(fast_input){portENTER_CRITICAL(&cl_mux);k=g->physical;portEXIT_CRITICAL(&cl_mux);}bool tap=cl_games[game].tap&&(cl_native_chords(game)?k==7:(k&5)==5);
         if(!fast_input){
             bool shaken=cl_motion_poll(&g->motion,now,k!=0,cl_games[game].tap,cl_games[game].tap,false);
             uint8_t mapped=tap?8:(uint8_t)(((k&1)<<2)|(k&2)|((k&4)>>2)|(shaken?8:0));
             portENTER_CRITICAL(&cl_mux);g->keys=mapped;portEXIT_CRITICAL(&cl_mux);
         }
-        bool dm_busy=false,dm_wait=false;uint32_t sound_seq;unsigned motion_seq;uint8_t guest_keys;
-        portENTER_CRITICAL(&cl_mux);fault=g->fault;dm_busy=g->dm_busy;dm_wait=g->dm&&!dm_busy&&cl_dm_waiting(&g->snap);sound_seq=g->sound_seq;motion_seq=g->motion_delivered;guest_keys=g->keys;portEXIT_CRITICAL(&cl_mux);if(fault)break;
+        bool dm_busy=false,dm_wait=false,dm_battle=false;uint32_t sound_seq;unsigned motion_seq;uint8_t guest_keys;
+        portENTER_CRITICAL(&cl_mux);fault=g->fault;dm_busy=g->dm_busy;dm_wait=g->dm&&!dm_busy&&cl_dm_waiting(&g->snap);dm_battle=cl_games[game].digimon&&cl_dm_battling(&g->snap);sound_seq=g->sound_seq;motion_seq=g->motion_delivered;guest_keys=g->keys;portEXIT_CRITICAL(&cl_mux);if(fault)break;
         /* Touch is inert outside the original CONNECT wait state. Require a
          * release after entry, then a fresh touch. One request per press. */
         if(!dm_wait){dm_touch_armed=false;dm_touch_sent=false;dm_next_touch=0;}
@@ -750,14 +773,16 @@ static bool cl_play_once(int game){
             if(!down){dm_touch_armed=true;dm_touch_sent=false;}
             else if(dm_touch_armed&&!dm_touch_sent&&!k){dm_touch_sent=true;portENTER_CRITICAL(&cl_mux);if(!g->dm_busy&&cl_dm_waiting(&g->snap))g->dm_request=true;portEXIT_CRITICAL(&cl_mux);}
         }
-        if((k&4)&&!tap&&!dm_busy){if(!c_since)c_since=now;else if(now-c_since>=2000000LL){portENTER_CRITICAL(&cl_mux);g->keys=0;g->input_paused=true;g->dm_request=false;g->motion_pending=false;g->motion_cancel=true;portEXIT_CRITICAL(&cl_mux);if(!sensor_worker)cl_motion_suspend(&g->motion);cl_idle_panel_restore(&panel_off,&relight);int action=cl_quick_ex(&wallpaper,is_tamaotch,game,cl_games[game].slug,cl_games[game].digimon?g:NULL);idle=(cl_idle_panel){0};leave=action!=CL_RESUME;reset_requested=action==CL_RESET;if(!sensor_worker)cl_motion_reset(&g->motion);portENTER_CRITICAL(&cl_mux);g->input_paused=leave;g->dm_request=false;portEXIT_CRITICAL(&cl_mux);dm_touch_armed=false;dm_touch_sent=false;full=true;c_since=0;next_frame=0;now=esp_timer_get_time();}}
+        if((cl_native_chords(game)?k==4:(k&4)!=0)&&!tap&&!dm_busy){if(!c_since)c_since=now;else if(now-c_since>=2000000LL){portENTER_CRITICAL(&cl_mux);g->keys=0;g->input_paused=true;g->dm_request=false;g->motion_pending=false;g->motion_cancel=true;portEXIT_CRITICAL(&cl_mux);if(!sensor_worker)cl_motion_suspend(&g->motion);cl_idle_panel_restore(&panel_off,&relight);int action=cl_quick_ex(&wallpaper,is_tamaotch,game,cl_games[game].slug,cl_games[game].digimon?g:NULL);idle=(cl_idle_panel){0};leave=action!=CL_RESUME;reset_requested=action==CL_RESET;if(!sensor_worker)cl_motion_reset(&g->motion);portENTER_CRITICAL(&cl_mux);g->input_paused=leave;g->dm_request=false;portEXIT_CRITICAL(&cl_mux);dm_touch_armed=false;dm_touch_sent=false;full=true;c_since=0;next_frame=0;now=esp_timer_get_time();}}
         else c_since=0;
         if(!leave){
             /* Only physical buttons (plus Yasashii's touch keys) extend idle.
              * Synthetic sensor presses and guest frequency changes do not. */
             uint32_t physical=k|(cl_is_yas(g)?((uint32_t)guest_keys<<8):0u);
-            bool sleep=cl_idle_tick(&idle,now,physical,sound_seq,motion_seq,dm_busy||dm_wait,panel_off,false,false);
-            if(sleep!=panel_off||!idle_report||now-idle_report>=30000000LL){idle_report=now;ESP_LOGI(TAG,"[CLASSIC_R3k_DisplayFix01] %s idle_ms=%lld keys=%lu sound=%lu motion=%u link=%d off=%d target=%d",cl_games[game].slug,(long long)((now-idle.last_activity)/1000),(unsigned long)physical,(unsigned long)sound_seq,motion_seq,dm_busy||dm_wait,panel_off,sleep);}
+            /* The native animation continues after the virtual cable disconnects. */
+            bool dm_display_hold=dm_busy||dm_wait||dm_battle;
+            bool sleep=cl_idle_tick(&idle,now,physical,sound_seq,motion_seq,dm_display_hold,panel_off,false,false);
+            if(sleep!=panel_off||!idle_report||now-idle_report>=30000000LL){idle_report=now;ESP_LOGI(TAG,"[CLASSIC_R3k_DisplayFix01] %s idle_ms=%lld keys=%lu sound=%lu motion=%u link=%d off=%d target=%d",cl_games[game].slug,(long long)((now-idle.last_activity)/1000),(unsigned long)physical,(unsigned long)sound_seq,motion_seq,dm_display_hold,panel_off,sleep);}
             cl_idle_panel_apply(sleep,&panel_off,&relight,&full,&next_frame,cl_games[game].slug);
             if(!panel_off){
                 if(cl_dm44_on(true)){
@@ -785,6 +810,7 @@ static bool cl_play_once(int game){
         cl_pm_report(false);
         vTaskDelay(cl_pm_ticks(cl_pm_ui_delay(panel_off,k||guest_keys||dm_busy||dm_wait,cl_dm44_on(true)&&!panel_off&&!dm_busy&&!dm_wait?2:5)));
     }
+    s_vintage_native_chords=false;
     cl_pm_end();
     ESP_LOGI(TAG,"[CLASSIC_EXIT_STAGE] stop %s",cl_games[game].slug);
     pm_hold(s_pm_ui,true);portENTER_CRITICAL(&cl_mux);g->keys=0;g->input_paused=true;portEXIT_CRITICAL(&cl_mux);
@@ -792,7 +818,7 @@ static bool cl_play_once(int game){
     cl_motion_close(&g->motion);if(touch_active)gpio_set_level(BSP_LCD_TOUCH_RST,0);
     ESP_LOGI(TAG,"[CLASSIC_EXIT_STAGE] save %s",cl_games[game].slug);
     /* CPU stopped: final state is safe to read. Never save an illegal-opcode crash. */
-    if(g->cpu.s.illegal)error="CORE FAULT - SAVE KEPT";else if(g->dm&&g->dm->active)error="LINK INTERRUPTED - SAVE KEPT";else if(reset_requested){if(!cl_reset_slots(g->save[0],g->save[1],g->slot))error="RESET FAILED - CHECK SD";}else{ep_keys(&g->cpu,0);if(!cl_save_now(g,true))error="SAVE FAILED - CHECK SD";}
+    if(g->cpu.s.illegal)error="CORE FAULT - SAVE KEPT";else if(g->dm&&g->dm->active)error="LINK INTERRUPTED - SAVE KEPT";else if(reset_requested){if(cl_games[game].digimon){if(unlink(g->save[0])!=0&&errno!=ENOENT)error="RESET FAILED - CHECK SD";}else if(!cl_reset_slots(g->save[0],g->save[1],g->slot))error="RESET FAILED - CHECK SD";}else{ep_keys(&g->cpu,0);if(!cl_save_now(g,true))error="SAVE FAILED - CHECK SD";}
     rtc_save_time();
     ESP_LOGI(TAG,"[CLASSIC_EXIT] %s cpuMaxUs=%lu lagMaxUs=%lu frames=%lu drawMaxUs=%lu loops=%lu rects=%lu pixels=%lu skipped=%lu imuEvents=%u imuDelivered=%u imuSamples=%u imuErrors=%u xyz=%d,%d,%d pc=%04x illegal=%lu",cl_games[game].slug,(unsigned long)g->max_cpu_us,(unsigned long)g->max_lag_us,(unsigned long)g->frame_count,(unsigned long)g->max_draw_us,(unsigned long)g->loops,(unsigned long)g->draw_rects,(unsigned long)g->draw_pixels,(unsigned long)g->frame_skips,g->motion.events,g->motion_delivered,g->motion.samples,g->motion.errors,g->motion.last[0],g->motion.last[1],g->motion.last[2],g->cpu.s.pc,(unsigned long)g->cpu.s.illegal);
     if(low_since&&s_bat_pct>=0&&s_bat_pct<=LOW_BAT_PCT&&!s_bat_chg&&!error)error="PLEASE CHARGE";

@@ -1,15 +1,8 @@
-## IDF Component Manager Manifest File
+## LCD154-only integrated build: select the BSP before Kconfig is resolved.
 dependencies:
-  waveshare/esp32_s3_touch_amoled_2_16:
-    version: ^2.0.1
-    override_path: ../bsp/esp32_s3_touch_amoled_2_16   # TamaNest's edited copy (see bsp/README.md)
-    rules:
-      - if: "$CONFIG{TAMANEST_BOARD_LCD154} != True"
   esp32_s3_touch_lcd_1_54:
-    path: ../bsp/esp32_s3_touch_lcd_1_54                # TamaNest's board support for the 1.54-inch LCD board
-    rules:
-      - if: "$CONFIG{TAMANEST_BOARD_LCD154} == True"
+    path: ../bsp/esp32_s3_touch_lcd_1_54
   lvgl/lvgl:
-    version: 9.*
+    version: "==9.5.0"
     public: true
   espressif/esp_tinyusb: '*'

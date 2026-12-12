@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <string.h>
 #define EP_ROM_BYTES 16384u
+#define EP_ROM_EXPANDED_BYTES 32768u
 #define EP_OSC3 1060000u
 #define EP_OSC1 32768u
 #define EP_TIME_HZ ((uint64_t)EP_OSC3 * EP_OSC1)
@@ -34,7 +35,7 @@ static inline uint64_t ep_profile_ns(uint64_t t,uint32_t osc3){uint64_t d=ep_pro
 static inline uint64_t ep_profile_wall_ticks(uint64_t us,uint32_t osc3){uint64_t d=ep_profile_time_hz(osc3);return (us/1000000ULL)*d+(us%1000000ULL)*d/1000000ULL;}
 static inline uint8_t ep_port(ep_state *s,unsigned n) { return (s->io[0x7d]&(1u<<n))?s->io[0x60+n]:(((s->io[0x7e]&(1u<<n))?0:15)&((n==2&&ep_link_input_owner==s)?14:15)); }
 static inline unsigned ep_read(ep_state *s,unsigned a) {
-    if(a<0x300)return s->ram[a];
+    if(a<0x300)return s->ram[a]&15u;
     if(a>=0xe00&&a<0xe50)return s->vram[a-0xe00];
     if(a>=0xe80&&a<0xed0)return s->vram[a-0xe80+80];
     if(a<0xf00||a>=0xf80)return 0;
@@ -83,21 +84,23 @@ static inline unsigned ep_reg(ep_state *s,unsigned r){switch(r){case 0:return s-
 static inline void ep_setreg(ep_state *s,unsigned r,unsigned v){v&=15;switch(r){case 0:s->a=v;break;case 1:s->b=v;break;case 2:ep_write(s,s->x,v);break;default:ep_write(s,s->y,v);break;}}
 static inline void ep_flag(ep_state *s,unsigned f,bool v){s->f=(s->f&~f)|(v?f:0);}
 static inline void ep_nz(ep_state *s,int v){ep_flag(s,EP_Z,(v&15)==0);}
-static inline void ep_next(ep_state *s){s->pc=s->npc=(s->pc&0x1000)|((s->pc+1)&0xfff);}
+static inline void ep_next(ep_state *s){s->pc=s->npc=(s->pc&0x3000)|((s->pc+1)&0xfff);}
 static inline uint16_t ep_inc(uint16_t x,unsigned d){return (x&0xf00)|((x+d)&255);}
 static inline void ep_push(ep_state *s,unsigned v){--s->sp;ep_write(s,s->sp,v);}
 static inline unsigned ep_pop(ep_state *s){unsigned v=ep_read(s,s->sp);++s->sp;return v;}
 static inline void ep_pushpc(ep_state *s,unsigned v){ep_push(s,v>>8);ep_push(s,v>>4);ep_push(s,v);}
-static inline void ep_ret(ep_state *s){unsigned lo=ep_read(s,s->sp),mid=ep_read(s,(unsigned)s->sp+1),hi=ep_read(s,(unsigned)s->sp+2);s->sp+=3;s->pc=s->npc=(s->pc&0x1000)|(hi<<8)|(mid<<4)|lo;}
+/* TNX32 stores the bank on the return-address nibble, invisible to guest reads. */
+static inline void ep_pushpc_far(ep_state *s,unsigned v){ep_pushpc(s,v);s->ram[s->sp]|=(uint8_t)(0x80u|(((v>>12)&3u)<<4));}
+static inline void ep_ret(ep_state *s){unsigned tag=s->ram[s->sp]&0xf0u,lo=ep_read(s,s->sp),mid=ep_read(s,(unsigned)s->sp+1),hi=ep_read(s,(unsigned)s->sp+2);s->ram[s->sp]&=15u;s->sp+=3;s->pc=s->npc=((tag&0x80u)?((tag&0x30u)<<8):(s->pc&0x3000u))|(hi<<8)|(mid<<4)|lo;}
 static inline int ep_alu(ep_state *s,unsigned op,int a,int b){int v;switch(op){case 0:case 1:v=a+b+(op==1&&(s->f&EP_C));ep_flag(s,EP_C,v>15);if((s->f&EP_D)&&v>9){v+=6;s->f|=EP_C;}break;case 2:case 3:v=a-b-(op==3&&(s->f&EP_C));ep_flag(s,EP_C,v<0);if((s->f&EP_D)&&v<0)v+=10;break;case 4:v=a&b;break;case 5:v=a|b;break;default:v=a^b;break;}ep_nz(s,v);return v&15;}
 static inline void ep_cmp(ep_state *s,int a,int b){ep_flag(s,EP_C,a<b);ep_flag(s,EP_Z,a==b);}
 /* Generic 12-bit opcode decoder, no dispatch tables derived from ROM contents. */
 static unsigned ep_exec(ep_state *s,unsigned o){
     unsigned h=o>>8,r=o&3,i=o&15,q=o&3,rr=(o>>2)&3,v,k;int res;
     if(o>0xfff){s->illegal++;return 5;}
-    if(h<=7){switch(h){case 0:s->pc=(s->npc&0x1f00)|(o&255);return 5;
+    if(h<=7){switch(h){case 0:s->pc=(s->npc&0x3f00)|(o&255);return 5;
     case 1:ep_ret(s);ep_write(s,s->x,i);ep_write(s,ep_inc(s->x,1),(o>>4)&15);s->x=ep_inc(s->x,2);return 12;
-    case 2:case 3:case 6:case 7:{unsigned flag=h<4?EP_C:EP_Z;bool cond=(s->f&flag)!=0;if(cond==(h==2||h==6))s->pc=(s->npc&0x1f00)|(o&255);else ep_next(s);return 5;}
+    case 2:case 3:case 6:case 7:{unsigned flag=h<4?EP_C:EP_Z;bool cond=(s->f&flag)!=0;if(cond==(h==2||h==6))s->pc=(s->npc&0x3f00)|(o&255);else ep_next(s);return 5;}
     case 4:case 5:ep_pushpc(s,s->pc+1);s->pc=(s->pc&0x1000)|(h==4?(s->npc&0xf00):0)|(o&255);if(h==5)s->npc=s->pc;return 7;}}
     if(h==8||h==11){uint16_t *p=h==8?&s->y:&s->x;*p=(*p&0xf00)|(o&255);ep_next(s);return 5;}
     if(h==9){ep_write(s,s->x,i);ep_write(s,ep_inc(s->x,1),(o>>4)&15);s->x=ep_inc(s->x,2);ep_next(s);return 5;}
@@ -107,7 +110,7 @@ static unsigned ep_exec(ep_state *s,unsigned o){
     if(h==12||h==13){r=(o>>4)&3;k=(o>>6)&7;/* C00..DFF */
         v=ep_reg(s,r);switch(k){case 0:case 1:ep_setreg(s,r,ep_alu(s,k,v,i));break;case 2:case 3:case 4:case 5:ep_setreg(s,r,ep_alu(s,k==5?3:k+2,v,i));break;case 6:ep_flag(s,EP_Z,(v&i)==0);break;case 7:ep_cmp(s,v,i);break;}ep_next(s);return 7;}
     if(o<0xe40){ep_setreg(s,(o>>4)&3,i);ep_next(s);return 5;}
-    if(o<0xe60){s->npc=(o<<8)&0x1f00;s->pc=(s->pc&0x1000)|((s->pc+1)&0xfff);s->delay=1;return 5;}
+    if(o<0xe60){s->npc=(s->pc&0x2000)|((o<<8)&0x1f00);s->pc=(s->pc&0x3000)|((s->pc+1)&0xfff);s->delay=1;return 5;}
     if(o<0xe80){uint16_t *p=o<0xe70?&s->x:&s->y;ep_write(s,*p,i);*p=ep_inc(*p,1);ep_next(s);return 5;}
     if(o<0xec0){k=(o>>2)&15;uint16_t *p=(k&4)?&s->y:&s->x;unsigned pos=k&3;if(pos==3){if(k==3){v=ep_reg(s,r)|((s->f&EP_C)<<4);ep_flag(s,EP_C,v&1);ep_setreg(s,r,v>>1);ep_next(s);return 5;}s->illegal++;return 5;}unsigned sh=8-4*pos;if(k<8){v=ep_reg(s,r);*p=(*p&~(15u<<sh))|(v<<sh);}else ep_setreg(s,r,(*p>>sh)&15);ep_next(s);return 5;}
     if(o<0xf00){k=(o>>4)&3;if(k==1){s->illegal++;return 5;}v=ep_reg(s,q);ep_setreg(s,rr,v);if(k==2)s->x=ep_inc(s->x,1);if(k==3)s->y=ep_inc(s->y,1);ep_next(s);return 5;}
@@ -117,13 +120,33 @@ static unsigned ep_exec(ep_state *s,unsigned o){
     if(o<0xf80){res=(int)ep_read(s,i)+(o<0xf70?1:-1);ep_flag(s,EP_C,res>15||res<0);ep_nz(s,res);ep_write(s,i,res);ep_next(s);return 7;}
     if(o<0xfc0){switch((o>>4)&3){case 0:ep_write(s,i,s->a);break;case 1:ep_write(s,i,s->b);break;case 2:s->a=ep_read(s,i);break;case 3:s->b=ep_read(s,i);break;}ep_next(s);return 5;}
     if(o<0xfe0){k=o&15;bool pop=o>=0xfd0;if(k<4){if(pop)ep_setreg(s,k,ep_pop(s));else{--s->sp;ep_write(s,s->sp,ep_reg(s,k));}}else if(k<10){uint16_t *p=k<7?&s->x:&s->y;unsigned sh=8-4*((k-4)%3);if(pop)*p=(*p&~(15u<<sh))|(ep_pop(s)<<sh);else ep_push(s,*p>>sh);}else if(k==10){if(pop){v=ep_pop(s);s->delay=(v&EP_I)&&!(s->f&EP_I);s->f=v;}else ep_push(s,s->f);}else if(k==11){if(pop)++s->sp;else --s->sp;}else if(pop&&k>=14){ep_ret(s);if(k==14){ep_next(s);return 12;}return 7;}else{s->illegal++;return 5;}ep_next(s);return 5;}
-    if(o<0xfe4){s->sp=(s->sp&15)|(ep_reg(s,r)<<4);ep_next(s);return 5;}if(o<0xfe8){ep_setreg(s,r,s->sp>>4);ep_next(s);return 5;}if(o==0xfe8){s->pc=(s->npc&0x1f00)|(s->b<<4)|s->a;return 5;}
+    if(o<0xfe4){s->sp=(s->sp&15)|(ep_reg(s,r)<<4);ep_next(s);return 5;}if(o<0xfe8){ep_setreg(s,r,s->sp>>4);ep_next(s);return 5;}if(o==0xfe8){s->pc=(s->npc&0x3f00)|(s->b<<4)|s->a;return 5;}
     if(o>=0xff0&&o<0xff4){s->sp=(s->sp&0xf0)|ep_reg(s,r);ep_next(s);return 5;}if(o>=0xff4&&o<0xff8){ep_setreg(s,r,s->sp&15);ep_next(s);return 5;}
     if(o==0xff8){s->halt=1;ep_next(s);return 5;}if(o==0xffb||o==0xfff){ep_next(s);return o==0xffb?5:7;}
     s->illegal++;return 5;
 }
-static inline uint32_t ep_step(ep_cpu *c){ep_state *s=&c->s;ep_link_input_owner=c->p20_low?s:NULL;unsigned cyc=7;if(!s->halt){unsigned p=(s->pc&0x1fff)*2;if(p>=c->rom_size)p-=c->rom_size;unsigned op=((unsigned)c->rom[p]<<8)|c->rom[p+1];s->delay=0;cyc=ep_exec(s,op);s->instructions++;}
-    if((s->f&EP_I)&&!s->delay){unsigned vec=0;if(s->io[2]&s->io[0x12])vec=12;else if(s->io[3]&s->io[0x13])vec=10;else if(s->io[5])vec=8;else if(s->io[4])vec=6;else if(s->io[1]&s->io[0x11])vec=4;else if(s->io[0]&s->io[0x10])vec=2;if(vec){ep_pushpc(s,s->pc);s->f&=~EP_I;s->halt=0;s->pc=s->npc=(s->npc&0x1000)|0x100|vec;cyc+=13;}}
+/* TNX32: double PSET (1E/1F + page) selects lower/upper bank.
+ * Only 32 KiB ROMs interpret this extension; all other opcodes stay native. */
+static inline unsigned ep_fetch_far(const ep_cpu *c,unsigned pc){unsigned i=(pc&0x3fffu)*2u;return ((unsigned)c->rom[i]<<8)|c->rom[i+1];}
+static inline unsigned ep_exec_far(ep_cpu *c,unsigned op,unsigned prefix){
+    ep_state *s=&c->s;unsigned pc=s->pc,h=op>>8;
+    if(op>=0xe40u&&op<=0xe5fu){
+        unsigned cycles=ep_exec(s,op);
+        if(prefix==2u||prefix==3u){s->npc=(s->npc&0x1fffu)|((prefix-2u)<<13);s->delay=4;}
+        else if(op==0xe5eu||op==0xe5fu){unsigned next=ep_fetch_far(c,s->pc);if(next>=0xe40u&&next<=0xe5fu)s->delay=(uint8_t)(op-0xe5cu);}
+        return cycles;
+    }
+    if((h==4u||h==5u)&&(prefix==4u||(pc&0x2000u))){
+        ep_pushpc_far(s,(pc&0x3000u)|((pc+1u)&0xfffu));
+        s->pc=(prefix==4u?(s->npc&0x3f00u):((pc&0x3000u)|(h==4u?(s->npc&0xf00u):0u)))|(op&255u);
+        if(h==5u)s->npc=s->pc;
+        return 7;
+    }
+    return ep_exec(s,op);
+}
+static inline uint32_t ep_step(ep_cpu *c){ep_state *s=&c->s;ep_link_input_owner=c->p20_low?s:NULL;unsigned cyc=7;bool expanded=c->rom_size==EP_ROM_EXPANDED_BYTES;
+    if(!s->halt){unsigned p=(s->pc&(expanded?0x3fffu:0x1fffu))*2;if(p>=c->rom_size)p-=c->rom_size;unsigned op=((unsigned)c->rom[p]<<8)|c->rom[p+1],prefix=s->delay;s->delay=0;cyc=expanded?ep_exec_far(c,op,prefix):ep_exec(s,op);s->instructions++;}
+    if((s->f&EP_I)&&!s->delay){unsigned vec=0;if(s->io[2]&s->io[0x12])vec=12;else if(s->io[3]&s->io[0x13])vec=10;else if(s->io[5])vec=8;else if(s->io[4])vec=6;else if(s->io[1]&s->io[0x11])vec=4;else if(s->io[0]&s->io[0x10])vec=2;if(vec){if(expanded&&(s->pc&0x2000u))ep_pushpc_far(s,s->pc);else ep_pushpc(s,s->pc);s->f&=~EP_I;s->halt=0;s->pc=s->npc=(s->npc&0x1000)|0x100|vec;cyc+=13;}}
     uint32_t t=cyc*((s->io[0x70]&8)?EP_OSC1:c->osc3);s->ticks+=t;s->osc_phase-=(int32_t)t;while(s->osc_phase<=0){s->osc_phase+=(int32_t)c->osc3;ep_osc1(s);}ep_link_input_owner=NULL;return t;}
 static inline bool ep_lcd(const ep_state *s,unsigned addr,unsigned bit){if(s->io[0x71]&8)return false;if(s->io[0x71]&4)return true;return (s->vram[addr]>>bit)&1;}
 static inline void ep_frame(const ep_cpu *c,bool alt,uint32_t out[16],uint8_t *icons){static const uint8_t cols[32]={0,2,4,6,8,10,12,14,18,20,22,24,26,28,30,32,72,70,68,66,64,62,60,58,54,52,50,48,46,44,42,40};static const uint8_t row[16]={0,0,0,0,1,1,1,1,80,80,80,80,81,81,81,81};static const uint8_t normal[8]={16,34,36,38,159,157,155,137};*icons=0;for(unsigned y=0;y<16;y++){uint32_t bits=0;for(unsigned x=0;x<32;x++)if(ep_lcd(&c->s,cols[x]+row[y],y&3))bits|=1u<<x;out[y]=bits;}for(unsigned k=0;k<8;k++)if(ep_lcd(&c->s,alt?(k<4?16:137):normal[k],alt?k&3:(k<4?0:3)))*icons|=1u<<k;}

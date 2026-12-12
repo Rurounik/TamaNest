@@ -1,5 +1,7 @@
 # Vintage Classics R04 FIX08B — LCD154 build
 
+> This document describes FIX08B. For the later R04 cutoff, use [Controls & ESPConnect](R04_CONTROLS_ESPConnect.md), which supersedes the build and Digimon save/CRC instructions below.
+
 This source integrates the owner-validated R04 incremental fixes through FIX08B on top of the R03 fork commit `37698bbcd62452429cc5a5b7363051df1d5cf230` (Wavie 1.6.2 lineage). The upstream `main` is intentionally unchanged.
 
 ## Building
