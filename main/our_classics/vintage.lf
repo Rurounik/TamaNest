@@ -1,0 +1,4 @@
+[mapping:vintage_ext]
+archive: libmain.a
+entries:
+    CommandLine (extram_bss)

@@ -1,3 +1,32 @@
+# Rurounik R19 — modified firmware based on TamaNest
+
+**Unofficial modified source release for Waveshare ESP32-S3-Touch-LCD-1.54 only.** Based on TamaNest 1.9.1 by WavieGotchi, commit `d95034c2f940b1b6222c42885e855fa122255664`. This is not an official WavieGotchi build. Original credits and license terms remain in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
+
+Source: https://github.com/Rurounik/TamaNest/tree/release-r19
+
+## R19 changes
+
+- Owner Classics provider, including Friends V8, Digimon battles with locally generated opponent cache, Devilgotchi R55, Santaclautchi, and Pokémon Mini.
+- Color frame synchronization, 40 Hz / Legacy timing, independent LCD look and filters, Original / Enhanced / Piezo audio.
+- Friends native fonts, portraits and names read from the player's ROM; unused Santa icon header removed.
+- No old Devil save migration or backup slots. No Tamagezi support in this revision.
+- No game ROMs, personal saves or generated caches are supplied. The PokeMini FreeBIOS source asset is retained under its original attribution.
+
+## Build (ESP-IDF 6.1)
+
+Use ESP-IDF v6.1, commit `fff9895c82d744c7237be8847347bdd1b07c6643`, with its ESP32-S3 toolchain. In an activated ESP-IDF shell:
+
+```sh
+idf.py -B build-lcd154 -D IDF_TARGET=esp32s3 -D TAMANEST_BOARD=lcd154 -D SDKCONFIG=sdkconfig.lcd154 -D CMAKE_SUPPRESS_REGENERATION=ON reconfigure
+ninja -C build-lcd154 all
+```
+
+The compiled application is `build-lcd154/tamanest_lcd154.bin`. This branch contains source only; the original precompiled web installer firmware is intentionally excluded. No public installer or OTA signing key is supplied. The existing upstream default Wi-Fi URL is unchanged and can offer an official build, not this fork. Do not use it to obtain R19 updates. The application version remains 1.9.1 for compatibility; R19 is the fork revision.
+
+## Upstream documentation (original project)
+
+The following documentation describes the original project and may contain upstream download links and features not applicable to this LCD154-only fork.
+
 # <img src="docs/logo.png" width="44" height="44" align="absmiddle" alt="TamaNest logo"> TamaNest
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)

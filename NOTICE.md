@@ -132,3 +132,10 @@ which keep their own licences). Anyone who conveys TamaNest, modified or not, mu
 
 These terms add to the GPL; they do not limit anyone's right under the GPL to copy, change and share the software,
 including commercially, as long as the source code is provided.
+
+
+## Rurounik R19 modification notice
+
+This is an unofficial modified version maintained by Rurounik, based on the upstream commit identified in README.md. The original attribution and license terms remain applicable. The modified Classics provider resides in `main/our_classics/`, with the original source-file notices retained. It incorporates Rurounik's Vintage runtime, Friends V8, Digimon link and sprite work, D-Power, Devilgotchi TNX runtime and Santaclautchi integration. The upstream notices for BrickEmuPy (azya52), TamaEmu (maragotchi), Paramix Studio (mameise), tamago (asterick), PokeMini (JustBurn) and the other listed contributions remain in force. The emulator sources are distributed separately from game ROMs and external asset packs. The FreeBIOS from Team Pokeme is an alternative implementation included with PokeMini, not Nintendo's original BIOS.
+
+Corresponding source for this revision: https://github.com/Rurounik/TamaNest/tree/release-r19

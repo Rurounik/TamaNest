@@ -1,27 +1,7 @@
-# Pokemon mini (2026-12-13): PokeMini by JustBurn (GPL-3.0-or-later), the source Rurounik pinned for his port, with his two
-# changed files in classic/pokemini/generated (PokeMini.c: memory in PSRAM; MinxAudio.c: his AUDIO modes) and his
-# wrapper pmmini_core.c. Only the files PokeMini needs on the device (its file / libretro helpers included).
-set(PM "classic/pokemini")
-set(TN_PMMINI_SOURCES
-    "${PM}/freebios/freebios.c" "${PM}/source/CommandLine.c" "${PM}/source/Hardware.c" "${PM}/source/Joystick.c"
-    "${PM}/generated/MinxAudio_enhanced08.c" "${PM}/source/MinxColorPRC.c" "${PM}/source/MinxCPU_CE.c" "${PM}/source/MinxCPU_CF.c"
-    "${PM}/source/MinxCPU_SP.c" "${PM}/source/MinxCPU_XX.c" "${PM}/source/MinxCPU.c" "${PM}/source/MinxIO.c" "${PM}/source/MinxIRQ.c"
-    "${PM}/source/MinxLCD.c" "${PM}/source/MinxPRC.c" "${PM}/source/MinxTimers.c" "${PM}/source/Multicart.c" "${PM}/source/PMCommon.c"
-    "${PM}/generated/PokeMini_psram07.c" "${PM}/source/Video_x1.c" "${PM}/source/Video_x2.c" "${PM}/source/Video_x3.c"
-    "${PM}/source/Video_x4.c" "${PM}/source/Video_x5.c" "${PM}/source/Video_x6.c" "${PM}/source/Video_x7.c" "${PM}/source/Video.c"
-    "${PM}/resource/PokeMini_ColorPal.c"
-    "${PM}/libretro/libretro-common/compat/compat_posix_string.c" "${PM}/libretro/libretro-common/compat/compat_snprintf.c"
-    "${PM}/libretro/libretro-common/compat/compat_strcasestr.c" "${PM}/libretro/libretro-common/compat/compat_strl.c"
-    "${PM}/libretro/libretro-common/compat/fopen_utf8.c" "${PM}/libretro/libretro-common/encodings/encoding_utf.c"
-    "${PM}/libretro/libretro-common/file/file_path.c" "${PM}/libretro/libretro-common/file/file_path_io.c"
-    "${PM}/libretro/libretro-common/streams/file_stream.c" "${PM}/libretro/libretro-common/streams/file_stream_transforms.c"
-    "${PM}/libretro/libretro-common/streams/memory_stream.c" "${PM}/libretro/libretro-common/string/stdstring.c"
-    "${PM}/libretro/libretro-common/time/rtime.c" "${PM}/libretro/libretro-common/vfs/vfs_implementation.c"
-    "${PM}/pmmini_core.c")
 idf_component_register(
-    SRCS "main.c" "rtc_pcf85063.c" "battery_axp2101.c" "wifi_update.c" "file_server.c" "font_p2_woff2.c" "dlc.c" "t18_bench.c" "t18_game.c" "t18_ble.c" "battery_lcd154.c" "classic_game.c" "classic/mini191x.c" "classic/v3/v3cpu.c" "classic/t7/t7.c" "classic/t7/t7_cpu.c" "classic/t7/t7_memory.c" "classic/t7/t7_eeprom.c" "classic/t7/t7_sound.c" "classic/t7/figure_data.c" "classic/t7/tn_t7_port.c" "classic/friends_link.c" "classic/dpower/dpower_port.cpp" ${TN_PMMINI_SOURCES} "skin_img.c" "motion.c"
+    SRCS "main.c" "rtc_pcf85063.c" "battery_axp2101.c" "wifi_update.c" "file_server.c" "font_p2_woff2.c" "dlc.c" "t18_bench.c" "t18_game.c" "t18_ble.c" "battery_lcd154.c" "skin_img.c" "motion.c"
     INCLUDE_DIRS "."
-    LDFRAGMENTS "classic.lf"
+    LDFRAGMENTS "our_classics/vintage.lf"
     REQUIRES tama_core t18_core fatfs esp_timer esp_partition nvs_flash esp_driver_gpio perfmon esp_pm esp_driver_usb_serial_jtag app_update esp_wifi esp_netif esp_event esp_http_client mbedtls esp_http_server dns_server bt esp_adc
 )
 
@@ -54,13 +34,11 @@ endif()
 if(TAMANEST_T18BENCH)   # T18 (Meets/On) speed test at start-up, ROM in SD:/t18/
     target_compile_definitions(${COMPONENT_LIB} PRIVATE TL_T18BENCH=1)
 endif()
-# Connection v3 core (Paramix Studio): the deferred-timer path, as Paramix ships it
-set_source_files_properties(classic/v3/v3cpu.c PROPERTIES COMPILE_OPTIONS "-DV3_TMFAST;-Wno-parentheses")
-set_source_files_properties(classic/t7/t7.c classic/t7/t7_cpu.c classic/t7/t7_memory.c classic/t7/t7_eeprom.c classic/t7/t7_sound.c classic/t7/figure_data.c classic/t7/tn_t7_port.c PROPERTIES COMPILE_OPTIONS "-Wno-error;-Wno-unused-variable;-Wno-unused-function;-O2"
-    # Paramix ESP options (as Paramix t7/src/app/build.sh and Rurounik's port): small buffers, no trace, game clock in real time at 3.03 MHz
-    COMPILE_DEFINITIONS "T7_FASTRUN;T7_VIDEO_CYCLES;T7_NO_SYNTH;T7_STOP;T7_STOP_KEYACT=4000000u;T7_PW_FIX;SPI_TRACE_MAX=1;T7_SND_RING=256u;T7_SND_SYN_N=4u;T7_TBH_RATE=1515150u;T7_HOT=")
-# Pokemon mini: its include folders and build options (as Rurounik's port: libretro build, PokeMini's own 44.1 kHz)
-target_include_directories(${COMPONENT_LIB} PRIVATE "${PM}/source" "${PM}/resource" "${PM}/freebios" "${PM}/libretro"
-    "${PM}/libretro/libretro-common/include")
-set_source_files_properties(${TN_PMMINI_SOURCES} PROPERTIES COMPILE_DEFINITIONS "__LIBRETRO__;MINX_AUDIOFREQ=44100;MINX_AUDIOINC=184969"
-    COMPILE_OPTIONS "-Wno-error;-O2")
+# Sole Classics provider: owner-supplied Vintage 1.6.1 sources.
+if(NOT CONFIG_TAMANEST_BOARD_LCD154)
+    message(FATAL_ERROR "Vintage 191 port is LCD154 only")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/our_classics/sources.cmake")
+target_compile_definitions(${COMPONENT_LIB} PRIVATE TN_OUR_CLASSICS=1)
+# Unreachable shared-UI helpers remain in main.c; no Wavie Classic engine objects.
+set_source_files_properties(main.c PROPERTIES COMPILE_OPTIONS "-Wno-unused-function;-Wno-unused-variable")

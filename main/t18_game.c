@@ -207,7 +207,7 @@ static unsigned s_native_rate = 40;
 static void frame_probe_reset(void) { s_probe_valid = false; s_probe_due = 0; }
 void t18g_set_native_rate(unsigned hz)
 {
-    if (hz != 40 && hz != 50 && hz != 60) hz = 40;
+    if (hz != 0 && hz != 40) hz = 40;
     if (s_native_rate != hz) { s_native_rate = hz; frame_probe_reset(); }
 }
 void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; if (s_draw_mode != mode) frame_probe_reset(); s_draw_mode = mode; t18_pres_hz = mode == 0 || (mode == 2 && s_probe) ? 60u : 30u; }
@@ -228,7 +228,7 @@ static void present(void *u, uint32_t src, uint32_t len)
     /* (2026-12-03, owner: the real On never shows half-drawn pictures) no picture in the middle of a full-screen redraw in
      * any mode; AUTHENTIC = every refresh otherwise, up to 60 a second like the real panel */
     if (t18_hle_busy()) return;                              /* mid-redraw */
-    if (s_draw_mode >= 2 && tg18_cycles(T) - s_pic_cyc < (uint64_t)T18G_HZ * 12 / 100) return;
+    if (s_draw_mode >= 2 && s_native_rate && tg18_cycles(T) - s_pic_cyc < (uint64_t)T18G_HZ / s_native_rate) return;
     capture(src, len);
 }
 static void capture(uint32_t src, uint32_t len)
@@ -268,10 +268,10 @@ static void frame_probe(void)
     if (!T || !s_probe || !s_pic || !s_lcd_src || s_draw_mode < 2) return;
     if (t18_hle_busy()) { frame_probe_reset(); return; }
     const uint64_t now = tg18_cycles(T);
-    const uint64_t period = (uint64_t)T18G_HZ / s_native_rate;
+    const uint64_t period = s_native_rate ? (uint64_t)T18G_HZ / s_native_rate : 0;
     const uint64_t settle = (uint64_t)T18G_HZ * 6u / 1000u;
     const uint64_t age = now - s_pic_cyc;
-    if (age < period - settle || now < s_probe_due) return;
+    if ((period > settle && age < period - settle) || now < s_probe_due) return;
     const uint32_t off = s_lcd_src - 0xF8000000u;
     const uint32_t max = T18G_W * T18G_H * 2u;
     const uint32_t len = s_lcd_len < max ? s_lcd_len : max;
@@ -280,7 +280,11 @@ static void frame_probe(void)
     }
     const uint8_t *g = t18_sram + off;
     if (!s_probe_valid && !t18_raw_n && len == max && memcmp(s_pic, g, len) == 0) {
-        if (age < period) { s_probe_due = s_pic_cyc + period; return; }
+        const uint64_t heartbeat = period ? period : (uint64_t)T18G_HZ / 60u;
+        if (age < heartbeat) {
+            s_probe_due = period ? s_pic_cyc + period : now + settle;
+            return;
+        }
         s_pic_cyc = now; s_pic_new = true; return; /* retains wake counter */
     }
     if (s_probe_valid && s_probe_src == s_lcd_src && s_probe_len == len && memcmp(s_probe, g, len) == 0) {
@@ -409,7 +413,10 @@ void t18g_run_us(uint32_t us, int mask)
     /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
     if (s_probe && s_draw_mode >= 2) frame_probe();
     else if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
-        && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / 31) capture(s_lcd_src, s_lcd_len);
+        && s_native_rate && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
+        int t18_hle_busy(void);
+        if (!t18_hle_busy()) capture(s_lcd_src, s_lcd_len);
+    }
 }
 /* the toy's Bluetooth (t18_ble.c): the core's radio module side (T18_LINK in components/t18_core) */
 void tg18_ble_connect(tg18_t *t, int on);
