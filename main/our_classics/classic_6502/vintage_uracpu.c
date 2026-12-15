@@ -457,35 +457,48 @@ static void tm_sync(void) { if (S.pend) { timers_fast(S.pend); S.pend = 0; } tm_
 #else
 static void tm_sync(void) { if (S.pend) { timers(S.pend); S.pend = 0; } tm_next(); }
 #endif
-/* Display-only latch. Never serialized, never consulted by the guest.
- * v16.0 writes the LCD in eight-byte columns at DCBF..DCE9. DCF7 is
- * the RTS after the entire 16-column transfer. The normal UI handler
- * can perform multiple transfers (bank 5 return 8969, outer CA73), so
- * defer those until the main HALT. Standalone animation transfers are
- * committed at their RTS, rather than freezing until the next HALT. */
-static uint8_t ura_present_ram[URA_DPRAM];
-static int ura_present_mode;
-static void ura_latch_display(void){
+/* R20: same stable-image / bounded-wait policy as cl_video_sample()
+ * (Genjintch and Digimon). Sample actual LCD RAM at the end of each guest
+ * run slice; use guest time so catch-up does not change the animation clock.
+ * No ROM addresses, stack signatures, HALT dependency or guest-state writes.
+ * The CPU owner reads this latch; the existing cx_frame handoff and LCD
+ * batching keep the physical renderer isolated from live guest memory. */
+#define URA_VIDEO_SETTLE ((uint64_t)URA_CLOCK * URA_TICKS * 3u / 1000u)
+#define URA_VIDEO_LIMIT  ((uint64_t)URA_CLOCK * URA_TICKS * 18u / 1000u)
+static uint8_t ura_present_ram[URA_DPRAM], ura_candidate_ram[URA_DPRAM];
+static int ura_present_mode, ura_candidate_mode, ura_video_pending;
+static uint64_t ura_video_age, ura_video_quiet;
+static void ura_latch_reset(void){
   int mode; const uint8_t *v=vintage_ura_vram(&mode);
-  memcpy(ura_present_ram,v,URA_DPRAM); ura_present_mode=mode;
+  memcpy(ura_present_ram,v,URA_DPRAM);
+  memcpy(ura_candidate_ram,v,URA_DPRAM);
+  ura_present_mode=ura_candidate_mode=mode;
+  ura_video_pending=0; ura_video_age=ura_video_quiet=0;
 }
-static int ura_ui_transfer(void){
-  /* SP after the transfer RTS: bank, caller lo/hi, outer trampoline,
-   * outer bank, outer caller lo/hi. All addresses are guest stack data. */
-  return S.rom_bank==5u*32768u && RD(0x100|((SP+1)&255))==5 &&
-    RD(0x100|((SP+2)&255))==0x69 && RD(0x100|((SP+3)&255))==0x89 &&
-    RD(0x100|((SP+4)&255))==0x78 && RD(0x100|((SP+5)&255))==0xdd &&
-    RD(0x100|((SP+6)&255))==0 && RD(0x100|((SP+7)&255))==0x73 &&
-    RD(0x100|((SP+8)&255))==0xca;
+static void ura_video_sample(uint64_t elapsed){
+  int mode; const uint8_t *v=vintage_ura_vram(&mode);
+  int changed=mode!=ura_candidate_mode;
+  for(unsigned i=0; !changed && i<URA_DPRAM; ++i)
+    changed=v[i]!=ura_candidate_ram[i];
+  if(ura_video_pending) ura_video_age+=elapsed;
+  if(changed){
+    memcpy(ura_candidate_ram,v,URA_DPRAM); ura_candidate_mode=mode;
+    ura_video_quiet=0;
+    if(!ura_video_pending){ura_video_pending=1; ura_video_age=0;}
+  }else if(ura_video_pending) ura_video_quiet+=elapsed;
+  if(ura_video_pending && ((!changed && ura_video_quiet>=URA_VIDEO_SETTLE) ||
+                           ura_video_age>=URA_VIDEO_LIMIT)){
+    memcpy(ura_present_ram,ura_candidate_ram,URA_DPRAM);
+    ura_present_mode=ura_candidate_mode; ura_video_pending=0;
+    ura_video_age=ura_video_quiet=0;
+  }
 }
 const uint8_t *vintage_ura_present_vram(int *mode){*mode=ura_present_mode;return ura_present_ram;}
 uint32_t vintage_ura_step(void)
 {
   if (S.cpu_enbl) {
-    int pc_before=PC; int op = RD(PC); PC = (PC + 1) & 0xFFFF;
+    int op = RD(PC); PC = (PC + 1) & 0xFFFF;
     uint32_t c = (uint32_t)v3_op[op]() << S.cpu_div, t = c * URA_TICKS;
-    /* Capture before any interrupt can change the return stack. */
-    if (!S.cpu_enbl || (pc_before==0xdcf7 && op==0x60 && PC==0xdd79 && !ura_ui_transfer())) ura_latch_display();
     if ((S.pend += t) >= S.next) tm_sync();
     if (!IF && (S.ireq & S.int_ctrl)) irq_enter();
     ir_clock((int32_t)t);
@@ -516,6 +529,7 @@ uint64_t vintage_ura_run(uint64_t ticks)
       d += (int32_t)vintage_ura_step();
     }
     g_debt = d - want;
+    ura_video_sample((uint64_t)d);
     return (uint64_t)d;
   }
 #endif
@@ -529,6 +543,7 @@ uint64_t vintage_ura_run(uint64_t ticks)
     d += vintage_ura_step();
   }
   g_debt = (int64_t)d - want;
+  ura_video_sample(d);
   return d;
 }
 void vintage_ura_reset(void)
@@ -541,7 +556,7 @@ void vintage_ura_reset(void)
   S.addr_nmi = (uint16_t)(rom_byte(VADDR_NMI) | rom_byte(VADDR_NMI + 1) << 8);
   PC = rom_byte(VADDR_RESET) | rom_byte(VADDR_RESET + 1) << 8;
   S.ee_scl = 1; S.ee_sda = 1;
-  tm_next(); g_debt = 0; ura_latch_display();
+  tm_next(); g_debt = 0; ura_latch_reset();
   cpu_port_in(PB, 4, 0);   /* the IR receiver (CON_V3_IR) holds PB bit 2 low */
 }
 void vintage_ura_init(const uint8_t *rom, uint32_t size) { g_rom = rom; g_rom_size = size; g_rom_mask = (size & (size - 1u)) ? 0u : size - 1u; memset(S.ee, 0, sizeof S.ee); vintage_ura_reset(); }
@@ -590,8 +605,8 @@ int vintage_ura_state_load(const uint8_t *b, uint32_t n)
   memcpy(r, b, 56); if (r[0] != V3_SV_MAGIC) return 0;
   A = (int)r[1]; X = (int)r[2]; Y = (int)r[3]; SP = (int)r[4]; PC = (int)r[5]; NF = (int)r[6]; VF = (int)r[7]; BF = (int)r[8]; DF = (int)r[9]; IF = (int)r[10]; ZF = (int)r[11]; CF = (int)r[12];
   memcpy(&S, b + 56, sizeof S);
-  /* A save can be taken mid-transfer. Do not expose that partial LCD. */
-  if(!S.cpu_enbl)ura_latch_display();else{memset(ura_present_ram,0,sizeof ura_present_ram);ura_present_mode=0;}
+  /* Rendering state is host-only; restore it from the actual LCD state. */
+  ura_latch_reset();
   return 1;
 }
 uint32_t vintage_ura_pc(void) { return (uint32_t)PC; }

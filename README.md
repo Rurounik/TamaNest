@@ -12,6 +12,14 @@ Rurounik R19 is an independently maintained, unofficial modification of **[TamaN
 
 [Supported systems](#supported-systems) · [Getting started](#getting-started) · [Build from source](#build-from-source) · [Credits](#credits-and-license)
 
+## Latest update — R20
+
+- Fixed Uratama's frozen return-from-school celebration animation.
+- The Uratama LCD now follows the stable-frame sampling approach used by Genjintch and Digimon, without relying on ROM-specific instruction addresses.
+- Confirmed on the Waveshare LCD 1.54 by the maintainer. No ROM changes or save format changes are required.
+
+R20 is a focused patch on the R19 release branch; the device's existing R19 label is unchanged.
+
 ## Features
 
 | Feature | Description |

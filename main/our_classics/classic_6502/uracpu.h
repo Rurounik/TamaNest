@@ -15,7 +15,7 @@ uint64_t vintage_ura_run(uint64_t ticks);           /* runs at least ticks, retu
 uint32_t vintage_ura_step(void);                    /* one instruction (or one 32 kHz step while stopped), its ticks */
 void vintage_ura_set_keys(uint32_t mask);           /* bit 0 left (A), 1 middle (B), 2 right (C) */
 const uint8_t *vintage_ura_vram(int *mode);         /* the LCD RAM (0x200 bytes); mode 0 off, 1 on, 2 all on */
-const uint8_t *vintage_ura_present_vram(int *mode); /* completed guest LCD transaction only */
+const uint8_t *vintage_ura_present_vram(int *mode); /* stable LCD sample, bounded wait (host-only) */
 uint32_t vintage_ura_tone_hz(void);                 /* square tone of the buzzer now, 0 = quiet */
 uint8_t *vintage_ura_eeprom(void);
 const uint8_t *vintage_ura_state_ee(const uint8_t *b);   /* test21 */                  /* 2 KB */
