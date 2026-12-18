@@ -1614,6 +1614,8 @@ uint32_t t18_fp_pc, t18_fp_calls;
 static const uint32_t FP_HEAD[12] = { 0xe92d47f0u, 0xe1a07000u, 0xe1a08001u, 0xe20040ffu, 0xe0843002u, 0xe28350ffu,
     0xe1a05425u, 0xe2644c01u, 0xe1540002u, 0x21a04002u, 0xe3540c01u, 0x0a000040u };
 #define FP_CYC 2895
+uint32_t t18_fp_q = 16;
+#define FP_CHG ((FP_CYC * t18_fp_q) >> 4)
 void t18_fp_find(void)
 {
     t18_fp_pc = 0; int n = 0; uint32_t f = 0;
@@ -1925,7 +1927,7 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
     AF_ENTER();
     if ((c->cpsr >> 30) == 3u) goto slow;
 #ifdef T18_XJIT
-    if (xjok && left > 0) goto axjent;   /* (2026-12-03: as thumb_run) */
+    if (left > 0) goto axjent;   /* (2026-12-03: as thumb_run) */
 #endif
     for (;;) {
         if ((pc >> 16) != fpage) {
@@ -2079,7 +2081,7 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
 #ifdef T18_XJIT
         /* a translated ARM block from here (as in thumb_run) */
     axjent:
-        while (xjok && st.nhi == 0) {
+        while (st.nhi == 0) {
             if (__builtin_expect(pc == t18_mc_pc, 0) && pc
                 && st.hpc - pc >= 0x10u && st.ipc - pc >= 0x10u && st.ppc - pc >= 0x10u && NATT(0, mc_native(c, &pc, &left, &fnz, &fc, &fv))) {
                 p4 = pc + 4;                              /* (the byte copy natively) */
@@ -2095,7 +2097,7 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
                 continue;
             }
             if (__builtin_expect(pc == t18_fp_pc, 0) && pc && fp_native(c, pc, left, st.hpc, st.ipc, st.ppc)) {
-                left -= FP_CYC; fnz = 0; fc = 1; fv = 0;  /* (flags of its last "cmp r9, #0") */
+                left -= FP_CHG; fnz = 0; fc = 1; fv = 0;  /* (flags of its last "cmp r9, #0") */
                 pc = R[14];
                 if (pc & 1u) { R[15] = pc & ~1u; AF_FLAGS(); c->cpsr |= ARM7_T; c->cycles = AF_CYC(); c->last_pc = t18_fp_pc; return; }
                 pc &= ~3u; p4 = pc + 4;
@@ -2123,6 +2125,7 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
                     continue;
                 }
             }
+            if (!xjok) break; /* native operations survive JIT memory lending */
             if (__builtin_expect(st.hpc != xj_stops[0] || st.ipc != xj_stops[1] || st.ppc != xj_stops[2], 0)) {
                 xj_unlink_all(); xj_stops[0] = st.hpc; xj_stops[1] = st.ipc; xj_stops[2] = st.ppc; t18_xj_stopflush++;
             }
@@ -2618,7 +2621,7 @@ int64_t arm7_run(arm7_t *c, uint64_t target) {
         if (pc == t18_fp_pc && pc && !(c->cpsr & ARM7_T) && !getenv("NOFP")) {
             uint64_t sp_ = target > c->cycles ? (target - c->cycles) / (c->cyc_mult ? c->cyc_mult : 1u) : 0;
             if (fp_native(c, pc, sp_ > 0x1000000u ? 0x1000000 : (int32_t)sp_, 1u, 1u, 1u)) {
-                c->cycles += (uint64_t)FP_CYC * c->cyc_mult; c->cpsr = (c->cpsr & 0x0FFFFFFFu) | 0x60000000u;
+                c->cycles += (uint64_t)FP_CHG * c->cyc_mult; c->cpsr = (c->cpsr & 0x0FFFFFFFu) | 0x60000000u;
                 uint32_t l = c->r[14]; if (l & 1u) { c->cpsr |= ARM7_T; c->r[15] = l & ~1u; } else c->r[15] = l & ~3u;
                 continue;
             }

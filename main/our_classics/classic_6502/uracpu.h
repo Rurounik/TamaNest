@@ -11,6 +11,7 @@
 #define URA_DPRAM 0x200u
 void vintage_ura_init(const uint8_t *rom, uint32_t size);   /* rom stays where it is (flash) */
 void vintage_ura_reset(void);
+void vintage_ura_release(void); /* R45: after the owner task has stopped */
 uint64_t vintage_ura_run(uint64_t ticks);           /* runs at least ticks, returns the ticks run */
 uint32_t vintage_ura_step(void);                    /* one instruction (or one 32 kHz step while stopped), its ticks */
 void vintage_ura_set_keys(uint32_t mask);           /* bit 0 left (A), 1 middle (B), 2 right (C) */

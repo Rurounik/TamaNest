@@ -1,18 +1,6 @@
 {
-  "name": "TamaNest (ESP32-S3-LCD-1.54)",
-  "version": "1.9.1",
-  "home_assistant_domain": "",
-  "new_install_prompt_erase": true,
-  "new_install_improv_wait_time": 0,
-  "builds": [
-    {
-      "chipFamily": "ESP32-S3",
-      "parts": [
-        { "path": "firmware/bootloader.bin?b=20261214223125", "offset": 0 },
-        { "path": "firmware/partition-table.bin?b=20261214223125", "offset": 32768 },
-        { "path": "firmware/ota_data_initial.bin?b=20261214223125", "offset": 6356992 },
-        { "path": "firmware/tamanest.bin?b=20261214223125", "offset": 65536 }
-      ]
-    }
-  ]
+  "name": "Rurounik R45 (source only)",
+  "version": "R45",
+  "new_install_prompt_erase": false,
+  "builds": []
 }

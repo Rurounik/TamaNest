@@ -30,6 +30,12 @@ static volatile bool s_clock_set;
 static bool s_written;
 static uint32_t s_rom_fp;             /* fingerprint of the ROM's first block (saves belong to one ROM) */
 static uint8_t *s_snap; static uint32_t s_snap_len;
+static int s_hle_tries;
+static uint32_t s_tick_timer, s_tick_flag;
+static uint64_t s_tick_since;
+static uint16_t s_tick_prev_t;
+static uint8_t s_tick_prev_f;
+static bool s_tick_valid, s_en_pending;
 static uint64_t s_hle_look;           /* next look for the native picture fill (master ticks) */
 
 /* ---- the guest's flash ---- */
@@ -224,6 +230,7 @@ static void present(void *u, uint32_t src, uint32_t len)
     int t18_hle_busy(void);
     if (s_lcd_src != src || s_lcd_len != len) frame_probe_reset();
     s_lcd_src = src; s_lcd_len = len;
+    { int t18_hle_en(void); if (t18_hle_en()) return; }
     if (s_probe && s_draw_mode >= 2) return;
     /* (2026-12-03, owner: the real On never shows half-drawn pictures) no picture in the middle of a full-screen redraw in
      * any mode; AUTHENTIC = every refresh otherwise, up to 60 a second like the real panel */
@@ -239,7 +246,8 @@ static void capture(uint32_t src, uint32_t len)
     if (o >= T18_SRAM_SIZE || T18_SRAM_SIZE - o < len) return;
     const uint16_t *g = (const uint16_t *)(t18_sram + o);
     uint32_t n = len / 2, r0 = 1, r1 = 0;           /* pixel range that may hold label numbers */
-    if (t18_raw_n) {
+    int t18_hle_en(void);
+    if (t18_raw_n && !t18_hle_en()) {
         uint64_t now = tg18_cycles(T);
         if (t18_raw_n != s_raw_seen) { s_raw_seen = t18_raw_n; s_raw_t = now; }
         if (now - s_raw_t > (uint64_t)T18G_HZ * 5) { t18_raw_n = 0; s_raw_seen = 0; memset(t18_raw_v, 0, sizeof t18_raw_v); }
@@ -302,7 +310,16 @@ static void frame_probe(void)
 }
 static void fill_done_cb(void)
 {
-    if (!T || !s_pic || !s_lcd_src || s_draw_mode >= 2) return;
+    int t18_hle_en(void);
+    if (!T || !s_pic || !s_lcd_src) return;
+    if (t18_hle_en()) {
+        s_en_pending = true;
+        if (!s_native_rate || tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
+            frame_probe_reset(); capture(s_lcd_src, s_lcd_len); s_en_pending = false;
+        }
+        return;
+    }
+    if (s_draw_mode >= 2) return;
     if (tg18_cycles(T) - s_pic_cyc < (uint64_t)T18G_HZ / (s_draw_mode == 0 ? 60u : 30u)) return;
     capture(s_lcd_src, s_lcd_len);
 }
@@ -381,7 +398,7 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     t18_hle_pc = 1u;                                  /* look for the picture fill again (another ROM) */
     t18_raw_pc = 1u; t18_raw_n = 0; memset(t18_raw_v, 0, sizeof t18_raw_v); s_raw_seen = 0; s_raw_look = 0; s_lcd_src = 0; s_pic_cyc = 0;
     tg18_set_cpu_k(T, 4);
-    s_hle_look = 0; s_pic_new = false; s_clock_set = false; s_written = false;
+    s_hle_look = 0; s_hle_tries = 0; s_tick_timer = 0; s_tick_valid = false; s_en_pending = false; s_pic_new = false; s_clock_set = false; s_written = false;
     return true;
 }
 
@@ -397,21 +414,68 @@ void t18g_close(void)
     free(s_snap); s_snap = NULL; s_snap_len = 0;
 }
 
-void t18g_reset(void) { if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
+void t18g_reset(void) { if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; s_hle_tries = 0; s_tick_timer = 0; s_tick_valid = false; s_en_pending = false; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
+
+/* Upstream 1.10.0: recognize the native home frame timer, never guess its address. */
+static void find_home_tick(void)
+{
+    static const uint16_t PAT[] = { 0x4b10, 0x881b, 0x2b00, 0xd018, 0x4a0f, 0x8812, 0x2a63, 0xd917, 0x2b64, 0xd906, 0x3b64,
+        0x041b, 0x0c1b, 0x4a0a, 0x8013, 0xd108, 0xe002, 0x2200, 0x4b07, 0x801a, 0x4a08, 0x7813, 0x2120, 0x430b, 0x7013 };
+    s_tick_timer = s_tick_flag = 0; s_tick_valid = false;
+    if (!t18_sram) return;
+    uint32_t hit = 0; int n = 0;
+    for (uint32_t o = 0; o + sizeof PAT + 0x40 <= T18_SRAM_SIZE; o += 2)
+        if (!t18_hole_n(o, sizeof PAT + 0x40) && !memcmp(t18_sram + o, PAT, sizeof PAT)) { hit = o; n++; }
+    if (n != 1) return;
+    const uint32_t lt = ((hit + 4) & ~3u) + 0x40, lf = ((hit + 0x28 + 4) & ~3u) + 0x20;
+    uint32_t t, f; memcpy(&t, t18_sram + lt, 4); memcpy(&f, t18_sram + lf, 4);
+    if (t - 0xF8000000u >= T18_SRAM_SIZE - 1 || f - 0xF8000000u >= T18_SRAM_SIZE || (t & 1)) return;
+    if (t18_hole_n(t - 0xF8000000u, 2) || t18_hole_n(f - 0xF8000000u, 1)) return;
+    s_tick_timer = t; s_tick_flag = f;
+}
+bool t18g_home_shortcut(bool armed)
+{
+    if (!T || !s_tick_timer) return false;
+    const uint32_t ot = s_tick_timer - 0xF8000000u, of = s_tick_flag - 0xF8000000u;
+    const uint16_t tm = (uint16_t)(t18_sram[ot] | t18_sram[ot + 1] << 8);
+    const uint8_t fl = t18_sram[of] & 0x20u;
+    const uint64_t now = tg18_cycles(T);
+    bool done = false;
+    if (s_tick_valid) {
+        if (fl && !s_tick_prev_f) s_tick_since = now;
+        if (armed && s_tick_prev_t == 0 && tm != 0 && !fl && s_tick_prev_f && now - s_tick_since >= (uint64_t)T18G_HZ * 4u / 10u) {
+            t18_sram[ot] = 0; t18_sram[ot + 1] = 0; t18_sram[of] |= 0x20u;
+            done = true;
+        }
+    }
+    s_tick_valid = true;
+    s_tick_prev_t = done ? 0 : tm; s_tick_prev_f = done ? 0x20u : fl;
+    if (done) s_tick_since = now;
+    return done;
+}
 
 void t18g_run_us(uint32_t us, int mask)
 {
     if (!T) return;
     extern uint32_t t18_hle_pc;
-    int t18_hle_find(void);
+    int t18_hle_find(void), t18_hle_en(void); void t18_hle_find_others(void);
     /* the firmware's picture fill runs natively once found (it copies it into its RAM after start-up) */
-    if (t18_hle_pc == 1u && tg18_cycles(T) >= s_hle_look) { s_hle_look = tg18_cycles(T) + T18G_HZ / 2; if (t18_hle_find()) ESP_LOGI(TAG, "T18: native picture fill at 0x%08lx", (unsigned long)t18_hle_pc); }
-    if (t18_raw_pc == 1u && tg18_cycles(T) >= s_raw_look) { s_raw_look = tg18_cycles(T) + T18G_HZ; raw_find(); }
+    if (t18_hle_pc == 1u && tg18_cycles(T) >= s_hle_look) { s_hle_look = tg18_cycles(T) + T18G_HZ / 2; if (t18_hle_find()) { ESP_LOGI(TAG, "T18: native picture fill at 0x%08lx", (unsigned long)t18_hle_pc); find_home_tick(); } else if (++s_hle_tries == 6 || s_hle_tries == 20) { t18_hle_find_others(); find_home_tick(); } }
+    if (!t18_hle_en() && t18_raw_pc == 1u && tg18_cycles(T) >= s_raw_look) { s_raw_look = tg18_cycles(T) + T18G_HZ; raw_find(); }
     tg18_set_buttons(T, mask);
     uint64_t i0 = s_draw_mode >= 2 && !s_probe ? tg18_cpu(T)->idle_cycles : 0;
     tg18_run_us(T, us);
     /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
-    if (s_probe && s_draw_mode >= 2) frame_probe();
+    if (t18_hle_en()) {
+        int t18_hle_busy(void);
+        if (s_lcd_src && s_pic && !t18_hle_busy()) {
+            const uint64_t age = tg18_cycles(T) - s_pic_cyc;
+            const uint64_t period = s_native_rate ? (uint64_t)T18G_HZ / s_native_rate : 0;
+            if ((s_en_pending && age >= period) || age >= (uint64_t)T18G_HZ * 3u) {
+                frame_probe_reset(); capture(s_lcd_src, s_lcd_len); s_en_pending = false;
+            }
+        }
+    } else if (s_probe && s_draw_mode >= 2) frame_probe();
     else if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
         && s_native_rate && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
         int t18_hle_busy(void);
@@ -437,6 +501,10 @@ bool t18g_take_picture(uint16_t *dst)
     return true;
 }
 void t18g_set_cpu_k(int k) { if (T) tg18_set_cpu_k(T, k); }
+/* R16: clock-only control, called exclusively from the T18 worker. */
+bool t18g_grow_time(int out[6]) { if (!T) return false; tg18_get_time(T, out); return true; }
+void t18g_grow_clock(int mult, bool awake) { if (T) { tg18_set_clock_mult(T, mult); tg18_set_keep_awake(T, awake); } }
+
 void t18g_set_time(int y, int mo, int d, int h, int mi, int s) { if (T) tg18_set_time(T, y, mo, d, h, mi, s); }
 bool t18g_clock_was_set(void) { bool r = s_clock_set; s_clock_set = false; return r; }
 bool t18g_flash_written(void) { bool r = s_written; s_written = false; return r; }

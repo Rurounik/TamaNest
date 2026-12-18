@@ -43,7 +43,37 @@ typedef struct {
   uint8_t ir_txbyte, ir_txbits, ir_rxstep, ir_rxbyte, ir_rxbits, ir_prev, ir_rxn, ir_txn;
   uint8_t ir_rxq[64], ir_txq[64];
 } V3S;
+/* R45: do not reserve a Classic CPU's full internal state while a
+ * different family is running. Request fast memory only for this core's
+ * active session; a PSRAM fallback retains the existing state ABI.
+ * No change to emulated RAM, EEPROM, instruction timings or save bytes. */
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+static EXT_RAM_BSS_ATTR V3S s_cold_state;
+static V3S *s_active_state = &s_cold_state;
+#define S (*s_active_state)
+static void r45_active_state_begin(void)
+{
+    if (s_active_state == &s_cold_state) {
+        V3S *p = heap_caps_malloc(sizeof(V3S), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (p) s_active_state = p;
+    }
+}
+void vintage_v3_release(void)
+{
+    if (s_active_state != &s_cold_state) {
+        heap_caps_free(s_active_state);
+        s_active_state = &s_cold_state;
+    }
+}
+#define R45_LCD_STORAGE EXT_RAM_BSS_ATTR
+#else
 static V3S S;
+static void r45_active_state_begin(void) {}
+void vintage_v3_release(void) {}
+#define R45_LCD_STORAGE
+#endif
 enum { PA, PB, PCP, PD };
 static const uint8_t PULLUP[4] = { 0, 0, 0, 6 };   /* mask option: PD pull-ups (bits 1, 2) */
 
@@ -453,7 +483,7 @@ static void tm_sync(void) { if (S.pend) { timers(S.pend); S.pend = 0; } tm_next(
  * return target to DF7F freezes direct callers (GAME/ITEM, POINT/FAMILY,
  * username setup). Never publish the column-by-column copy itself.
  * HALT also commits icon-only changes. State format is unchanged. */
-static uint8_t v3_present_ram[V3_DPRAM];
+static R45_LCD_STORAGE uint8_t v3_present_ram[V3_DPRAM];
 static int v3_present_mode;
 static void v3_latch_display(void){
   int mode;const uint8_t *v=vintage_v3_vram(&mode);
@@ -527,7 +557,7 @@ void vintage_v3_reset(void)
   cpu_port_in(PB, 4, 0);   /* the IR receiver (CON_V3_IR) holds PB bit 2 low */
   v3_latch_display();
 }
-void vintage_v3_init(const uint8_t *rom, uint32_t size) { g_rom = rom; g_rom_size = size; g_rom_mask = (size & (size - 1u)) ? 0u : size - 1u; memset(S.ee, 0, sizeof S.ee); vintage_v3_reset(); }
+void vintage_v3_init(const uint8_t *rom, uint32_t size) { r45_active_state_begin(); g_rom = rom; g_rom_size = size; g_rom_mask = (size & (size - 1u)) ? 0u : size - 1u; memset(S.ee, 0, sizeof S.ee); vintage_v3_reset(); }
 void vintage_v3_set_keys(uint32_t mask)
 {
   static const uint8_t K[3] = { 1, 2, 4 };

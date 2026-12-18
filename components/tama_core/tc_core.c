@@ -107,7 +107,13 @@ bool tc_run(Emu *e, uint64_t ziel)
 #ifdef TC_JIT
                 { uint32_t nx = periph_next(e); if (step > nx) step = nx; tc_halt_steps++; }
 #else
-                if (step > 1024) step = 1024;
+                if (tn4u_exact && tn4u_enabled && tn4u_bump_active &&
+                    e->dev.nfc_pn512 && !g_pn.tx && !g_pn.q_n) {
+                    uint64_t due=e->last_tick+periph_next(e);
+                    uint64_t delta=due>e->cycles?due-e->cycles:1;
+                    if(step>delta)step=delta;
+                    if(step>20000)step=20000;
+                } else if (step > 1024) step = 1024;
 #endif
                 if (!e->halt_hard && e->wake_at > e->cycles && e->wake_at - e->cycles < step) step = e->wake_at - e->cycles;
                 if (!step) step = 1;

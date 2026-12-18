@@ -1,3 +1,17 @@
+# Rurounik R45 (unofficial fork)
+
+Source-only release, derived from the R19/R20 fork and the private R45 code. See the root README for the current feature list, validation scope and build/update instructions.
+
+- 4U JP/EN app reconnection, 4U+ and Touch Spot, native BUMP.
+- EZTOOLS/EZGROW for compatible ROM revisions and Virtual Deka for supported colour models.
+- R45 reserve/heap checks and dynamic Classic workspaces; no save-format or ROM changes relative to private R44.
+- About screen and QR point here. Online/SD firmware updates and web installer are disabled until a fork-signed release is available.
+- Only source is distributed. Public build and physical smoke test remain to be done.
+
+---
+
+## Upstream history (preserved for attribution)
+
 # TamaNest 1.9.1
 
 - **Walking pet on the loading screen:** SETTINGS > SCREEN > LOADING has a third choice, PET: the game's pet walks

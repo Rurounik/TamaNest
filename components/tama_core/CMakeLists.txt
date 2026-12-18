@@ -1,6 +1,11 @@
 idf_component_register(
     SRCS
         "tc_all.c"
+        "tn4u/tn4u.c"
+        "tn4u/tn4u_radio.c"
+        "tn4u/tn4u_peer.c"
+        "tn4u/tn4u_idle.c"
+        "tn4u/tn4u_profile.c"
     INCLUDE_DIRS
         "."
     REQUIRES

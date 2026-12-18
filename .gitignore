@@ -13,8 +13,6 @@ sdkconfig.old
 
 # Never commit game ROMs or saves
 *.bin
-!web/firmware/*.bin
-!web/lcd154/firmware/*.bin
 *.sav
 
 # Signing keys
@@ -46,3 +44,36 @@ sdkconfig.lcd154
 *.pem
 *.key
 __pycache__/
+
+
+# R45 source-only release: keep device and third-party data off the repository.
+.vintage-port/
+/microSD/
+/chat_files/
+/saves/
+/roms/
+/classics/
+/dlc/
+/skins/
+/screenshots/
+/snaps/
+*.sav.*
+*.6502
+*.pet
+*.age
+*.min
+*.art
+*.bg1
+*.bg2
+*.hd
+*.hd2
+*.tc01
+*.mfi
+*.pcm
+*.pie
+*.log
+*.elf
+*.uf2
+*.rar
+wifi.txt
+wifi.tmp

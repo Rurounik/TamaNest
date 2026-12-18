@@ -1,6 +1,7 @@
 /* Peripherals based on tamaemu periph.c, without infrared/NFC/sound protocols and
  * without floating point. Time comes from counted cycles. */
 #include "tc.h"
+#include "tn4u/tn4u_core.h"
 #define CMU_BASE 0x301B00u
 #define IOB(a) e->ioram[(a) - e->dev.io_base]
 #define IR_BASE  0x300B10u
@@ -73,35 +74,143 @@ static void itc_scan(Emu *e);
  * acknowledged with its address, a read returns the register. Not saved with the session (the chip
  * powers up again). */
 #define IR_TRIG (IR_BASE + 5u)
-static struct { uint8_t reg[0x40], q[16], fifo_n, q_n, wr, tx; } g_pn;
+static struct { uint8_t reg[0x40], q[192], fifo_n, q_n, wr, tx;
+    uint8_t fifo[64], fifo_pos, real_fifo, field, mode; unsigned polls, activity; bool touched;
+} g_pn;
+static bool tn4u_enabled, tn4u_irq_owned, tn4u_exact, tn4u_bump_active;
+static uint64_t tn4u_adc_due;
+static uint32_t tn4u_skip_cycles;
+/* R37: owner-task-only, no heap or save-layout changes. A bounded PC histogram
+ * is sampled at existing peripheral ticks; it is not an instruction trace. */
+static struct { uint32_t pc[8], hits[8], samples, short_cycles, tick_host_sum; } tn4u_r37;
+static void tn4u_r37_reset(void) { memset(&tn4u_r37,0,sizeof tn4u_r37); }
+static void __attribute__((noinline)) tn4u_r37_sample(uint32_t pc,uint32_t host_tick) {
+    unsigned empty=8;
+    tn4u_r37.samples++; tn4u_r37.tick_host_sum+=host_tick;
+    for(unsigned i=0;i<8;i++) {
+        if(tn4u_r37.hits[i] && tn4u_r37.pc[i]==pc){tn4u_r37.hits[i]++;return;}
+        if(!tn4u_r37.hits[i])empty=i;
+    }
+    if(empty<8){tn4u_r37.pc[empty]=pc;tn4u_r37.hits[empty]=1;return;}
+    /* Misra-Gries: bounded memory, counts are lower bounds. */
+    for(unsigned i=0;i<8;i++)tn4u_r37.hits[i]--;
+}
+void tc_tn4u_bump_perf(uint32_t out[6]) {
+    unsigned best=0;
+    for(unsigned i=1;i<8;i++)if(tn4u_r37.hits[i]>tn4u_r37.hits[best])best=i;
+    out[0]=tn4u_r37.samples;out[1]=tn4u_r37.hits[best]?tn4u_r37.pc[best]:0;
+    out[2]=tn4u_r37.hits[best];out[3]=tn4u_r37.short_cycles;
+    out[4]=tn4u_r37.samples?tn4u_r37.tick_host_sum/tn4u_r37.samples:0;
+    tn4u_r37.hits[best]=0;best=0;
+    for(unsigned i=1;i<8;i++)if(tn4u_r37.hits[i]>tn4u_r37.hits[best])best=i;
+    out[5]=tn4u_r37.hits[best]?tn4u_r37.pc[best]:0;
+    tn4u_r37_reset();
+}
+void tc_tn4u_exact(bool exact) { tn4u_exact=exact; }
+void tc_tn4u_bump_end(void) { tn4u_bump_active=false; }
+uint32_t tc_tn4u_skipped(void) { return tn4u_skip_cycles; }
+static unsigned tn4u_native_mode;
+void tc_tn4u_select_mode(unsigned m) { tn4u_native_mode=m; if(m)g_pn.mode=(uint8_t)m; }
+static tn4u_radio pn_card;
+static tn4u_peer pn_peer;
+void tc_tn4u_begin(uint8_t *reply) { tn4u_radio_init(&pn_card,reply); }
+void tc_tn4u_detach(void) { tn4u_radio_init(&pn_card,NULL); tn4u_peer_init(&pn_peer,NULL,0); }
+void tc_tn4u_enable(bool enabled) { tn4u_enabled=enabled; if(!enabled) tn4u_irq_owned=false; }
+void tc_tn4u_end(void) { tn4u_exact=false; tn4u_bump_active=false; tn4u_adc_due=0; tn4u_skip_cycles=0; tn4u_native_mode=0; tc_tn4u_enable(false); tn4u_radio_clear(&pn_card); tn4u_radio_init(&pn_card,NULL); tn4u_peer_init(&pn_peer,NULL,0); memset(&g_pn,0,sizeof g_pn); }
+bool tc_tn4u_stage(const uint8_t *p,size_t n) { return tn4u_radio_stage(&pn_card,p,n); }
+void tc_tn4u_clear(void) { tn4u_radio_clear(&pn_card); tn4u_peer_init(&pn_peer,pn_peer.rx,pn_peer.rx_cap); }
+void tc_tn4u_peer_buffer(uint8_t *rx,size_t cap) { tn4u_peer_init(&pn_peer,rx,cap); }
+bool tc_tn4u_peer_stage(const uint8_t *p,size_t n) { return tn4u_peer_stage(&pn_peer,p,n); }
+bool tc_tn4u_peer_ack(void) { return pn_peer.ack; }
+bool tc_tn4u_peer_failed(void) { return pn_peer.failed; }
+const uint8_t *tc_tn4u_peer_done(size_t *n) { *n=pn_peer.rx_len; return pn_peer.done?pn_peer.rx:NULL; }
+unsigned tc_tn4u_activity(void) { return g_pn.activity; }
+unsigned tc_tn4u_poll(unsigned *mode) { *mode=g_pn.mode; return g_pn.polls; }
+bool tc_tn4u_card_active(void) { return pn_card.armed; }
+bool tc_tn4u_card_read(void) { return pn_card.full_read && !pn_card.awaiting_ack; }
+bool tc_tn4u_rf_open(void) { return (g_pn.reg[1]&0x10)==0 && (g_pn.reg[0x14]&3)==3; }
+/* The PN512 state is not serialized by the upstream emulator. A restored
+ * room save can already be waiting for the hardware RF-on IRQ. Reconstruct
+ * only the passive field detector, and only before the first guest UART access. */
+void tc_tn4u_resume_idle(Emu *e) {
+    if (!tn4u_enabled || g_pn.touched || g_pn.field || !e->dev.nfc_pn512 || !(IOB(0x3002A6)&0x10)) return;
+    g_pn.reg[1]=0x30; g_pn.reg[3]=0x82; g_pn.reg[0x14]=0x80; g_pn.reg[0x15]=0x40; g_pn.reg[0x37]=0x82;
+    g_pn.reg[0x11]=0x3f; g_pn.reg[0x1f]=0xeb;
+}
+bool tc_tn4u_field_ready(void) { return tn4u_enabled && !pn_card.armed && !pn_peer.armed && !g_pn.field && (g_pn.reg[1]&0x30)==0x30 && (g_pn.reg[3]&2); }
+/* R36b: wait for the guest to consume RF-on and arm RF-off. Never
+ * send the falling edge before the UART has drained or into a card/peer. */
+bool tc_tn4u_field_off_ready(void) {
+    return tn4u_enabled && tn4u_exact && tn4u_bump_active && g_pn.field &&
+           !pn_card.armed && !pn_peer.armed && !g_pn.tx && !g_pn.q_n &&
+           !tn4u_irq_owned && (g_pn.reg[3]&1) &&
+           (!(g_pn.reg[3]&2) || !(g_pn.reg[5]&2));
+}
+uint32_t tc_tn4u_bump_rf_state(void) {
+    return ((uint32_t)g_pn.reg[3]<<24)|((uint32_t)g_pn.reg[5]<<16)|
+           ((uint32_t)g_pn.q_n<<8)|(g_pn.tx?4u:0u)|(tn4u_irq_owned?2u:0u)|(g_pn.field?1u:0u);
+}
+static void pn_field_irq(Emu *e,uint8_t edge) {
+    g_pn.reg[5]|=edge;
+    if (g_pn.reg[3]&edge) { tn4u_irq_owned=true; IOB(0x3002A9)|=0x10; itc_scan(e); }
+}
+void tc_tn4u_field(Emu *e,bool on) {
+    if (!tn4u_enabled || !e || !e->dev.nfc_pn512 || g_pn.field==on) return;
+    g_pn.field=on; if(on && tn4u_exact) { tn4u_bump_active=true; tn4u_r37_reset(); } pn_field_irq(e,on?2:1);
+}
+static void pn_radio_send(void) {
+    uint8_t *r=g_pn.reg;
+    if (!tn4u_enabled || !g_pn.fifo_n || (r[1]&15)!=0x0c) return;
+    uint8_t cmd=g_pn.fifo[0];
+    /* 4U+ decomp: reader WUPA with TxAuto 40, app REQA with TxAuto CF.
+       Both modes use the native polling command as the advertising trigger. */
+    if (g_pn.fifo_n==1 && (cmd==0x26||cmd==0x52) && (r[0x14]&3)==3) {
+        if ((r[0x15]&0x8f)==0x8f && cmd==0x26) { if(!tn4u_native_mode)g_pn.mode=1; g_pn.polls++; }
+        else if ((r[0x15]&0x8f)==0x00 && (r[0x15]&0x40)) { if(!tn4u_native_mode)g_pn.mode=2; g_pn.polls++; }
+    }
+    bool reader=(r[0x14]&3)==3 && (r[0x15]&0xcf)==0x40;
+    bool card_speed=pn_card.armed && pn_card.iso && r[0x12]==0xa0 && r[0x13]==0xa0;
+    bool phone=(r[0x14]&3)==3 && ((r[0x15]&0xcf)==0xcf || (g_pn.mode==1 && pn_peer.armed && r[0x11]==0x7b));
+    if (!(reader || card_speed || phone || g_pn.field)) return;
+    uint8_t out[64]; size_t n=0;
+    if (pn_card.armed && g_pn.mode==2 && (reader || card_speed) && !g_pn.field)
+        n=tn4u_radio_exchange(&pn_card,g_pn.fifo,g_pn.fifo_n,out,sizeof out);
+    if (pn_peer.armed && g_pn.mode==1 && phone && !g_pn.field)
+        n=tn4u_peer_exchange(&pn_peer,g_pn.fifo,g_pn.fifo_n,out,sizeof out);
+    if (n) g_pn.activity++;
+    g_pn.fifo_n=(uint8_t)n; g_pn.fifo_pos=0; g_pn.real_fifo=1;
+    if (n) memcpy(g_pn.fifo,out,n);
+    r[6]=0; r[0x0c]&=(uint8_t)~7; r[4]|=n?0x60:0x41;
+}
 static const uint8_t pn_init[] = { 0x01, 0x20, 0x11, 0x3F, 0x14, 0x80, 0x15, 0x40, 0x18, 0x84, 0x19, 0x4D, 0x1F, 0xEB, 0x26, 0x48, 0x27, 0x88, 0x37, 0x82 };
 TC_SRAM static void pn_host_byte(Emu *e, uint8_t b)
 {
-    (void)e;
+    (void)e; g_pn.touched=true;
     uint8_t *r = g_pn.reg, a = g_pn.wr & 0x3F, v;
     if (!r[0x37]) for (unsigned i = 0; i < sizeof pn_init; i += 2) r[pn_init[i]] = pn_init[i + 1];   /* power up */
     if (g_pn.wr) {                                      /* register write, acknowledged with the address */
         g_pn.wr = 0; v = b;
         if (a == 0x01) {                                /* Command: everything finishes at once */
             uint8_t c = v & 0x0F;
-            if (c == 0x0F) { r[0x37] = 0; g_pn.fifo_n = 0; }               /* SoftReset: power-up values again */
+            if (c == 0x0F) { r[0x37] = 0; g_pn.fifo_n = 0; g_pn.fifo_pos=0; g_pn.real_fifo=0; tn4u_radio_reset_link(&pn_card); tn4u_peer_reset_link(&pn_peer); }               /* SoftReset: power-up values again */
             else r[1] = (uint8_t)((v & 0x30) | ((c == 0x0C || c == 0x08 || c == 0x0D) ? c : 0));
             if (c == 0x03) r[5] |= 0x04;                /* CalcCRC done */
             if (c == 0x04) r[4] |= 0x50;                /* Transmit: Tx, Idle */
         } else if (a == 0x04 || a == 0x05) { if (v & 0x80) r[a] |= v & 0x7F; else r[a] &= (uint8_t)~v; }
-        else if (a == 0x09) { if (g_pn.fifo_n < 64) g_pn.fifo_n++; }
-        else if (a == 0x0A) { if (v & 0x80) g_pn.fifo_n = 0; }
+        else if (a == 0x09) { if (g_pn.fifo_n < 64) g_pn.fifo[g_pn.fifo_n++]=v; g_pn.fifo_pos=0; g_pn.real_fifo=0; }
+        else if (a == 0x0A) { if (v & 0x80) { g_pn.fifo_n = 0; g_pn.fifo_pos=0; g_pn.real_fifo=0; } }
         else if (a == 0x0C) { if (v & 0x40) r[4] |= 0x01; if (v & 0x20) g_pn.fifo_n = 10; r[a] = v & 0x1F; }
+        else if (a == 0x0D) { r[a]=v; if (v&0x80) pn_radio_send(); }
         else if (a < 0x06 || a > 0x08) r[a] = v;
     } else if (b & 0x80) {                              /* register read */
         a = b & 0x3F; v = r[a];
-        if (a == 0x09) { v = (uint8_t)(0xF0 ^ g_pn.fifo_n); if (g_pn.fifo_n) g_pn.fifo_n--; }   /* FIFO: some ID bytes */
+        if (a == 0x09) { v = g_pn.real_fifo ? (g_pn.fifo_n ? g_pn.fifo[g_pn.fifo_pos++] : 0) : (uint8_t)(0xF0 ^ g_pn.fifo_n); if (g_pn.fifo_n) g_pn.fifo_n--; }   /* FIFO: some ID bytes */
         else if (a == 0x0A) v = g_pn.fifo_n;
-        else if (a == 0x07) v = 0x60;
-        else if (a == 0x08) v = ((r[1] & 0x0F) == 0x0C || (r[1] & 0x0F) == 0x08) ? 0x05 : 0x00;
+        else if (a == 0x07) v = (uint8_t)(0x60 | (g_pn.field ? 0x84 : 0));
+        else if (a == 0x08) v = (tn4u_enabled && pn_card.armed && pn_card.pps && g_pn.real_fifo && g_pn.fifo_n) ? 1 : (((r[1] & 0x0F) == 0x0C || (r[1] & 0x0F) == 0x08) ? 0x05 : 0x00);
         a = v;
-    } else { g_pn.wr = (uint8_t)(0x40 | b); return; }
-    if (g_pn.q_n < sizeof g_pn.q) g_pn.q[g_pn.q_n++] = a;
+    } else { g_pn.wr = (uint8_t)(0x40 | b); if(tn4u_enabled) g_pn.tx=1; return; }
+    if (g_pn.q_n < (tn4u_enabled ? sizeof g_pn.q : 16u)) g_pn.q[g_pn.q_n++] = a;
     g_pn.tx = 1;
 }
 TC_SRAM static void pn_tick(Emu *e)
@@ -244,7 +353,7 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
         return;
     }
     if (a >= 0x300280 && a <= 0x30028F) { e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
-    if (a == 0x3002A9) { e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
+    if (a == 0x3002A9) { if (v&0x10) tn4u_irq_owned=false; e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
     if (a == 0x301900) { if (v & 1) e->ioram[a - e->dev.io_base] &= (uint8_t)~1u; return; }
     if (a >= 0x301910 && a <= 0x30192B) g_tc_rtc_wr++;   /* 1.6.8: the game sets its clock (main.c puts the Paradise's time back) */
     if (a == 0x300544 && (v & 0x06)) {     /* battery measurement: immediate (value from g_tc_bat_adc) */
@@ -252,8 +361,9 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
         IOB(0x300540) = (uint8_t)g_tc_bat_adc; IOB(0x300541) = (uint8_t)(g_tc_bat_adc >> 8);
         IOB(0x300548) = (uint8_t)g_tc_bat_adc; IOB(0x300549) = (uint8_t)(g_tc_bat_adc >> 8);
         g_tc_bat_reads++;
-        IOB(0x300287) |= 2;
-        itc_scan(e);
+        if (tn4u_enabled && tn4u_exact && tn4u_bump_active && e->dev.nfc_pn512) {
+            tn4u_adc_due=e->cycles+2048;
+        } else { IOB(0x300287) |= 2; itc_scan(e); }
         return;
     }
     if (a >= 0x300780 && a <= 0x3007AF) {
@@ -288,6 +398,7 @@ uint8_t periph_read8(Emu *e, uint32_t a)
         if (e->dev.ir_gpio) v |= (uint8_t)(1u << e->dev.ir_gpio_rx_bit);  /* IR idles high */
         return v;
     }
+    if (tn4u_enabled && e->dev.nfc_pn512 && a==0x300392) { uint8_t v=IOB(a); return (uint8_t)((v&~0x10u)|((g_pn.reg[5]&g_pn.reg[3]&3)?0:0x10)); }
     if (a == IR_RXDATA) { uint8_t v = e->ioram[a - e->dev.io_base]; IOB(IR_STAT) &= (uint8_t)~0x01u; return v; }
 #ifdef TC_IRLINK
     if (a == IR_STAT && g_ir.on) { uint8_t st = e->ioram[a - e->dev.io_base]; return (uint8_t)(e->cycles >= g_ir.tx_ready_at ? st | 0x02u : st & ~0x02u); }
@@ -369,6 +480,7 @@ static void itc_scan(Emu *e)
         if (act & (1u << b_bit)) itc_consider(e, vec_b[x], lvl);
         if (act & (1u << a_bit)) itc_consider(e, vec_b[x] + 1u, lvl);
     }
+    if (tn4u_enabled && tn4u_irq_owned && e->dev.nfc_pn512 && (IOB(0x3002A6)&IOB(0x3002A9)&0x10)) { uint8_t lvl=IOB(0x3002A2)&7; itc_consider(e,88,lvl?lvl:1); }
     if (IOB(0x300277) & IOB(0x300287) & 4) { uint8_t lvl = (IOB(0x30026A) >> 4) & 7; itc_consider(e, 65, lvl ? lvl : 1); }
     if (IOB(0x300277) & IOB(0x300287) & 2) { uint8_t lvl = IOB(0x30026A) & 7; itc_consider(e, 64, lvl ? lvl : 1); }
     if (IOB(0x300277) & IOB(0x300287) & 0x08u) itc_consider(e, 68, 4);
@@ -523,6 +635,9 @@ void periph_rtc_ms(Emu *e)
 void periph_tick(Emu *e, uint32_t cycles)
 {
     rtc_tick(e, cycles);
+    if (e->dev.nfc_pn512 && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
+        tn4u_adc_due=0; IOB(0x300287)|=2;
+    }
 #ifdef TC_IRLINK
     if (g_ir.on) ir_tick(e);
 #endif
@@ -548,6 +663,10 @@ void periph_tick(Emu *e, uint32_t cycles)
 uint32_t periph_next(Emu *e)
 {
     uint64_t best = 0xFFFFFFFFu;
+    if (e->dev.nfc_pn512 && tn4u_adc_due) {
+        uint64_t d=tn4u_adc_due>e->last_tick?tn4u_adc_due-e->last_tick:1;
+        if(d<best)best=d;
+    }
     uint32_t hz = mclk(e);
     if ((IOB(0x301904) & 1) && (IOB(0x300277) & 4)
 #ifdef RTC_MS

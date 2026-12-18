@@ -457,19 +457,20 @@ static int hle2_pixel(Emu *e, const HleV2 *v, int which, uint32_t *res, uint32_t
         uint32_t L = v->list + (uint32_t)i * v->stride;
         c += v->per_layer;
         if (v->mlt) alr_set = (uint32_t)((int32_t)(int16_t)i * 20);   /* mlt.h r1,r4 (r4 = 0x14) */
-        uint32_t P = f_rd32(e, L);
+        const uint8_t *lr = f_ramp(e, L, v->stride);
+        uint32_t P = lr ? (uint32_t)lr[0] | ((uint32_t)lr[1] << 8) | ((uint32_t)lr[2] << 16) | ((uint32_t)lr[3] << 24) : f_rd32(e, L);
         if (P == 0) goto next;
         if (P - e->dev.io_base < e->dev.io_size) return 0;
         {
-            uint32_t f = f_rd16(e, L + v->o_flags);
+            uint32_t f = lr ? (uint32_t)lr[v->o_flags] | ((uint32_t)lr[v->o_flags+1] << 8) : f_rd16(e, L + v->o_flags);
             c += 8;
             if (which ? (f & 0x4000) : !(f & 0x4000)) goto next;
-            int32_t dy = (int16_t)(y - (int32_t)f_rd16(e, L + 6));
+            int32_t dy = (int16_t)(y - (int32_t)(lr ? (uint32_t)lr[6] | ((uint32_t)lr[7] << 8) : f_rd16(e, L + 6)));
             c += 8; if (dy < 0) goto next;
-            c += 5; if ((int32_t)f_rd8(e, L + 9) <= dy) goto next;
-            int32_t dx = (int16_t)(x - (int32_t)f_rd16(e, L + 4));
+            c += 5; if ((int32_t)(lr ? lr[9] : f_rd8(e, L + 9)) <= dy) goto next;
+            int32_t dx = (int16_t)(x - (int32_t)(lr ? (uint32_t)lr[4] | ((uint32_t)lr[5] << 8) : f_rd16(e, L + 4)));
             c += 8; if (dx < 0) goto next;
-            c += 5; if ((int32_t)f_rd8(e, L + 8) <= dx) goto next;
+            c += 5; if ((int32_t)(lr ? lr[8] : f_rd8(e, L + 8)) <= dx) goto next;
             if (which) {
                 c += 6;
                 if (f & 0x1000) {                             /* character-map layer: byte straight from the map */
@@ -691,6 +692,19 @@ L3a38:
     left -= 1; pc = 0x3a88; if (left <= 0) goto out;                   /* jp 0x3a88 */
     goto L3a88;
 L3a74:
+    if (left >= 11 && R[4] == R[6] && R[6] <= 255u &&
+        R[8] == e->dev.lcd_data_addr && e->lcd.cmd == 0x2C &&
+        e->lcd.pix_n == 0 && (e->lcd.colmod & 0x0Fu) == 5u) {
+        const uint8_t *a = f_ramp(e, v1->tab_a, 256), *b = f_ramp(e, v1->tab_b, 256);
+        if (a && b) {
+            const uint8_t hi = a[R[6]], lo = b[R[6]];
+            R[5] = v1->tab_b; (void)ADDF(R[6], R[5]); R[4] = lo;
+            r15_lcd_565(e, hi, lo);
+            left -= 11; pc = 0x3a8a;
+            if (left <= 0) goto out;
+            goto R15_3a8a;
+        }
+    }
     R[5] = v1->tab_a;                            HI(0x3a74, 0x3a78);   /* xld.w r5,0xbf4 */
     R[4] = ADDF(R[4], R[5]);                     HI(0x3a78, 0x3a7a);   /* add r4,r5 */
     R[4] = hd_rd8(e, R[4]);                      HI(0x3a7a, 0x3a7c);   /* ld.ub r4,[r4] */
@@ -701,6 +715,7 @@ L3a74:
     R[4] = hd_rd8(e, R[4]);                      HI(0x3a86, 0x3a88);   /* ld.ub r4,[r4] */
 L3a88:
     f_wr8(e, R[8], R[4]);                        HI(0x3a88, 0x3a8a);   /* ld.b [r8],r4  (LCD) */
+R15_3a8a:
     R[4] = R[7];                                 HI(0x3a8a, 0x3a8c);   /* ld.w r4,r7 */
     R[4] = ADDF(R[4], 1);                        HI(0x3a8c, 0x3a8e);   /* add r4,0x1 */
     R[7] = R[4] & 0xFFFFu;                       HI(0x3a8e, 0x3a90);   /* ld.uh r7,r4 */
@@ -1027,6 +1042,28 @@ L700:                                                                /* resume p
 
     /* ---- simple send: r6 = index (to r8), tables r13 (buffer), r12/r11/r9 (R, G, B), r7 = LCD data ---- */
 L686:
+    if (left >= 19 && R[4] == R[6] && R[6] < R[8] && R[8] <= 0xFFFFu &&
+        R[7] == e->dev.lcd_data_addr && e->lcd.cmd == 0x2C &&
+        e->lcd.pix_n == 0 && (e->lcd.colmod & 0x0Fu) != 5u &&
+        R[12] <= UINT32_MAX-255u && R[11] <= UINT32_MAX-255u && R[9] <= UINT32_MAX-255u &&
+        R[13] <= UINT32_MAX-R[8]) {
+        const uint8_t *pr = f_ramp(e, R[12], 256), *pg = f_ramp(e, R[11], 256), *pb = f_ramp(e, R[9], 256);
+        uint32_t n = (uint32_t)(left / 19);
+        if (n > R[8]-R[6]) n = R[8]-R[6];
+        if (n > 256u) n = 256u; /* bound f_ramp, even on unexpected register data */
+        const uint8_t *src = f_ramp(e, R[13]+R[6], n);
+        if (pr && pg && pb && src && n) {
+            for (uint32_t j = 0; j < n; ++j) {
+                const uint32_t ix = src[j];
+                R[5] = R[9] + ix;
+                r14_lcd_rgb(e, pr[ix], pg[ix], pb[ix]);
+                ++R[6]; R[4] = R[6]; CMPF(R[6], R[8]);
+                left -= 19;
+            }
+            pc = (R[6] < R[8] ? 0x686u : 0x6acu) + B;
+            if (left <= 0 || R[6] >= R[8]) goto out;
+        }
+    }
     R[4] = ADDF(R[4], R[13]);                    HI(0x686, 0x688);   /* add r4,r13 */
     R[5] = f_rd8(e, R[4]);                       HI(0x688, 0x68a);   /* ld.ub r5,[r4] */
     R[4] = R[5];                                 HI(0x68a, 0x68c);   /* ld.w r4,r5 */
@@ -1129,6 +1166,28 @@ L85c:
     /* ---- 4U+ send: r6 = index (to r8), buffer 0x1810, r9 = palette flag, r13/r12/r11 = R/G/B tables
      *      (+0x100 for the second palette), r7 = LCD data ---- */
 U750:
+    if (e->dev.nfc_pn512 && e->lcd.cmd == 0x2C && e->lcd.pix_n == 0 &&
+        (e->lcd.colmod & 0x0Fu) != 5u && R[7] == e->dev.lcd_data_addr && R[4] == R[6] &&
+        R[6] < R[8] && R[8] <= 0xFFFFu) {
+        const int32_t cost = R[9] == 1u ? 25 : 27;
+        const uint32_t po = R[9] == 1u ? 0u : 0x100u;
+        const uint8_t *pr = f_ramp(e, R[13] + po, 256), *pg = f_ramp(e, R[12] + po, 256), *pb = f_ramp(e, R[11] + po, 256);
+        uint32_t n = (uint32_t)(left / cost);
+        if (n > R[8] - R[6]) n = R[8] - R[6];
+        if (n > 256u) n = 256u;
+        const uint8_t *src = n ? f_ramp(e, BUF + R[6], n) : NULL;
+        if (pr && pg && pb && src && n && R[13] <= UINT32_MAX - po - 255u && R[12] <= UINT32_MAX - po - 255u && R[11] <= UINT32_MAX - po - 255u) {
+            for (uint32_t i = 0; i < n; ++i) {
+                R[5] = src[i];
+                r14_lcd_rgb(e, pr[R[5]], pg[R[5]], pb[R[5]]);
+                ++R[6]; R[4] = R[6];
+                CMPF(R[6], R[8]);
+                left -= cost;
+            }
+            pc = (R[6] < R[8] ? 0x750u : 0x79cu) + B;
+            if (left <= 0 || R[6] >= R[8]) goto out;
+        }
+    }
     R[5] = BUF;                                  HI(0x750, 0x754);   /* xld.w r5,0x1810 */
     R[4] = ADDF(R[4], R[5]);                     HI(0x754, 0x756);   /* add r4,r5 */
     R[5] = f_rd8(e, R[4]);                       HI(0x756, 0x758);   /* ld.ub r5,[r4] */
@@ -1403,22 +1462,29 @@ int tc_hle_pet(Emu *e, uint8_t *mask, int *box, int *total)
     }
     memset(mask, 0, 128 * 128);
     int vis = 0, x0 = 128, y0 = 128, x1 = -1, y1 = -1;
+    uint8_t up[64];
     for (int k = 0; k < m; k++) {
         const PetLy *l = &ly[k];
         if (!pet_slot(kind, l->pal) || (v1 && (l->f & 0x40))) continue;
         if (l->w < 30 || l->h < 30) continue;                  /* pets come in 30x36 / 32x32 / 40x32 cells; an iD L paint palette
                                                                    used slot 96 while the pet painted (2026-12-14) */
+        int nu = 0;
+        for (int j = k + 1; j < m; j++) {
+            const PetLy *o = &ly[j];
+            if (pet_slot(kind, o->pal)) continue;
+            if (v && ((o->f ^ l->f) & 0x4000)) continue;
+            if (v1 && (o->f & 0x40)) continue;
+            if (o->x >= l->x + l->w || o->x + o->w <= l->x || o->y >= l->y + l->h || o->y + o->h <= l->y) continue;
+            up[nu++] = (uint8_t)j;
+        }
         for (int32_t dy = 0; dy < l->h; dy++) for (int32_t dx = 0; dx < l->w; dx++) {
             int32_t X = l->x + dx, Y = l->y + dy;
             if (X < 0 || Y < 0 || X >= 128 || Y >= 128) continue;
             if (!pet_px(e, kind, v, l, (uint32_t)dx, (uint32_t)dy)) continue;
             if (mask[Y * 128 + X] == 1) continue;              /* already a visible pet pixel (overlays) */
             int cov = 0;
-            for (int j = k + 1; j < m && !cov; j++) {          /* layers above */
-                const PetLy *o = &ly[j];
-                if (pet_slot(kind, o->pal)) continue;
-                if (v && ((o->f ^ l->f) & 0x4000)) continue;
-                if (v1 && (o->f & 0x40)) continue;
+            for (int u = 0; u < nu && !cov; u++) {
+                const PetLy *o = &ly[up[u]];
                 int32_t ox = X - o->x, oy = Y - o->y;
                 if (ox < 0 || oy < 0 || ox >= o->w || oy >= o->h) continue;
                 if (pet_px(e, kind, v, o, (uint32_t)ox, (uint32_t)oy)) cov = 1;

@@ -1,4 +1,5 @@
 #include "devil_bridge.h"
+#include "devil_eztools.h"
 #include "tnx_r38_checkpoint.hpp"
 #include "tnx_r39_visual.hpp"
 #include "tnx_r48_audio.hpp"
@@ -64,6 +65,7 @@ extern "C" void devil_set_midi(devil_session *d,devil_midi_cb cb){
     d->midi=cb;d->audio.invalidate();publish_midi(d);
 }
 extern "C" uint8_t devil_pitch(const devil_session *d){return d->live.tone.enabled()?d->live.tone.pitch():0;}
+extern "C" bool devil_eztools(devil_session *d,unsigned cmd){return d && tnx9::devil_ez_apply(d->live,cmd);}
 extern "C" bool devil_fault(const devil_session *d){return d->live.fault||d->live.reader.fault();}
 extern "C" unsigned devil_pc(const devil_session *d){return d->live.fault?d->live.fault_pc:d->live.pc;}
 extern "C" unsigned devil_opcode(const devil_session *d){return d->live.fault_opcode;}

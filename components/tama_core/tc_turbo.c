@@ -98,7 +98,7 @@ __attribute__((noinline)) static void nb_why(uint32_t f, uint32_t n, int side, i
 /* (2026-12-06, player report: P's catch game sometimes at 16 % speed for ~10 s) a rejected loop stayed rejected until four
  * other loops had been rejected after it, so a waiting loop that once changed something while the ball moved was never
  * skipped again. Rejections now expire after NB_REJ_CYC guest cycles (~1 s) and the loop is probed again. */
-#define NB_REJ_CYC 20000000ull
+#define NB_REJ_CYC ((tn4u_exact && tn4u_enabled && tn4u_bump_active && !g_pn.field) ? 1000000ull : 20000000ull)
 static uint32_t nb_rej[4]; static uint32_t nb_rej_k; static uint64_t nb_rej_t[4];
 #define NB_REJ1(k, f) (nb_rej[k] == (f) && CYC() - nb_rej_t[k] < NB_REJ_CYC)
 #define NB_REJECTED(f) (NB_REJ1(0, f) || NB_REJ1(1, f) || NB_REJ1(2, f) || NB_REJ1(3, f))
@@ -175,6 +175,69 @@ static inline int nbt_f(int v, uint32_t h0) { tc_prof.nb_cyc += esp_cpu_get_cycl
         else if (ext_n == 1) target = iaddr + ((SEXT(ext0, 13) << 9) | (u8 << 1)); \
         else                 target = iaddr + (((ext0 & 0x1ff8) << 19) | (ext1 << 9) | (u8 << 1)); } while (0)
 
+/* R37: short arithmetic loops with no I/O, stack or RAM access.
+ * Called only at a taken, non-delayed branch. Leave the final (not-taken)
+ * iteration to the interpreter, and never skip across its next event. */
+static __attribute__((noinline)) uint64_t tn4u_r37_short_loop(Emu *e,const uint16_t *q,
+        uint32_t span,uint32_t hw,uint32_t budget,uint32_t flags)
+{
+    unsigned c=(hw>>9)&15, d, lim, cost=span/2+1;
+    uint32_t v, end, n=0;
+    if(span<2 || span>6 || (span&1u) || (hw&0x100u) || (hw&255u)!=(256u-span/2))return 0;
+    if(span==2 && (q[0]&0xfff0u)==0x6410u && c==13) {
+        d=q[0]&15;v=r[d];
+        if(v<=1 || v>=0x80000000u)return 0;
+        n=v-1;if(n>budget/cost)n=budget/cost;
+        if(n){r[d]=v-n;(void)op_sub(r[d]+1,1,&flags);}
+    } else if(span==4 || (span==6 && q[0]==0)) {
+        unsigned i=span==6?1:0;
+        if((q[i]&0xfff0u)!=0x6010u || (q[i+1]&0xff00u)!=0x2a00u ||
+           (q[i]&15)!=(q[i+1]&15))return 0;
+        d=q[i]&15;lim=(q[i+1]>>4)&15;v=r[d];end=r[lim];
+        if(d==lim || v>end || end>=0x80000000u)return 0;
+        if(c==7 || c==11)n=end-v;
+        else if(c==6 || c==10 || c==13){if(v<end)n=end-v-1;}
+        else return 0;
+        if(n>budget/cost)n=budget/cost;
+        if(n){r[d]=v+n;(void)op_sub(r[d],end,&flags);}
+    }
+    return n?((uint64_t)flags<<32)|n*cost:0;
+}
+static __attribute__((noinline)) uint64_t tn4u_delay_skip(Emu *e, const uint16_t *q,
+        uint32_t iaddr, uint32_t target, uint32_t hw, int32_t left,
+        uint64_t cyc, uint64_t ziel, uint32_t flags)
+{
+    uint32_t budget=(uint32_t)(left-1);
+    if (!g_pn.tx && !(g_pn.q_n && IOB(IR_TRIG) && !(IOB(IR_STAT)&1)) && !(IOB(0x300286)&IOB(0x300276)&0x38)) {
+        uint64_t due=e->last_tick+periph_next(e);
+        if(due>ziel)due=ziel;
+        if(due>cyc && due-cyc>budget+1)budget=(uint32_t)(due-cyc-1);
+    }
+    if (iaddr-target==6 && q[0]==0 && (q[1]&0xfff0)==0x6010 &&
+        (q[2]&0xff00)==0x2a00 && (q[1]&15)==(q[2]&15) &&
+        (((hw>>9)&15)==11 || ((hw>>9)&15)==10 || ((hw>>9)&15)==7)) {
+        unsigned d=q[1]&15, lim=(q[2]>>4)&15, c=(hw>>9)&15;
+        uint32_t v=r[d], end=r[lim];
+        if(d!=lim && v<=end && end<0x80000000u) {
+            uint32_t n=end-v;
+            if(c==10 && n)n--;
+            uint32_t k=budget/4;
+            if(n>k)n=k;
+            if(n){r[d]=v+n; (void)op_sub(r[d],r[lim],&flags);return ((uint64_t)flags<<32)|n*4;}
+        }
+    } else if(((iaddr==0x0252cf82 && target==0x0252cf68 && q[8]==0xc100 && q[9]==0x6f44 &&
+        !(e->a0ram[0x4038]|e->a0ram[0x4039]|e->a0ram[0x403a]|e->a0ram[0x403b])) ||
+        (iaddr==0x024f4dd2 && target==0x024f4db8 && mem_read32(e,e->dev.ttbr_reset)==0x024c680au && q[8]==0xc102 && q[9]==0x6c84 &&
+        !(e->a0ram[0x408c]|e->a0ram[0x408d]|e->a0ram[0x408e]|e->a0ram[0x408f]))) &&
+        q[0]==0x6015 && q[1]==0x2a95 && q[2]==0x1606 &&
+        q[10]==0xc004 && q[11]==0x3044 && q[12]==0x6804 && q[13]==0x18f3 &&
+        r[4]==0 && r[5]<=r[9] && r[9]==99999u) {
+        uint32_t n=r[9]-r[5], k=budget/9;
+        if(n>k)n=k;
+        if(n){r[5]+=n;return ((uint64_t)flags<<32)|n*9;}
+    }
+    return 0;
+}
 void IRAM_ATTR tc_turbo(Emu *e, uint64_t ziel)
 {
     static const void *const T[256] = {
@@ -251,7 +314,10 @@ L_slow:
             if ((++tc_prof.tick & 7) == 0 && tc_pc_hook) tc_pc_hook(pc);   /* profiler sample every ~2048 cycles */
             {   uint32_t _h0 = esp_cpu_get_cycle_count();
                 periph_tick(e, (uint32_t)(cyc - e->last_tick));
-                tc_prof.tick_host_cyc += esp_cpu_get_cycle_count() - _h0;
+                uint32_t r37_tick_host=esp_cpu_get_cycle_count()-_h0;
+                tc_prof.tick_host_cyc += r37_tick_host;
+                if (__builtin_expect(tn4u_exact && tn4u_enabled && tn4u_bump_active,0) && !(tc_prof.tick & 7u))
+                    tn4u_r37_sample(pc,r37_tick_host);
                 DG_PC(pc, _h0 - tc_dg_h); tc_dg_h = esp_cpu_get_cycle_count();   }
             e->last_tick = cyc;
             SYNC_IN();
@@ -345,7 +411,27 @@ L_c0misc: {
     /* ---- class 0: branches and calls (op1 4..15). In a delay slot a branch is ignored. ---- */
 L_jc: {
         TARGET(); if (ins) NEXT();
-        if (cond_ok((hw >> 9) & 0xF, fl)) { pc = target; IDLE_JUMP(iaddr, target); HLE_DRAW(); }
+        if (cond_ok((hw >> 9) & 0xF, fl)) {
+            pc=target;
+            uint32_t skipped=0;
+            if (__builtin_expect(tn4u_exact && tn4u_enabled && (tn4u_native_mode || tn4u_bump_active),0) &&
+                KW==1 && left>9 && !e->pending_irq && !chk && target>=fwlo && iaddr>=target &&
+                fwlen>=2 && iaddr-fwlo<fwlen-1 && (iaddr-target==6 || iaddr==0x0252cf82 || iaddr==0x024f4dd2)) {
+                uint64_t res=tn4u_delay_skip(e,(const uint16_t *)(fwp+(target-fwlo)),iaddr,target,hw,left,CYC(),ziel,fl);
+                skipped=(uint32_t)res;if(skipped)fl=(uint32_t)(res>>32);
+            }
+            if (!skipped && __builtin_expect(tn4u_exact && tn4u_enabled && tn4u_bump_active && !g_pn.field,0) &&
+                KW==1 && left>3 && !e->pending_irq && !chk && !slot && !ext_n &&
+                !g_pn.tx && !g_pn.q_n && !pn_card.armed && !pn_peer.armed &&
+                !e->flash_busy && !e->flash_autoselect && target>=fwlo && iaddr>=target &&
+                fwlen>=2 && iaddr-fwlo<fwlen-1 && iaddr-target>=2 && iaddr-target<=6) {
+                uint64_t res=tn4u_r37_short_loop(e,(const uint16_t *)(fwp+(target-fwlo)),iaddr-target,hw,(uint32_t)(left-1),fl);
+                skipped=(uint32_t)res;if(skipped){fl=(uint32_t)(res>>32);tn4u_r37.short_cycles+=skipped;}
+            }
+            if(skipped){left-=(int32_t)skipped;tn4u_skip_cycles+=skipped;tc_prof.idle_cyc+=skipped;}
+            else { IDLE_JUMP(iaddr,target); }
+            HLE_DRAW();
+        }
         NEXT();
     }
 L_jcd: {

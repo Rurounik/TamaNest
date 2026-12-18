@@ -43,7 +43,37 @@ typedef struct {
   uint8_t ir_txbyte, ir_txbits, ir_rxstep, ir_rxbyte, ir_rxbits, ir_prev, ir_rxn, ir_txn;
   uint8_t ir_rxq[64], ir_txq[64];
 } V3S;
+/* R45: do not reserve a Classic CPU's full internal state while a
+ * different family is running. Request fast memory only for this core's
+ * active session; a PSRAM fallback retains the existing state ABI.
+ * No change to emulated RAM, EEPROM, instruction timings or save bytes. */
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+static EXT_RAM_BSS_ATTR V3S s_cold_state;
+static V3S *s_active_state = &s_cold_state;
+#define S (*s_active_state)
+static void r45_active_state_begin(void)
+{
+    if (s_active_state == &s_cold_state) {
+        V3S *p = heap_caps_malloc(sizeof(V3S), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (p) s_active_state = p;
+    }
+}
+void vintage_ura_release(void)
+{
+    if (s_active_state != &s_cold_state) {
+        heap_caps_free(s_active_state);
+        s_active_state = &s_cold_state;
+    }
+}
+#define R45_LCD_STORAGE EXT_RAM_BSS_ATTR
+#else
 static V3S S;
+static void r45_active_state_begin(void) {}
+void vintage_ura_release(void) {}
+#define R45_LCD_STORAGE
+#endif
 enum { PA, PB, PCP, PD };
 static const uint8_t PULLUP[4] = { 0, 0, 8, 0 };   /* mask option: PD pull-ups (bits 1, 2) */
 
@@ -465,7 +495,8 @@ static void tm_sync(void) { if (S.pend) { timers(S.pend); S.pend = 0; } tm_next(
  * batching keep the physical renderer isolated from live guest memory. */
 #define URA_VIDEO_SETTLE ((uint64_t)URA_CLOCK * URA_TICKS * 3u / 1000u)
 #define URA_VIDEO_LIMIT  ((uint64_t)URA_CLOCK * URA_TICKS * 18u / 1000u)
-static uint8_t ura_present_ram[URA_DPRAM], ura_candidate_ram[URA_DPRAM];
+static R45_LCD_STORAGE uint8_t ura_present_ram[URA_DPRAM];
+static R45_LCD_STORAGE uint8_t ura_candidate_ram[URA_DPRAM];
 static int ura_present_mode, ura_candidate_mode, ura_video_pending;
 static uint64_t ura_video_age, ura_video_quiet;
 static void ura_latch_reset(void){
@@ -559,7 +590,7 @@ void vintage_ura_reset(void)
   tm_next(); g_debt = 0; ura_latch_reset();
   cpu_port_in(PB, 4, 0);   /* the IR receiver (CON_V3_IR) holds PB bit 2 low */
 }
-void vintage_ura_init(const uint8_t *rom, uint32_t size) { g_rom = rom; g_rom_size = size; g_rom_mask = (size & (size - 1u)) ? 0u : size - 1u; memset(S.ee, 0, sizeof S.ee); vintage_ura_reset(); }
+void vintage_ura_init(const uint8_t *rom, uint32_t size) { r45_active_state_begin(); g_rom = rom; g_rom_size = size; g_rom_mask = (size & (size - 1u)) ? 0u : size - 1u; memset(S.ee, 0, sizeof S.ee); vintage_ura_reset(); }
 void vintage_ura_set_keys(uint32_t mask)
 {
   static const uint8_t K[3] = { 1, 2, 4 };

@@ -11,6 +11,7 @@
 #include "classic_dm_link.h"
 #include "classic_idle_panel.h"
 #include "classic_audio.h"
+#include "classic_eztools.h"
 #ifndef CLASSIC_HOST_TEST
 #include "esp_random.h"
 #endif
@@ -38,16 +39,19 @@ static const struct {const char *name,*slug,*rom;uint32_t crc;bool alt,tap;uint3
 };
 #define CL_COUNT ((int)(sizeof cl_games/sizeof cl_games[0]))
 #define CL_BASE "/sdcard/classics/"
+#include "classic_pet_ui.inc"
 #include "classic_power.h"
 static portMUX_TYPE cl_mux=portMUX_INITIALIZER_UNLOCKED;
 typedef struct {ep_cpu snapshot;ep_state verify;} cl_ui_scratch;
 typedef struct {
     ep_cpu cpu; ep_state snap; cl_ui_scratch *ui; cl_video_latch video;
     uint8_t santa_vram[160], santa_lcd_mode; bool santa_frame_ready;
-    uint8_t *rom,*art,*hd; uint16_t *alt_bg; unsigned bg_mode; uint16_t *yas_buttons; uint8_t yas_pressed,yas_last_pressed; uint16_t *bg_cache,*icon_cache,*dot_cache; bool cache_wall,cache_valid; unsigned cache_pal;
+    uint8_t *rom,*art,*hd; uint16_t *alt_bg,*third_bg; unsigned bg_mode; uint16_t *yas_buttons; uint8_t yas_pressed,yas_last_pressed; uint16_t *bg_cache,*icon_cache,*dot_cache; bool cache_wall,cache_valid; unsigned cache_pal;
     uint8_t keys,physical; bool input_paused;volatile bool input_alive; bool fault,motion_pending,motion_cancel; cl_motion motion; unsigned motion_delivered;
     uint32_t seq,rom_crc,sound_seq,rom_size;
     cl_dm_link *dm; bool dm_request,dm_busy;
+    const cl_ez_profile *ez_profile; uint8_t ez_request,ez_result;
+    uint8_t ez_morino_interval; int64_t ez_morino_deadline;
     int slot,game;
     uint64_t start_ticks;
     uint32_t max_cpu_us,max_lag_us,loops,frame_count,max_draw_us,draw_rects,draw_pixels,frame_skips;
@@ -143,23 +147,29 @@ static bool cl_asset(const char *slug,const char *ext,const char *magic,void *da
 static void *cl_optional_art(const char *slug,const char *ext,const char *magic,unsigned n){
     void *p=heap_caps_malloc(n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(p&&!cl_asset(slug,ext,magic,p,n)){free(p);p=NULL;}return p;
 }
-/* BG09: only Digimon use per-ROM artwork. Original TCA1 and icon mask stay intact. */
-enum {CL_BG_OFF, CL_BG_CLASSIC, CL_BG_NEW, CL_BG_MODE_COUNT};
+/* Per-ROM backgrounds for Digimon, Santaclautchi and TamaOtch. Original TCA1 and icon masks stay intact. */
+enum {CL_BG_OFF, CL_BG_CLASSIC, CL_BG_NEW, CL_BG_THIRD};
+static unsigned cl_bg_count(const cl_session *g){return g->alt_bg?(g->third_bg?4:3):2;}
 static const char *const cl_bg_names[]={"OFF","CLASSIC","NEW"};
 static const char *const cl_santa_bg_names[]={"OFF","CLEAN","TEXTURED"};
-static unsigned cl_bg_valid(int32_t mode,bool has_new){
-    if(mode==CL_BG_OFF)return CL_BG_OFF;
-    if(mode==CL_BG_NEW&&has_new)return CL_BG_NEW;
+static const char *const cl_tamaotch_bg_names[]={"OFF","BG1","BG2","BG3"};
+static const char *const *cl_bg_labels(const cl_session *g){
+    if(g->game==CL_SANTA_GAME)return cl_santa_bg_names;
+    if(!strcmp(cl_games[g->game].slug,"tamaotch"))return cl_tamaotch_bg_names;
+    return cl_bg_names;
+}
+static unsigned cl_bg_valid(int32_t mode,const cl_session *g){
+    if(mode>=0&&(unsigned)mode<cl_bg_count(g))return (unsigned)mode;
     return CL_BG_CLASSIC;
 }
-static void cl_bg_key(const cl_session *g,char key[16]){snprintf(key,16,"cbg%s",cl_games[g->game].slug);}
+static void cl_bg_key(const cl_session *g,char key[16]){snprintf(key,16,"%s%s",!strcmp(cl_games[g->game].slug,"tamaotch")?"cbg3":"cbg",cl_games[g->game].slug);}
 static unsigned cl_bg_load(const cl_session *g,bool wallpaper){
     char key[16];cl_bg_key(g,key);int32_t mode=wallpaper?CL_BG_CLASSIC:CL_BG_OFF;nvs_handle_t nvs;
     if(nvs_open("settings",NVS_READONLY,&nvs)==ESP_OK){int32_t saved;if(nvs_get_i32(nvs,key,&saved)==ESP_OK)mode=saved;nvs_close(nvs);}
-    return cl_bg_valid(mode,g->alt_bg!=NULL);
+    return cl_bg_valid(mode,g);
 }
 static bool cl_bg_save(const cl_session *g,unsigned mode){
-    if(mode>=CL_BG_MODE_COUNT||(mode==CL_BG_NEW&&!g->alt_bg))return false;
+    if(mode>=cl_bg_count(g))return false;
     char key[16];cl_bg_key(g,key);nvs_handle_t nvs;
     if(nvs_open("settings",NVS_READWRITE,&nvs)!=ESP_OK)return false;
     bool ok=nvs_set_i32(nvs,key,(int32_t)mode)==ESP_OK;
@@ -167,13 +177,14 @@ static bool cl_bg_save(const cl_session *g,unsigned mode){
     nvs_close(nvs);return ok;
 }
 static const uint16_t *cl_bg_pixels(const cl_session *g){
+    if(g->bg_mode==CL_BG_THIRD&&g->third_bg)return g->third_bg;
     return g->bg_mode==CL_BG_NEW&&g->alt_bg?g->alt_bg:(const uint16_t *)g->art;
 }
 static void cl_bg_apply(cl_session *g,unsigned mode,bool *wallpaper){
-    g->bg_mode=cl_bg_valid((int32_t)mode,g->alt_bg!=NULL);
+    g->bg_mode=cl_bg_valid((int32_t)mode,g);
     *wallpaper=g->bg_mode!=CL_BG_OFF;
     g->cache_valid=false;
-    ESP_LOGI(TAG,"[CLASSIC_R3k_DigimonBG09] %s bg=%s new=%d",cl_games[g->game].slug,cl_bg_names[g->bg_mode],g->alt_bg!=NULL);
+    ESP_LOGI(TAG,"[CLASSIC_R3k_DigimonBG09] %s bg=%s new=%d",cl_games[g->game].slug,cl_bg_labels(g)[g->bg_mode],g->alt_bg!=NULL);
 }
 /* UI-owned scratch; CPU publishes the state under cl_mux. Never advance the guest here. */
 static bool cl_santa_ready(cl_session *g){
@@ -310,7 +321,31 @@ static void cl_emu_task(void *arg){
         const bool dm_fast=cl_dm44_on(true)&&!s_pet_asleep&&!s_vlcd_direct&&!(g->dm&&g->dm->active)&&(!cl_games[g->game].digimon||!cl_dm_waiting(&c->s));
         uint64_t lag_ticks=wanted>c->s.ticks?wanted-c->s.ticks:0;
         uint64_t target=c->s.ticks+ep_profile_wall_ticks(cl_dm44_slice(dm_fast,lag_ticks,ep_profile_wall_ticks(12000u,c->osc3)),c->osc3);if(target>wanted)target=wanted;
-        uint8_t keys;bool pending,cancel,dm_request;portENTER_CRITICAL(&cl_mux);keys=g->keys;pending=g->motion_pending;cancel=g->motion_cancel;dm_request=g->dm_request&&!g->input_paused;g->dm_request=false;g->motion_pending=g->motion_cancel=false;portEXIT_CRITICAL(&cl_mux);
+        uint8_t keys;bool pending,cancel,dm_request;unsigned ez=0;portENTER_CRITICAL(&cl_mux);keys=g->keys;pending=g->motion_pending;cancel=g->motion_cancel;dm_request=g->dm_request&&!g->input_paused;g->dm_request=false;g->motion_pending=g->motion_cancel=false;ez=g->ez_request;portEXIT_CRITICAL(&cl_mux);
+        if(ez&&g->ez_profile){
+            portENTER_CRITICAL(&cl_mux);
+            ez=g->ez_request;bool ez_paused=g->input_paused;
+            if(ez){
+                g->ez_request=0;
+                bool ok=false;
+                if(ez_paused&&!keys&&!g->dm_busy&&!g->fault&&!(g->dm&&g->dm->active)){
+                    ep_keys(c,0);
+                    ok=cl_ez_apply(&c->s,g->ez_profile,ez);
+                    if(ok&&ez==CL_EZ_GROW&&g->ez_profile->family==CL_EZ_MORINO){
+                        unsigned interval=c->s.ram[0x50];
+                        g->ez_morino_interval=(c->s.ram[0x5d]==2&&interval>=1&&interval<=4)?interval:0;
+                        g->ez_morino_deadline=begin+600000000LL;
+                    }
+                }
+                if(ok)g->snap=c->s;
+                g->ez_result=ok?1:2;
+            }
+            portEXIT_CRITICAL(&cl_mux);
+        }
+        if(g->ez_morino_interval){
+            if(keys||begin>=g->ez_morino_deadline||g->fault)g->ez_morino_interval=0;
+            else cl_ez_morino_follow(&c->s,g->ez_profile,&g->ez_morino_interval);
+        }
         if(dm_request&&g->dm&&!keys)ep_keys(c,0);
         if(dm_request&&g->dm&&!keys&&cl_dm_start(g->dm,c,esp_random)){
             portENTER_CRITICAL(&cl_mux);g->dm_busy=true;portEXIT_CRITICAL(&cl_mux);
@@ -433,6 +468,7 @@ static uint8_t cl_timing46_yas_keys(cl_session *g){
 }
 static bool cl_present(cl_session *g,uint32_t last[16],uint8_t *lasticons,bool full,bool wallpaper){
     const uint32_t *rows=g->video.shown;uint8_t icons=g->video.shown_icons;
+    vp_rows(rows,icons==0&&!g->dm_busy,cl_ink());
     if(g->bg_cache&&(!g->cache_valid||g->cache_wall!=wallpaper||g->cache_pal!=cl_pal_selected))full=true;
     if(cl_is_yas(g))g->yas_pressed=cl_timing46_yas_keys(g);
     if(!full&&!memcmp(last,rows,sizeof g->video.shown)&&icons==*lasticons&&g->yas_pressed==g->yas_last_pressed)return true;
@@ -600,8 +636,8 @@ static void cl_audio_menu(const char *slug){
     cl_audio_apply(slug,(unsigned)r);
 }
 static void cl_bg_menu(cl_session *g,bool *wallpaper){
-    int r=run_list("BACKGROUND",g->game==CL_SANTA_GAME?cl_santa_bg_names:cl_bg_names,g->alt_bg?CL_BG_MODE_COUNT:CL_BG_NEW,(int)g->bg_mode);
-    if(s_power_req||r<0||r>=CL_BG_MODE_COUNT||(unsigned)r==g->bg_mode||(r==CL_BG_NEW&&!g->alt_bg))return;
+    int r=run_list("BACKGROUND",cl_bg_labels(g),cl_bg_count(g),(int)g->bg_mode);
+    if(s_power_req||r<0||(unsigned)r>=cl_bg_count(g)||(unsigned)r==g->bg_mode)return;
     if(!cl_bg_save(g,(unsigned)r)){cl_msg("BACKGROUND","SETTING SAVE FAILED","BG UNCHANGED");cl_release_keys();return;}
     cl_bg_apply(g,(unsigned)r,wallpaper);
 }
@@ -668,16 +704,47 @@ static void cl_dm44_menu(int game){
 static void (*cl_dlc21_menu)(void);
 static void (*cl_ura_bg_picker)(bool *wallpaper);
 static void (*cl_ura_pixel_picker)(void);
+static cl_session *cl_ez_session;
+static bool (*cl_ez_other_menu)(void); /* SPLB V3/Ura only, set during their quick menu. */
+static bool cl_ez_menu(void){
+    cl_session *g=cl_ez_session;
+    if(!g||!g->ez_profile)return false;
+    const char *const items[]={"EZCARE","EZGROW","BACK"};
+    const char *const care_only[]={"EZCARE","BACK"};
+    const char *const hourly[]={"EZCARE","EZGROW (NEXT HOUR)","BACK"};
+    const bool care_only_profile=g->ez_profile->family==CL_EZ_SANTA;
+    int r=run_list("EZTOOLS",care_only_profile?care_only:
+                   (g->ez_profile->family==CL_EZ_TAMAOTCH?hourly:items),
+                   care_only_profile?2:3,0);
+    if(r<0||r>=(care_only_profile?1:2)||s_power_req)return false;
+    cl_release_keys();
+    portENTER_CRITICAL(&cl_mux);
+    g->ez_result=0;g->ez_request=(uint8_t)(r==0?CL_EZ_CARE:CL_EZ_GROW);
+    portEXIT_CRITICAL(&cl_mux);
+    unsigned result=0;
+    for(unsigned i=0;i<500&&!s_power_req&&s_emu_running;i++){
+        portENTER_CRITICAL(&cl_mux);result=g->ez_result;portEXIT_CRITICAL(&cl_mux);
+        if(result)break;
+        vTaskDelay(cl_pm_ticks(5));
+    }
+    portENTER_CRITICAL(&cl_mux);
+    g->ez_request=0;result=g->ez_result;
+    portEXIT_CRITICAL(&cl_mux);
+    if(result==1)return true; /* back to pet, native animation */
+    if(!s_power_req){cl_msg("EZTOOLS","NOT AVAILABLE","RETURN TO PET");cl_release_keys();}
+    return false;
+}
 static int cl_quick_ex(bool *wallpaper,bool fixed_art,int game,const char *slug,cl_session *g){
     int sel=0,action=CL_RESUME;s_vlcd_direct=true;pm_hold(s_pm_ui,true);cl_release_keys();
     while(!s_power_req){
         char pal[40],audio[32],bg[32];snprintf(pal,sizeof pal,(game==108||game==100)?"LCD PAPER: %s":"PALETTE: %s",game==108&&cl_pal_selected==0?"URA BLUE":cl_pal_names[cl_pal_selected]);
         snprintf(audio,sizeof audio,"AUDIO: %s",cl_audio_labels(slug)[cl_audio_is_santa(slug)?s56_mode_valid((int32_t)s_vintage_audio):cl_audio_valid((int32_t)s_vintage_audio)]);
-        if(g)snprintf(bg,sizeof bg,"BG: %s",(g->game==CL_SANTA_GAME?cl_santa_bg_names:cl_bg_names)[g->bg_mode]);
+        if(g)snprintf(bg,sizeof bg,"BG: %s",cl_bg_labels(g)[g->bg_mode]);
         const char *const items[]={"RESUME","SAVE & EXIT",g?bg:game==108&&cl_ura_bg_picker?"BACKGROUND >":fixed_art?(*wallpaper?"LAYOUT: FIXED":"WALLPAPER: OFF"):(*wallpaper?"WALLPAPER: ON":"WALLPAPER: OFF"),"BRIGHTNESS","SOUND",pal,game==106?"RESTART ROM":"RESET ROM",audio,"DLC >",cl_friends_unlimited?"BUMP LIMIT: UNLIMITED":"BUMP LIMIT: ORIGINAL"};
         const int n=(game==102&&cl_dlc21_menu)?10:cl_dlc21_menu?9:8;
         const bool dm_menu=true; /* all Classics, including the shared 6502 menu */
-        const char *dm_items[sizeof items/sizeof items[0]+2];
+        const char *dm_items[sizeof items/sizeof items[0]+3];
+        const bool ez_menu=(cl_ez_session&&cl_ez_session->ez_profile)||cl_ez_other_menu;
         const bool ura_pixel_menu=(game==108||game==100)&&cl_ura_pixel_picker;
         char timing[32];
         if(dm_menu){
@@ -685,8 +752,10 @@ static int cl_quick_ex(bool *wallpaper,bool fixed_art,int game,const char *slug,
             for(int i=0;i<n;i++)dm_items[i]=items[i];
             dm_items[n]=timing;
             if(ura_pixel_menu)dm_items[n+1]="PIXEL COLOR >";
+            if(ez_menu)dm_items[n+1+(ura_pixel_menu?1:0)]="EZTOOLS >";
         }
-        int r=run_list("CLASSIC TMGC",dm_menu?dm_items:items,n+(dm_menu?1:0)+(ura_pixel_menu?1:0),sel);
+        int r=run_list("CLASSIC TMGC",dm_menu?dm_items:items,n+(dm_menu?1:0)+(ura_pixel_menu?1:0)+(ez_menu?1:0),sel);
+        if(ez_menu&&r==n+1+(ura_pixel_menu?1:0)&&!s_power_req){sel=r;if(cl_ez_other_menu?cl_ez_other_menu():cl_ez_menu())break;continue;}
         if(ura_pixel_menu&&r==n+1&&!s_power_req){sel=r;cl_ura_pixel_picker();continue;}
         if(dm_menu&&r==n&&!s_power_req){sel=r;cl_dm44_menu(game);continue;}if(r<0||r==0)break;sel=r;if(r==1){action=CL_EXIT;break;}
         if(r==6){
@@ -795,6 +864,7 @@ static bool cl_play_once(int game){
     if(s_emu_running||s_t18||s_emu){cl_msg("CLASSIC TMGC","OTHER CORE ACTIVE",NULL);return false;}
     cl_session *g=heap_caps_calloc(1,sizeof *g,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!g){cl_msg("CLASSIC TMGC","NOT ENOUGH RAM",NULL);return false;}g->game=game;g->rom_crc=cl_games[game].crc;g->slot=1;bool reset_requested=false,panel_off=false,relight=false;
     const char *error=NULL;bool display_owned=false;char path[112];snprintf(path,sizeof path,CL_BASE "roms/%s",cl_games[game].rom);
+    vp_loader_begin(cl_games[game].slug,cl_games[game].name);
     g->rom_size=cl_games[game].digimon?(uint32_t)cl_dm_rom_size(path):cl_games[game].size;
     if(g->rom_size){if(g->rom_size!=EP_ROM_EXPANDED_BYTES&&g->rom_size!=EP_ROM_WIDE_BYTES&&g->rom_size!=EP_ROM_EXTENDED_BYTES)g->rom=heap_caps_malloc(g->rom_size,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!g->rom)g->rom=heap_caps_malloc(g->rom_size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);}
     g->art=heap_caps_malloc(CL_ART_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -805,6 +875,8 @@ static bool cl_play_once(int game){
     else if(!cl_games[game].digimon&&cl_crc32(g->rom,g->rom_size)!=g->rom_crc)error="ROM NOT VERIFIED";
     else if(!cl_load_art(g))error="ART MISSING / BAD CRC";
     if(error)goto done;
+    g->ez_profile=cl_ez_find(cl_crc32(g->rom,g->rom_size),g->rom_size);
+    vp_loader_step(35);
     g->bg_cache=heap_caps_malloc(CL_BG_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT); /* Optional; exact fallback if unavailable. */
     if(g->bg_cache)g->dot_cache=heap_caps_malloc(CL_DOT_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(g->bg_cache&&!cl_is_yas(g))g->icon_cache=heap_caps_malloc(CL_ACTIVE_ICON_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -818,18 +890,20 @@ static bool cl_play_once(int game){
     g->snap=g->cpu.s;g->start_ticks=g->cpu.s.ticks;
     if(game==CL_SANTA_GAME&&g->cpu.s.halt&&!g->cpu.s.illegal&&g->cpu.s.sp==0&&g->cpu.s.pc==TN_SANTA_HALT_PC&&g->cpu.s.npc==TN_SANTA_HALT_PC){memcpy(g->santa_vram,g->cpu.s.vram,sizeof g->santa_vram);g->santa_lcd_mode=g->cpu.s.io[0x71];g->santa_frame_ready=true;}
     cl_dm_load_peers(g);
+    vp_loader_step(70);
     const bool is_tamaotch=!strcmp(cl_games[game].slug,"tamaotch");
     const bool yas=cl_is_yas(g),sensor_worker=cl_sensor_worker(g),fast_input=sensor_worker||yas;
     const bool touch_active=yas||g->dm!=NULL;
     cl_pal_selected=cl_palette_load(game);cl_pal_yas=yas;
     bool wallpaper=true;{nvs_handle_t nvs;int32_t v;if(nvs_open("settings",NVS_READONLY,&nvs)==ESP_OK){if(nvs_get_i32(nvs,yas?"clyaswall":"clwall",&v)==ESP_OK)wallpaper=v!=0;nvs_close(nvs);}}
-    if(is_tamaotch)wallpaper=false;
-    if(cl_games[game].digimon||game==CL_SANTA_GAME){
+    if(cl_games[game].digimon||game==CL_SANTA_GAME||is_tamaotch){
         g->alt_bg=cl_optional_art(cl_games[game].slug,"bg1","TCB1",CL_BG_BYTES);
-        cl_bg_apply(g,cl_bg_load(g,game==CL_SANTA_GAME?true:wallpaper),&wallpaper);
+        if(is_tamaotch&&g->alt_bg)g->third_bg=cl_optional_art(cl_games[game].slug,"bg2","TCB1",CL_BG_BYTES);
+        cl_bg_apply(g,cl_bg_load(g,(game==CL_SANTA_GAME||is_tamaotch)?true:wallpaper),&wallpaper);
     }
     cl_dm44_load(game);
     cl_prepare_cache(g,wallpaper); /* one-time work before the CPU starts */
+    vp_loader_step(95);vp_loader_end();
     if(cl_games[game].digimon)ESP_LOGI(TAG,"[CLASSIC_DM] %s bytes=%lu %s",cl_games[game].rom,(unsigned long)g->rom_size,restored?"RESTORED":"NEW");
     else ESP_LOGI(TAG,"TamaNest Classic R3h: %s ROM=%08lx %s state=%u internal=%u PSRAM=%u",cl_games[game].slug,(unsigned long)g->rom_crc,restored?"RESTORED":"NEW",(unsigned)sizeof(ep_state),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     if(cl_games[game].digimon)ESP_LOGI(TAG,"[CLASSIC_DM_R3i] native buzzer + virtual CPU link enabled=%d",g->dm!=NULL);
@@ -849,6 +923,7 @@ static bool cl_play_once(int game){
     bool dm_touch_armed=false,dm_touch_sent=false;int64_t dm_next_touch=0;
     cl_idle_panel idle={0};int64_t idle_report=0;
     cl_pm_begin(cl_games[game].slug);
+    vp_begin();
     ESP_LOGI(TAG,"[CLASSIC_TIMING46] %s timing=%u Hz (0=legacy), Epson compact LCD and adaptive CPU slices",cl_games[game].slug,cl_dm44_rate());
     s_vintage_native_chords=cl_native_chords(game);
     while(!leave&&!s_power_req){
@@ -868,7 +943,7 @@ static bool cl_play_once(int game){
             if(!down){dm_touch_armed=true;dm_touch_sent=false;}
             else if(dm_touch_armed&&!dm_touch_sent&&!k){dm_touch_sent=true;portENTER_CRITICAL(&cl_mux);if(!g->dm_busy&&cl_dm_waiting(&g->snap))g->dm_request=true;portEXIT_CRITICAL(&cl_mux);}
         }
-        if((cl_native_chords(game)?k==4:(k&4)!=0)&&!tap&&!dm_busy){if(!c_since)c_since=now;else if(now-c_since>=2000000LL){portENTER_CRITICAL(&cl_mux);g->keys=0;g->input_paused=true;g->dm_request=false;g->motion_pending=false;g->motion_cancel=true;portEXIT_CRITICAL(&cl_mux);if(!sensor_worker)cl_motion_suspend(&g->motion);cl_idle_panel_restore(&panel_off,&relight);int action=cl_quick_ex(&wallpaper,is_tamaotch,game,cl_games[game].slug,(cl_games[game].digimon||game==CL_SANTA_GAME)?g:NULL);idle=(cl_idle_panel){0};leave=action!=CL_RESUME;reset_requested=action==CL_RESET;if(!sensor_worker)cl_motion_reset(&g->motion);portENTER_CRITICAL(&cl_mux);g->input_paused=leave;g->dm_request=false;portEXIT_CRITICAL(&cl_mux);dm_touch_armed=false;dm_touch_sent=false;full=true;c_since=0;next_frame=0;now=esp_timer_get_time();}}
+        if((cl_native_chords(game)?k==4:(k&4)!=0)&&!tap&&!dm_busy){if(!c_since)c_since=now;else if(now-c_since>=2000000LL){portENTER_CRITICAL(&cl_mux);g->keys=0;g->input_paused=true;g->dm_request=false;g->motion_pending=false;g->motion_cancel=true;portEXIT_CRITICAL(&cl_mux);if(!sensor_worker)cl_motion_suspend(&g->motion);cl_idle_panel_restore(&panel_off,&relight);cl_ez_session=g;int action=cl_quick_ex(&wallpaper,is_tamaotch,game,cl_games[game].slug,(cl_games[game].digimon||game==CL_SANTA_GAME||is_tamaotch)?g:NULL);cl_ez_session=NULL;idle=(cl_idle_panel){0};leave=action!=CL_RESUME;reset_requested=action==CL_RESET;if(!sensor_worker)cl_motion_reset(&g->motion);portENTER_CRITICAL(&cl_mux);g->input_paused=leave;g->dm_request=false;portEXIT_CRITICAL(&cl_mux);dm_touch_armed=false;dm_touch_sent=false;full=true;c_since=0;next_frame=0;now=esp_timer_get_time();}}
         else c_since=0;
         if(!leave){
             /* Only physical buttons (plus Yasashii's touch keys) extend idle.
@@ -934,12 +1009,14 @@ static bool cl_play_once(int game){
         else {error="SAFE SAVE NOT READY";ESP_LOGW(TAG,"[SANTA] No safe HALT at exit; previous save kept");}
         if(!ok&&!error)error="SAVE FAILED - CHECK SD";
     }else{ep_keys(&g->cpu,0);if(!cl_save_now(g,true))error="SAVE FAILED - CHECK SD";}
+    if(!error){if(reset_requested)vp_remove(cl_games[game].slug);else vp_commit(cl_games[game].slug,vp_age(game,&g->cpu.s,g->rom,g->rom_size));}
     rtc_save_time();
     ESP_LOGI(TAG,"[CLASSIC_EXIT] %s cpuMaxUs=%lu lagMaxUs=%lu frames=%lu drawMaxUs=%lu loops=%lu rects=%lu pixels=%lu skipped=%lu imuEvents=%u imuDelivered=%u imuSamples=%u imuErrors=%u xyz=%d,%d,%d pc=%04x illegal=%lu",cl_games[game].slug,(unsigned long)g->max_cpu_us,(unsigned long)g->max_lag_us,(unsigned long)g->frame_count,(unsigned long)g->max_draw_us,(unsigned long)g->loops,(unsigned long)g->draw_rects,(unsigned long)g->draw_pixels,(unsigned long)g->frame_skips,g->motion.events,g->motion_delivered,g->motion.samples,g->motion.errors,g->motion.last[0],g->motion.last[1],g->motion.last[2],g->cpu.s.pc,(unsigned long)g->cpu.s.illegal);
     if(low_since&&s_bat_pct>=0&&s_bat_pct<=LOW_BAT_PCT&&!s_bat_chg&&!error)error="PLEASE CHARGE";
 done:
+    vp_loader_end();
     cl_motion_close(&g->motion);
-    cl_dm_free_peers(g);free(g->hd);free(g->yas_buttons);free(g->dot_cache);free(g->icon_cache);free(g->bg_cache);free(g->alt_bg);free(g->art);free(g->rom);free(g->ui);free(g);
+    cl_dm_free_peers(g);free(g->hd);free(g->yas_buttons);free(g->dot_cache);free(g->icon_cache);free(g->bg_cache);free(g->third_bg);free(g->alt_bg);free(g->art);free(g->rom);free(g->ui);free(g);
     if(display_owned){cl_idle_panel_restore(&panel_off,&relight);ESP_LOGI(TAG,"[CLASSIC_EXIT_STAGE] display %s",cl_games[game].slug);cl_end_display();}
     cl_pal_selected=0;cl_pal_yas=false;ESP_LOGI(TAG,"[CLASSIC_EXIT_STAGE] returned, UI stack free=%u",(unsigned)uxTaskGetStackHighWaterMark(NULL));if(error&&!s_power_req)cl_msg("CLASSIC TMGC",error,(!strcmp(error,"INPUT RAM LOW")||!strcmp(error,"CPU RAM LOW"))?"NO SAVE CHANGED":"CHECK SD / USB LOG");
     return reset_requested&&!error&&!s_power_req;
@@ -963,7 +1040,29 @@ static void vintage_menu_impl(void){
     ESP_LOGI(TAG,"[CLASSIC_R3k_RemovePikachu11] available=%d",n);
     int sel=0;
     while(!s_power_req){
-        int r=run_list(IC_EGG " VINTAGE CLASSICS",items,n,sel);
+        /* Same fixed registry, title and selection indices. Reuse the existing
+         * two-line pet list renderer; release PSRAM before starting any core. */
+        ListPic *pics=heap_caps_calloc((size_t)n,sizeof *pics,MALLOC_CAP_SPIRAM);
+        uint16_t *pixels=heap_caps_malloc((size_t)n*VP_N*2,MALLOC_CAP_SPIRAM);
+        char (*labels)[64]=heap_caps_calloc((size_t)n,sizeof *labels,MALLOC_CAP_SPIRAM);
+        const char *lines[CL_COUNT+CX_COUNT+1];
+        bool show=pics&&pixels&&labels;
+        if(show){
+            for(int i=0;i<n;i++){
+                const char *slug=i==devil_index?"devilgotchi":i<CL_COUNT?cl_games[i].slug:cx_games[cx_ids[i-CL_COUNT]].slug;
+                bool valid=vp_read(slug,&s_vp_record);char sub[24];
+                if(valid&&s_vp_record.age>=0)snprintf(sub,sizeof sub,"AGE %d",(int)s_vp_record.age);
+                else snprintf(sub,sizeof sub,"%s",valid&&s_vp_record.w?"LAST PET":"NO PET IMAGE");
+                snprintf(labels[i],sizeof labels[i],"%s\n%s",items[i],sub);lines[i]=labels[i];
+                if(valid&&s_vp_record.w){int w=s_vp_record.w,h=s_vp_record.h,scale=(w<=32&&h<=32)?2:1;
+                    uint16_t *px=pixels+(size_t)i*VP_N;memcpy(px,s_vp_record.px,(size_t)w*h*2);
+                    pics[i]=(ListPic){px,(uint8_t)w,(uint8_t)h,(uint8_t)(w*scale),(uint8_t)(h*scale)};
+                }
+            }
+            s_list_pics=pics;s_list_rows=5;
+        }
+        int r=run_list(IC_EGG " VINTAGE CLASSICS",show?lines:items,n,sel);
+        s_list_pics=NULL;s_list_rows=0;free(labels);free(pixels);free(pics);
         if(r<0||r>=n)return;
         sel=r;
         if(r==devil_index)devil_play();

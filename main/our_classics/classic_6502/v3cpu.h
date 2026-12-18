@@ -11,6 +11,7 @@
 #define V3_DPRAM 0x200u
 void vintage_v3_init(const uint8_t *rom, uint32_t size);   /* rom stays where it is (flash) */
 void vintage_v3_reset(void);
+void vintage_v3_release(void); /* R45: after the owner task has stopped */
 uint64_t vintage_v3_run(uint64_t ticks);           /* runs at least ticks, returns the ticks run */
 uint32_t vintage_v3_step(void);                    /* one instruction (or one 32 kHz step while stopped), its ticks */
 void vintage_v3_set_keys(uint32_t mask);           /* bit 0 left (A), 1 middle (B), 2 right (C) */

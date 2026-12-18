@@ -4,6 +4,7 @@
 #include "classic_6502/v3cpu.h"
 #include "classic_6502/v3lcd.inc"
 #include "classic_6502/uracpu.h"
+#include "classic_ez_splb.h"
 #include "classic_6502/uralcd.inc"
 #include "classic_6502/tn_6502_api.h"
 #include "classic_6502/tn_t7_port.h"
@@ -13,6 +14,7 @@
 #include "classic_6502/friends_v8_peer_disk.h"
 #include "classic_6502/friends_v8_policy.h"
 extern uint8_t vintage_t7_ram_read(uint16_t);
+extern void vintage_t7_ram_write(uint16_t,uint8_t);
 typedef struct f8_device f8_device;
 #include "classic_6502/mini191x.h"
 #include "classic_6502/dpower_port.h"
@@ -73,6 +75,7 @@ typedef struct {
     uint16_t *icon_cache,*art,*wall_dots;uint8_t *hd;bool wallpaper;cl_motion motion;cl_steps steps;unsigned step_events,step_pending,step_delivered,step_dropped;volatile bool sensor_alive;int64_t touch_due;uint8_t touch;uint32_t card_epoch,card_pending_epoch,card_pending_us;bool card_busy;
     uint16_t dot_tiles[4][13*13];
     bool request,ready,failed,paused;
+    const cx_ez_profile *ez_profile;uint8_t ez_request,ez_result;uint32_t ez_value;
     cx_frame frame;cx_frame *ui_frames;
     uint64_t cycles;
     uint32_t sound_seq;
@@ -229,12 +232,83 @@ static void cx_dlc_menu(void){
 }
 
 #include "classic_splb_present.h"
+/* Requests are served between guest chunks by the CPU owner, not the UI task. */
+static void cx_ez_service(cx_session *g){
+    if(!g->ez_profile)return;
+    portENTER_CRITICAL(&cl_mux);
+    unsigned cmd=g->ez_request;
+    if(cmd){
+        bool ok=false;uint32_t value=g->ez_value;
+        if(g->paused&&!g->keys&&!g->touch&&!g->failed&&cx_splb(g->game)){
+            uint8_t *ram=g->game==CX_URA?vintage_ura_ram():vintage_v3_ram();
+            if(cx_ez_ura_wait(ram,g->ez_profile)){portEXIT_CRITICAL(&cl_mux);return;}
+            ok=cx_ez_apply(ram,g->ez_profile,cmd,&value);
+            if(g->game==CX_URA){
+                /* Snapshot on CPU owner; log outside the critical section. */
+                const cx_ez_profile *p=g->ez_profile;
+                unsigned st=ram[p->stage-0x40],state=ram[p->state-0x40],menu=ram[p->menu-0x40],sub=ram[p->menu_sub-0x40];
+                unsigned happy=ram[p->happy-0x40],hunger=ram[p->hunger-0x40];
+                unsigned limit=ram[p->grow_limit-0x40]+16u*ram[p->grow_limit+1-0x40];
+                g->ez_value=value;g->ez_request=0;g->ez_result=ok?1:2;
+                portEXIT_CRITICAL(&cl_mux);
+                ESP_LOGI(TAG,"[URA_EZ_R34] cmd=%u ok=%u stage=%u state=%02x menu=%02x sub=%02x happy=%u hunger=%u limit=%u",cmd,(unsigned)ok,st,state,menu,sub,happy,hunger,limit);
+                return;
+            }
+        }else if(g->paused&&!g->keys&&!g->touch&&!g->failed&&(g->game==1||g->game==2)&&
+                 !g->bump_busy&&!g->bump_wait&&!g->fig_command&&!g->card_busy&&
+                 (g->game!=2||(!vintage_tn_friends_bump_active()&&!vintage_tn_friends_bump_wait()&&!vintage_tn_friends_local_gate_pending()&&(!g->fv8||g->fv8->phase==F8_IDLE)))){
+            ok=cx_ez_t7_apply(vintage_t7_ram_read,vintage_t7_ram_write,g->ez_profile,cmd,&value);
+        }
+        g->ez_value=value;g->ez_request=0;g->ez_result=ok?1:2;
+    }
+    portEXIT_CRITICAL(&cl_mux);
+}
+static cx_session *cx_ez_session;
+static bool cx_ez_call(cx_session *g,unsigned cmd,uint32_t *value){
+    if(!g||!g->ez_profile||!value||s_power_req||!s_emu_running)return false;
+    portENTER_CRITICAL(&cl_mux);
+    g->ez_value=*value;g->ez_result=0;g->ez_request=(uint8_t)cmd;
+    portEXIT_CRITICAL(&cl_mux);
+    /* R34: native Ura C animations differ by stage. Use a real elapsed
+     * deadline, with slack for slower guest execution on hardware. */
+    const int64_t ura_deadline=esp_timer_get_time()+15000000LL;
+    for(unsigned i=0;!s_power_req&&s_emu_running&&
+        (g->game==CX_URA?esp_timer_get_time()<ura_deadline:i<500u);++i){
+        portENTER_CRITICAL(&cl_mux);unsigned result=g->ez_result;portEXIT_CRITICAL(&cl_mux);
+        if(result)break;
+        vTaskDelay(cl_pm_ticks(5));
+    }
+    portENTER_CRITICAL(&cl_mux);
+    g->ez_request=0;unsigned result=g->ez_result;*value=g->ez_value;
+    portEXIT_CRITICAL(&cl_mux);
+    if(g->game==CX_URA&&!result)ESP_LOGW(TAG,"[URA_EZ_R34] cmd=%u timeout/cancel",cmd);
+    return result==1&&!s_power_req;
+}
+static bool cx_ez_menu(void){
+    cx_session *g=cx_ez_session;
+    if(!g||!g->ez_profile)return false;
+    const char *const items[]={"EZCARE","EZGOTCHI","EZGROW","BACK"};
+    int r=run_list("EZTOOLS",items,4,0);
+    if(r<0||r>=3||s_power_req)return false;
+    cl_release_keys();uint32_t value=0;bool ok=false;
+    if(r==0)ok=cx_ez_call(g,CX_EZ_CARE,&value);
+    else if(r==2)ok=cx_ez_call(g,CX_EZ_GROW,&value);
+    else if(cx_ez_call(g,CX_EZ_READ_POINTS,&value)){
+        uint32_t nv=points_edit(value,g->ez_profile->max_points);
+        cl_release_keys();
+        if(!s_power_req){ok=(nv==value)||cx_ez_call(g,CX_EZ_WRITE_POINTS,&nv);}
+    }
+    if(ok)return true;
+    if(!s_power_req){cl_msg("EZTOOLS","NOT AVAILABLE","RETURN TO PET");cl_release_keys();}
+    return false;
+}
 static void cx_emu_task(void *arg){
     cx_session *g=arg;int64_t start=esp_timer_get_time();uint64_t cycles=0;
     uint32_t last_hz=0,sound_seq=0;cx_frame f={0};cl_step_burst burst={0};uint8_t wave_last=0,prev_state=0,prev_touch=0;uint64_t wave_end=0,pp_step_end=0,pp_step_next=0,pp_start_end=0,pp_start_next=0;pp_lcd_cache pp_lcd={0};bool sensor_hold=false;dp_input_state dp_in={0};uint32_t card_serial=0,card_window=0;
     bool bump_applied=g->bump_unlimited;
     tn_splb_audio audio_gate={0};
     while(s_emu_running){
+        cx_ez_service(g);
         if(g->game==1)cx_fig_tick(g,cycles);
         int64_t begin=esp_timer_get_time();
         if(g->fv8&&f8_cpu_service(g,cycles)){
@@ -338,7 +412,7 @@ static void cx_emu_task(void *arg){
         if(fail)break;
         /* Keep 1 ms while active/behind. Wall-clock target and all 1 ms
          * guest slices remain unchanged; only the idle wait is longer. */
-        bool quiet;portENTER_CRITICAL(&cl_mux);quiet=!g->keys&&!g->touch&&!g->card_busy&&!g->step_pending&&!g->request&&!g->pp_start_pending&&!g->bump_wait&&!g->bump_busy;portEXIT_CRITICAL(&cl_mux);
+        bool quiet;portENTER_CRITICAL(&cl_mux);quiet=!g->keys&&!g->touch&&!g->card_busy&&!g->step_pending&&!g->request&&!g->pp_start_pending&&!g->bump_wait&&!g->bump_busy&&!g->ez_request;portEXIT_CRITICAL(&cl_mux);
         quiet=quiet&&!last_hz&&!burst.phases&&!sensor_hold&&!(g->game==6&&(cycles<pp_step_end||cycles<pp_start_next));
         vTaskDelay(cl_pm_ticks(cl_pm_emu_delay(s_pet_asleep,quiet,cycles>=goal,1)));
     }
@@ -537,6 +611,10 @@ static bool cx_emit(void *opaque,int x0,int y0,int x1,int y1){
 }
 static bool cx_present(cx_session *g,cx_frame *last,bool full){
     cx_frame *f=&g->ui_frames[0];portENTER_CRITICAL(&cl_mux);*f=g->frame;portEXIT_CRITICAL(&cl_mux);
+    if((cx_splb(g->game)||g->game==1||g->game==2||g->game==3)&&f->lcd_on){
+        bool clear=true;for(int i=0;i<10;i++)if(f->icons[i])clear=false;
+        if(vp_due(clear))vp_observe(f->pix,cx_games[g->game].w,cx_games[g->game].h,cx_splb(g->game)?cx_ura_pixel_rgb_get(g->ura_pixel):cl_ink());
+    }
     if(!full&&!memcmp(last,f,sizeof *f))return true;
     int64_t begin=esp_timer_get_time();pm_hold(s_pm_disp,true);
     cx_draw_ctx d={g,f};bool ok=cx_dirty(g,last,f,full,cx_emit,&d);
@@ -582,6 +660,7 @@ static bool cx_play_once(int game,bool restart){
     g->game=game;g->crc=cx_games[game].crc;g->slot=1;
     if(game==6)s_pmm_b_hold_inhibit=true;
     const char *err=NULL;bool t7_started=false,display_owned=false,dt_panel_off=false,dt_relight=false,reset_requested=false;char path[112];
+    vp_loader_begin(cx_games[game].slug,cx_games[game].name);
     g->rom=heap_caps_malloc(cx_games[game].size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(cx_icons_enabled(game))g->icon_cache=heap_caps_malloc(10*4*cx_icon_size(g)*cx_icon_size(g)*sizeof(uint16_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     g->core_size=game==6?sizeof(pp_state):game==CX_URA?vintage_ura_state_size():game==0?vintage_v3_state_size():game==5?vintage_dp_state_size():game>=3?vintage_mini_state_size():vintage_t7_serialize_state(NULL,0);
@@ -593,6 +672,9 @@ static bool cx_play_once(int game,bool restart){
     if(!g->rom||(cx_icons_enabled(game)&&!g->icon_cache)||!g->state||!g->verify||!g->ui_frames){err="NOT ENOUGH RAM";goto done;}
     snprintf(path,sizeof path,CL_BASE "roms/%s",cx_games[game].rom);
     if(!cl_read_exact(path,g->rom,cx_games[game].size)||cl_crc32(g->rom,cx_games[game].size)!=g->crc){err="ROM MISSING / BAD CRC";goto done;}
+    if(cx_splb(game))g->ez_profile=cx_ez_find(g->crc,cx_games[game].size);
+    else if(game==1||game==2)g->ez_profile=cx_ez_t7_find(g->crc,cx_games[game].size);
+    vp_loader_step(30);
     if(game==2&&!fv8_assets_bind(g->rom,cx_games[game].size)){err="FRIENDS ROM ASSETS";goto done;}
     mkdir(CL_BASE "saves",0777);for(int k=0;k<2;k++)snprintf(g->save[k],sizeof g->save[k],CL_BASE "saves/%s.%c.6502",cx_games[game].slug,'a'+k);
     if(game==CX_URA){
@@ -611,6 +693,7 @@ static bool cx_play_once(int game,bool restart){
         if(pixel!=0&&g->ura_pixel==0)g->ura_pixel=1;
     }
     if(cx_splb(game))g->hd=cl_optional_art(cx_games[game].slug,"hd2","TCH2",10*CX_ICON*CX_ICON);
+    vp_loader_step(55);
     int restored=cx_restore(g);if(restored<0){err="SAVE INVALID - KEPT";goto done;}
     if(game==CX_URA){
         if(restart&&restored!=1){err="URA RESTART SAVE MISSING - KEPT";goto done;}
@@ -672,6 +755,7 @@ static bool cx_play_once(int game,bool restart){
         }
         vintage_t7_ir_bridge_enable(0);vintage_t7_snd_capture(0);vintage_t7_snd_config(CX_HZ,32000);vintage_t7_snd_set_mode(1);
     }
+    vp_loader_step(90);vp_loader_end();
     cl_pal_selected=cl_palette_load(100+game);cl_pal_yas=false;
     cx_keys(g,0);cx_cache_dots(g);if(cx_icons_enabled(game))cx_cache_icons(g);cx_read_frame(g,&g->frame);
     cl_release_keys();if(s_power_req)goto done;
@@ -694,6 +778,7 @@ static bool cx_play_once(int game,bool restart){
     cl_dm44_load(100+game);
     ESP_LOGI(TAG,"[CLASSIC_TIMING46] %s timing=%u Hz (0=legacy)",cx_games[game].slug,cl_dm44_rate());
     cl_pm_begin(cx_games[game].slug);
+    vp_begin();
     while(!leave&&!s_power_req){
         keys_poll();int64_t now=esp_timer_get_time();uint8_t k=s_keys&7;
         pp_controls_event pe={0};if(game==6)pe=pp_controls_tick(&pp_phys,k,now);
@@ -737,7 +822,7 @@ static bool cx_play_once(int game,bool restart){
         if(g->fv8&&f8_phase_get(g)!=F8_IDLE)open_menu=false;
         if(open_menu){
             portENTER_CRITICAL(&cl_mux);g->paused=true;g->keys=0;g->touch=0;g->pp_start_pending=0;g->bump_request=0;g->card_epoch=0;g->card_pending_us=0;portEXIT_CRITICAL(&cl_mux);
-            unsigned prev_pal=cl_pal_selected,prev_bg=g->ura_bg,prev_pixel=g->ura_pixel;bool wallpaper=g->wallpaper;cl_idle_panel_restore(&dt_panel_off,&dt_relight);cx_dlc_session=g;cl_dlc21_menu=(game==1||game==2)?cx_dlc_menu:NULL;if(cx_splb(game)){cx_ura_bg_session=g;cl_ura_pixel_picker=cx_ura_pixel_menu;if(game==CX_URA)cl_ura_bg_picker=cx_ura_bg_menu;}int action=cl_quick(&wallpaper,!g->art,100+game,cx_games[game].slug);cl_ura_bg_picker=NULL;cl_ura_pixel_picker=NULL;cx_ura_bg_session=NULL;cl_dlc21_menu=NULL;cx_dlc_session=NULL;idle=(cl_idle_panel){0};leave=action!=CL_RESUME;reset_requested=action==CL_RESET;bool changed_wall=wallpaper!=g->wallpaper;g->wallpaper=wallpaper;
+            unsigned prev_pal=cl_pal_selected,prev_bg=g->ura_bg,prev_pixel=g->ura_pixel;bool wallpaper=g->wallpaper;cl_idle_panel_restore(&dt_panel_off,&dt_relight);cx_dlc_session=g;cl_dlc21_menu=(game==1||game==2)?cx_dlc_menu:NULL;if(cx_splb(game)){cx_ura_bg_session=g;cl_ura_pixel_picker=cx_ura_pixel_menu;if(game==CX_URA)cl_ura_bg_picker=cx_ura_bg_menu;}cx_ez_session=g->ez_profile?g:NULL;cl_ez_other_menu=g->ez_profile?cx_ez_menu:NULL;int action=cl_quick(&wallpaper,!g->art,100+game,cx_games[game].slug);cl_ez_other_menu=NULL;cx_ez_session=NULL;cl_ura_bg_picker=NULL;cl_ura_pixel_picker=NULL;cx_ura_bg_session=NULL;cl_dlc21_menu=NULL;cx_dlc_session=NULL;idle=(cl_idle_panel){0};leave=action!=CL_RESUME;reset_requested=action==CL_RESET;bool changed_wall=wallpaper!=g->wallpaper;g->wallpaper=wallpaper;
             if(!leave&&(changed_wall||prev_bg!=g->ura_bg||prev_pixel!=g->ura_pixel||prev_pal!=cl_pal_selected||cl_pal_selected==CL_PAL_CUSTOM)){cx_cache_dots(g);if(cx_icons_enabled(game))cx_cache_icons(g);}
             portENTER_CRITICAL(&cl_mux);if(game==2)g->bump_unlimited=cl_friends_unlimited;g->paused=leave;g->keys=0;portEXIT_CRITICAL(&cl_mux);full=true;c_since=0;next_frame=0;now=esp_timer_get_time();if(game==5)dp_phys=(dp_phys_state){0};if(game==6)pp_phys=(pp_controls){0};prev_lcd=true;
         }
@@ -793,10 +878,14 @@ static bool cx_play_once(int game,bool restart){
         }
     }
     if(save_error&&!err)err="AUTOSAVE FAILED";
+    if(!err){if(reset_requested)vp_remove(cx_games[game].slug);else vp_commit(cx_games[game].slug,-1);}
     rtc_save_time();
     ESP_LOGI(TAG,"[CLASSIC6502_EXIT] %s cpuMaxUs=%lu drawMaxUs=%lu frames=%lu rects=%lu pixels=%lu skipped=%lu",cx_games[game].slug,(unsigned long)g->max_cpu_us,(unsigned long)g->max_draw_us,(unsigned long)g->frames,(unsigned long)g->draw_rects,(unsigned long)g->draw_pixels,(unsigned long)g->frame_skips);
 done:
+    vp_loader_end();
     if(cx_has_sensor(game)){ESP_LOGI(TAG,"[DTECTOR_IMU] footfalls=%u delivered=%u dropped=%u samples=%u errors=%u reopens=%u",g->step_events,g->step_delivered,g->step_dropped,g->motion.samples,g->motion.errors,g->motion.reopens);gpio_set_level(BSP_LCD_TOUCH_RST,0);}
+    if(game==CX_URA)vintage_ura_release();
+    if(game==0)vintage_v3_release();
     if(game==5)vintage_dp_release();
     free(g->pp);
     if(game==2)gpio_set_level(BSP_LCD_TOUCH_RST,0);

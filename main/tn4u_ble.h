@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <stdbool.h>
+#include "tc.h"
+void tn4u_ble_begin(Emu *e, const char *rom_path);
+void tn4u_ble_service(Emu *e, long long now);
+void tn4u_ble_end(void);
+bool tn4u_ble_touch_allowed(void);
+void tn4u_ble_touch_gate(bool enabled);
+void tn4u_ble_touch(bool down, unsigned long long now);
+void tn4u_ble_cancel(void);
+bool tn4u_ble_busy(void);

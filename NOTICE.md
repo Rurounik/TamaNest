@@ -139,3 +139,10 @@ including commercially, as long as the source code is provided.
 This is an unofficial modified version maintained by Rurounik, based on the upstream commit identified in README.md. The original attribution and license terms remain applicable. The modified Classics provider resides in `main/our_classics/`, with the original source-file notices retained. It incorporates Rurounik's Vintage runtime, Friends V8, Digimon link and sprite work, D-Power, Devilgotchi TNX runtime and Santaclautchi integration. The upstream notices for BrickEmuPy (azya52), TamaEmu (maragotchi), Paramix Studio (mameise), tamago (asterick), PokeMini (JustBurn) and the other listed contributions remain in force. The emulator sources are distributed separately from game ROMs and external asset packs. The FreeBIOS from Team Pokeme is an alternative implementation included with PokeMini, not Nintendo's original BIOS.
 
 Corresponding source for this revision: https://github.com/Rurounik/TamaNest/tree/release-r19
+
+
+## Rurounik R45 modification notice
+
+R45 continues the independent R19/R20 fork of upstream TamaNest 1.9.1 (commit d95034c2f940b1b6222c42885e855fa122255664). Original attribution and component licenses above remain applicable. R45 includes Rurounik's 4U/4U+ BLE bridge and native profile integration, BUMP and reconnect guards, revised Classics memory allocation, EZTOOLS/EZGROW and Virtual Deka support. The emulation uses the user's separately obtained, compatible firmware; no game ROM, translation ROM, proprietary BIOS, save, recording, DLC or external microSD artwork pack is supplied. R45's public version displays a distinct identity and QR to this source; firmware-update routes are disabled in this source-only release. Existing signatures / verification code are retained.
+
+Corresponding source for this revision: https://github.com/Rurounik/TamaNest/tree/release-r45

@@ -1,10 +1,10 @@
-# Rurounik R19
+# Rurounik R45
 
 **A virtual pet emulator for the Waveshare ESP32-S3-Touch-LCD-1.54.**
 
 Play classic and colour virtual pets on a single handheld device, with original firmware emulation, custom display options, improved audio and an expanded collection of classic systems.
 
-Rurounik R19 is an independently maintained, unofficial modification of **[TamaNest 1.9.1](https://github.com/WavieGotchi/TamaNest)** by WavieGotchi, focused on the 1.54-inch LCD hardware.
+Rurounik R45 is an independently maintained, unofficial modification of **[TamaNest 1.9.1](https://github.com/WavieGotchi/TamaNest)** by WavieGotchi, focused on the 1.54-inch LCD hardware.
 
 [![Platform](https://img.shields.io/badge/Platform-ESP32--S3-1f6feb)](https://github.com/espressif/esp-idf)
 [![Display](https://img.shields.io/badge/Display-240%20%C3%97%20240-555555)](#getting-started)
@@ -12,13 +12,15 @@ Rurounik R19 is an independently maintained, unofficial modification of **[TamaN
 
 [Supported systems](#supported-systems) · [Getting started](#getting-started) · [Build from source](#build-from-source) · [Credits](#credits-and-license)
 
-## Latest update — R20
+## Latest update — R45
 
-- Fixed Uratama's frozen return-from-school celebration animation.
-- The Uratama LCD now follows the stable-frame sampling approach used by Genjintch and Digimon, without relying on ROM-specific instruction addresses.
-- Confirmed on the Waveshare LCD 1.54 by the maintainer. No ROM changes or save format changes are required.
+- 4U / 4U+ connectivity: compatible app BLE and Touch Spot; BUMP follows the native guest flow. The 4U normal Japanese and supported English profiles can re-enter the app connection after a completed transfer.
+- R45 avoids the fragmented-internal-heap reconnection failure using a temporary contiguous reserve and lazy allocation of inactive V3/Uratama workspaces. Existing memory guards, saves and ROMs are preserved.
+- Revision-specific EZTOOLS/EZGROW for supported classic and colour models, including 4U English; Virtual Deka for supported Plus Color, Hexagontchi, iD and iD L revisions.
+- Previous R20 Uratama post-school LCD fix is retained. The R45 branch supersedes R19/R20 without modifying either the old branch or upstream.
+- Source-only release: the About screen, corresponding-source QR and update menu identify the unofficial R45 fork. Neither online nor SD-card firmware updates are offered until a fork-signed update service exists. USB app-only flashing is the supported update method for an existing compatible installation.
 
-R20 is a focused patch on the R19 release branch; the device's existing R19 label is unchanged.
+**Validation:** the maintainer confirmed repeated 4U English BLE transfers without reboot. Host regression checks passed on 14 Vintage models and three 4U profiles; 226/226 private-payload hashes matched. The public source is based on that revision with release-only branding and update isolation. A clean ESP-IDF build of this exact public tree and extended hardware verification are still pending. No ready-to-flash binary is distributed here.
 
 ## Features
 
@@ -31,7 +33,7 @@ R20 is a focused patch on the R19 release branch; the device's existing R19 labe
 | **Digimon battles** | Battles against compatible Digimon V1–V4 ROMs on your microSD card, including cross-version opponent graphics on compatible patches. Opponents are prepared once and cached for subsequent sessions. |
 | **Friends V8** | Meet virtual friends, reconnect with known friends and use supported native social activities without a second device. Original fonts, portraits and names are read from the local ROM. The daily BUMP limit is configurable. |
 | **Customization & DLC** | Per-game display settings, compatible downloadable content, Tama-Go figures and supported EZTOOLS features. |
-| **Connectivity** | MyMeets-compatible Bluetooth on Meets/On/Some, Wi-Fi file transfer and USB access to the microSD card. |
+| **Connectivity** | MyMeets-compatible Bluetooth on Meets/On/Some; compatible 4U/4U+ app BLE and Touch Spot; Wi-Fi file transfer and USB access to the microSD card. |
 | **Portable gameplay** | Persistent saves, configurable controls and power management tailored to the handheld. |
 
 ## Supported systems
@@ -113,12 +115,12 @@ Use the Quick Menu to adjust supported audio, display, brightness, game options 
 
 ## Build from source
 
-R19 is currently distributed as **source code**, not as a ready-to-flash firmware release.
+R45 is currently distributed as **source code**, not as a ready-to-flash firmware release.
 
-Use ESP-IDF 6.1 with the ESP32-S3 toolchain. The validated SDK reference for this source revision is `fff9895c82d744c7237be8847347bdd1b07c6643`.
+Use ESP-IDF 6.1 with the ESP32-S3 toolchain. The private build's recorded SDK reference is `fff9895c82d744c7237be8847347bdd1b07c6643`.
 
 ```bash
-git clone --branch release-r19 https://github.com/Rurounik/TamaNest.git
+git clone --branch release-r45 https://github.com/Rurounik/TamaNest.git
 cd TamaNest
 
 idf.py -B build-lcd154 -D IDF_TARGET=esp32s3 -D TAMANEST_BOARD=lcd154 -D SDKCONFIG=sdkconfig.lcd154 -D CMAKE_SUPPRESS_REGENERATION=ON reconfigure
@@ -127,7 +129,7 @@ ninja -C build-lcd154 all
 
 The resulting application binary is `build-lcd154/tamanest_lcd154.bin`.
 
-Use the build's matching bootloader and partition layout when performing a full installation. Preserve your existing saves before changing firmware. The upstream web installer and online update service distribute official TamaNest builds, **not Rurounik R19**; do not use them to update this fork.
+For an existing compatible LCD154 installation, use the app-only update method (do not erase the whole flash or overwrite the partition layout). Use the build's matching bootloader and partition layout only for a new installation where those are needed. Preserve your existing saves before changing firmware. The upstream web installer, SD-update binaries and online update service distribute official TamaNest builds, **not Rurounik R45**; do not use them to update this fork. R45's firmware-update menu and inherited web installer are intentionally disabled for this source-only branch.
 
 ## Support
 
@@ -137,7 +139,7 @@ For the original TamaNest project and its community, visit [WavieGotchi/TamaNest
 
 ## Credits and license
 
-Rurounik R19 is based on **TamaNest by WavieGotchi**, copyright © 2026 WavieGotchi, with modifications maintained by **Rurounik**.
+Rurounik R45 is based on **TamaNest by WavieGotchi**, copyright © 2026 WavieGotchi, with modifications maintained by **Rurounik**.
 
 - **[TamaEmu](https://github.com/maragotchi/tamaemu)** — maragotchi; colour emulation foundations.
 - **[Paramix Studio](https://github.com/mameise/Paramix-Studio)** — mameise; emulator cores, T18 emulation and classic system support.
@@ -148,6 +150,6 @@ Rurounik R19 is based on **TamaNest by WavieGotchi**, copyright © 2026 WavieGot
 
 Additional contributors, component licenses and attribution requirements are documented in [NOTICE.md](NOTICE.md). This project is distributed under the [GNU General Public License v3.0](LICENSE), subject to the applicable additional terms and component licenses.
 
-**Corresponding source:** [Rurounik/TamaNest — release-r19](https://github.com/Rurounik/TamaNest/tree/release-r19). Based on upstream TamaNest 1.9.1, commit `d95034c`.
+**Corresponding source:** [Rurounik/TamaNest — release-r45](https://github.com/Rurounik/TamaNest/tree/release-r45). Based on upstream TamaNest 1.9.1, commit `d95034c`.
 
 Game ROMs, proprietary BIOS files, personal saves and external artwork packs are not included. Tamagotchi, Digimon and Pokémon are trademarks of their respective owners. This is an independent community project and is not affiliated with or endorsed by Bandai or the other rights holders.

@@ -157,8 +157,8 @@ static int devil_quick_menu(devil_session *d,bool *wallpaper,bool *fullscreen,un
     while(!s_power_req){
         char pal[40],timing[32],snd[32],filter[32];snprintf(pal,sizeof pal,"PALETTE: %s",cl_pal_names[cl_pal_selected]);
         cl_timing46_label(timing,sizeof timing);snprintf(filter,sizeof filter,"FILTER: %s",*audio==DEVIL_PIEZO?(devil_piezo_filter_load()==3u?"REAL PIEZO":cl_audio_names[devil_piezo_filter_load()]):cl_audio_names[cl_audio_load(*audio==DEVIL_PHYSICAL_R53?"devilpie":"devilgotchi")]);snprintf(snd,sizeof snd,"AUDIO: %s",devil_sources[*audio]);
-        const char *const items[]={"RESUME","SAVE & EXIT",*wallpaper?"WALLPAPER: ON":"WALLPAPER: OFF","BRIGHTNESS","SOUND",pal,"RESET ROM",snd,timing,*fullscreen?"SIZE: FULL SCREEN":"SIZE: ORIGINAL",filter,devil_fast(d)?"ANIMATION: JAVA":"ANIMATION: PHYSICAL","JAVA MENU",devil_offline(d)?"OFFLINE TIME: ON":"OFFLINE TIME: OFF","SUSPEND"};
-        int r=run_list("DEVILGOTCHI",items,15,sel);if(r<=0)break;sel=r;
+        const char *const items[]={"RESUME","SAVE & EXIT",*wallpaper?"WALLPAPER: ON":"WALLPAPER: OFF","BRIGHTNESS","SOUND",pal,"RESET ROM",snd,timing,*fullscreen?"SIZE: FULL SCREEN":"SIZE: ORIGINAL",filter,devil_fast(d)?"ANIMATION: JAVA":"ANIMATION: PHYSICAL","JAVA MENU",devil_offline(d)?"OFFLINE TIME: ON":"OFFLINE TIME: OFF","SUSPEND","EZTOOLS"};
+        int r=run_list("DEVILGOTCHI",items,16,sel);if(r<=0)break;sel=r;
         if(r==1){action=CL_EXIT;break;}
         if(r==2){unsigned v=!*wallpaper;if(devil_setting_save("dvwall",v))*wallpaper=v;else cl_msg("WALLPAPER","SETTING SAVE FAILED",NULL);}
         else if(r==3)brightness_edit();else if(r==4)sound_edit();else if(r==5)cl_palette_menu(DEVIL_SETTINGS_ID);
@@ -189,6 +189,17 @@ static int devil_quick_menu(devil_session *d,bool *wallpaper,bool *fullscreen,un
             if(!s_power_req){devil_app_resume(d);if(!devil_elapsed(d,devil_wall_time()))cl_msg("OFFLINE TIME","INTERVAL TOO LONG",NULL);}
             break;
         }
+        else if(r==15){
+            const char *const tools[]={"EZCARE","EZGROW","BACK"};
+            int e=run_list("EZTOOLS",tools,3,0);
+            if(e>=0&&e<2&&!s_power_req){
+                if(devil_eztools(d,(unsigned)e+1u)){
+                    if(e==1)cl_msg("EZGROW","NEXT NATIVE MINUTE",NULL);
+                    break;
+                }
+                cl_msg("EZTOOLS","NOT AVAILABLE NOW","RETURN TO ROOM");
+            }
+        }
         cl_release_keys();
     }
     cl_release_keys();s_vlcd_direct=false;if(action!=CL_EXIT&&!s_power_req)pm_hold(s_pm_ui,false);return s_power_req?CL_EXIT:action;
@@ -197,22 +208,26 @@ static void devil_play(void){
     if(s_emu_running||s_t18||s_emu){cl_msg("DEVILGOTCHI","OTHER CORE ACTIVE",NULL);return;}
     uint8_t *rom=heap_caps_malloc(DEVIL_ROM_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!rom){cl_msg("DEVILGOTCHI","NOT ENOUGH PSRAM",NULL);return;}
-    if(!cl_read_exact(DEVIL_PATH,rom,DEVIL_ROM_BYTES)){free(rom);cl_msg("DEVILGOTCHI","ROM MISSING / SIZE","COPY DEVILGOTCHI.TNX");return;}
+    vp_loader_begin("devilgotchi","DEVILGOTCHI");
+    if(!cl_read_exact(DEVIL_PATH,rom,DEVIL_ROM_BYTES)){vp_loader_end();free(rom);cl_msg("DEVILGOTCHI","ROM MISSING / SIZE","COPY DEVILGOTCHI.TNX");return;}
+    vp_loader_step(30);
     uint8_t sha[32];devil_session *d=NULL;
     /* ESP-IDF 6.1 / Mbed TLS 4: same SHA-256 digest through the PSA API. */
     size_t sha_len=0;
     if(psa_crypto_init()==PSA_SUCCESS &&
        psa_hash_compute(PSA_ALG_SHA_256,rom,DEVIL_ROM_BYTES,sha,sizeof sha,&sha_len)==PSA_SUCCESS &&
        sha_len==sizeof sha)d=devil_open(rom,DEVIL_ROM_BYTES,sha);
-    if(!d){free(rom);cl_msg("DEVILGOTCHI","TNX INVALID / RAM LOW","CHECK USB LOG");return;}
+    if(!d){vp_loader_end();free(rom);cl_msg("DEVILGOTCHI","TNX INVALID / RAM LOW","CHECK USB LOG");return;}
     mkdir(CL_BASE "saves",0777);
     bool restored=devil_restore(d,DEVIL_SAVE);
+    vp_loader_step(65);
     /* Ignore legacy or invalid saves. No import, no extra ROM copy. */
     /* TamaNest default for a new life: physical cadence. Restored preferences remain intact. */
     if(!restored)devil_set_speed(d,false);
     uint8_t *art=cl_optional_art("devilgotchi","art","TCA1",CL_ART_BYTES);
     uint8_t *hd=cl_optional_art("devilgotchi","hd2","TCH2",8*CL_ICON_SIZE*CL_ICON_SIZE);
-    if(!art){free(hd);devil_close(d);free(rom);cl_msg("DEVILGOTCHI","ART MISSING / BAD CRC","COPY R55 SD FILES");return;}
+    if(!art){vp_loader_end();free(hd);devil_close(d);free(rom);cl_msg("DEVILGOTCHI","ART MISSING / BAD CRC","COPY R55 SD FILES");return;}
+    vp_loader_step(90);vp_loader_end();
     cl_release_keys();if(s_power_req){free(hd);free(art);devil_close(d);free(rom);return;}
     if(restored>0&&!devil_elapsed(d,devil_wall_time()))cl_msg("OFFLINE TIME","INTERVAL TOO LONG",NULL);
     unsigned audio=devil_setting("dvaudio",DEVIL_PIEZO);
@@ -233,6 +248,7 @@ static void devil_play(void){
     uint32_t last_rows[16]={0};unsigned last_icons=0;bool last_guide=false;
     devil_audio_resume(d,bank,use_pcm,audio,&base);
     ESP_LOGI(TAG,"[DEVIL_R55] %s PSRAM=%u internal=%u",restored?"RESTORED":"NEW",(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    vp_begin();
     while(!leave&&!s_power_req&&!devil_fault(d)){
         keys_poll();int64_t now=esp_timer_get_time();uint8_t k=s_keys&7;
         if(k==4){if(!c_since)c_since=now;else if(now-c_since>=2000000LL){
@@ -242,7 +258,7 @@ static void devil_play(void){
             if(action==CL_RESET){
                 if(!devil_reset_game(&d,rom,DEVIL_ROM_BYTES,sha,DEVIL_SAVE)){
                     cl_msg("RESET ROM","RESET FAILED",NULL);cl_release_keys();
-                }
+                }else{vp_remove("devilgotchi");vp_begin();}
                 generation=UINT64_MAX;memset(last_rows,0,sizeof last_rows);last_icons=0;sound_seq=0;
             }
             use_pcm=bank!=NULL;
@@ -270,6 +286,7 @@ static void devil_play(void){
         uint64_t gen=devil_generation(d);
         if(!panel_off&&devil_visual_ready(d)&&(full||gen!=generation)&&now>=next_frame){
             devil_draw_ctx draw={(const uint16_t *)art,art+CL_BG_BYTES,hd,devil_rows(d),devil_icons(d),wallpaper,fullscreen,devil_guide(d)};
+            vp_rows(draw.rows,draw.icons==0,cl_ink());
             if(last_guide!=draw.guide||(draw.guide&&last_icons!=draw.icons))full=true;
             const int64_t started=esp_timer_get_time();
             pm_hold(s_pm_disp,true);
@@ -286,6 +303,7 @@ static void devil_play(void){
     pm_hold(s_pm_ui,true);devil_buttons(d,0);
     if(devil_fault(d)){ESP_LOGE(TAG,"[DEVIL_R55] fault pc=%04x opcode=%04x cycles=%llu guestSP=%u internal=%u PSRAM=%u",devil_pc(d),devil_opcode(d),(unsigned long long)devil_cycles(d),devil_minsp(d),(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));error="CORE FAULT";}
     else if(!devil_commit_save(d))error="SAVE FAILED - CHECK SD";
+    if(!error)vp_commit("devilgotchi",-1);
     s_vintage_native_chords=false;cl_pm_end();cl_stop_workers();
     devil_audio_pause(d,use_pcm);free(bank);
     cl_pal_selected=0;cl_pal_yas=false;
