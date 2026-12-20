@@ -589,8 +589,12 @@ static bool cx_dirty(cx_session *g,const cx_frame *last,const cx_frame *f,bool f
 static bool cx_blit(cx_session *g,const cx_frame *f,int x0,int y0,int x1,int y1){
     int w=2*(x1-x0);if(w<=0||x0<0||x1>240||y0<0||y1>240||y1<=y0)return false;
     int n=(STRIP_BYTES/(w*2))&~1;if(n<2)return false;
+    /* LCD154 alone has the 480-to-240 staged shadow-buffer API.
+       AMOLED has a native 480x480 panel: send the same snapshot in sync strips. */
+#if CONFIG_TAMANEST_BOARD_LCD154
     const bool staged=cx_splb(g->game);
     if(staged)bsp_r02_frame_begin();
+#endif
     for(int Y=2*y0;Y<2*y1;Y+=n){
         int end=Y+n<2*y1?Y+n:2*y1;uint16_t *o=s_strip;
         for(int yy=Y;yy<end;yy+=2){uint16_t *line=o;
@@ -599,10 +603,15 @@ static bool cx_blit(cx_session *g,const cx_frame *f,int x0,int y0,int x1,int y1)
             o+=w;
             memcpy(o,line,(size_t)w*2);o+=w;
         }
+#if CONFIG_TAMANEST_BOARD_LCD154
         if(staged)bsp_r02_frame_stage(2*x0,Y,2*x1,end,s_strip);
-        else if(esp_lv_adapter_dummy_draw_blit(s_disp,2*x0,Y,2*x1,end,s_strip,true)!=ESP_OK)return false;
+        else
+#endif
+        if(esp_lv_adapter_dummy_draw_blit(s_disp,2*x0,Y,2*x1,end,s_strip,true)!=ESP_OK)return false;
     }
+#if CONFIG_TAMANEST_BOARD_LCD154
     if(staged&&!bsp_r02_frame_end(2*x0,2*y0,2*x1,2*y1,true))return false;
+#endif
     g->draw_rects++;g->draw_pixels+=(uint32_t)((x1-x0)*(y1-y0));return true;
 }
 typedef struct {cx_session *g;const cx_frame *f;} cx_draw_ctx;

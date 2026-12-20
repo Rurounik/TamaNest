@@ -1,6 +1,7 @@
+set(TN_OUR_CLASSICS_ENABLED TRUE)
 target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 # TamaNest Classic R2e: independent V3/T7 interpreter sources
-if(CONFIG_TAMANEST_BOARD_LCD154)
+if(TN_OUR_CLASSICS_ENABLED)
     set(TN6502_DIR "${CMAKE_CURRENT_LIST_DIR}/classic_6502")
     set(TN6502_VENDOR
         "${TN6502_DIR}/vintage_v3cpu.c"
@@ -75,7 +76,7 @@ set_source_files_properties(${TN_PMMINI_SOURCES} "${CMAKE_CURRENT_LIST_DIR}/pmmi
 # Do not apply legacy third-party warning exceptions to our wrapper or other cores.
 set_source_files_properties(${TN_PMMINI_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wno-error")
 
-# Devilgotchi R38 independent TNX v3 runtime (LCD154 Vintage only).
-if(CONFIG_TAMANEST_BOARD_LCD154)
+# Devilgotchi R38 independent TNX v3 runtime (independent R45 Classics).
+if(TN_OUR_CLASSICS_ENABLED)
     target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/devil/devil_bridge.cpp")
 endif()

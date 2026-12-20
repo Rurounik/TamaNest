@@ -1614,6 +1614,8 @@ uint32_t t18_fp_pc, t18_fp_calls;
 static const uint32_t FP_HEAD[12] = { 0xe92d47f0u, 0xe1a07000u, 0xe1a08001u, 0xe20040ffu, 0xe0843002u, 0xe28350ffu,
     0xe1a05425u, 0xe2644c01u, 0xe1540002u, 0x21a04002u, 0xe3540c01u, 0x0a000040u };
 #define FP_CYC 2895
+/* (2026-12-16) saving: the call counted at t18_fp_q/16 of its game time (main.c sets 4 while the game writes its flash; it
+ * replaced "the whole game CPU 4x", which also sped up whatever the pet did on screen while the game saved) */
 uint32_t t18_fp_q = 16;
 #define FP_CHG ((FP_CYC * t18_fp_q) >> 4)
 void t18_fp_find(void)
@@ -1927,7 +1929,7 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
     AF_ENTER();
     if ((c->cpsr >> 30) == 3u) goto slow;
 #ifdef T18_XJIT
-    if (left > 0) goto axjent;   /* (2026-12-03: as thumb_run) */
+    if (left > 0) goto axjent;   /* (2026-12-03: as thumb_run; 2026-12-16: also without the translator, for the natives) */
 #endif
     for (;;) {
         if ((pc >> 16) != fpage) {
@@ -2081,6 +2083,8 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
 #ifdef T18_XJIT
         /* a translated ARM block from here (as in thumb_run) */
     axjent:
+        /* (2026-12-16) the native loops (copy, delay, flash write, flash byte loops) also run while the translator is off
+         * (MyMeets lends its memory to Bluetooth: a gift's save ran at x0.10 because every flash write was interpreted) */
         while (st.nhi == 0) {
             if (__builtin_expect(pc == t18_mc_pc, 0) && pc
                 && st.hpc - pc >= 0x10u && st.ipc - pc >= 0x10u && st.ppc - pc >= 0x10u && NATT(0, mc_native(c, &pc, &left, &fnz, &fc, &fv))) {
@@ -2125,7 +2129,7 @@ static void arm_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint32_
                     continue;
                 }
             }
-            if (!xjok) break; /* native operations survive JIT memory lending */
+            if (!xjok) break;                             /* (no translator: natives only) */
             if (__builtin_expect(st.hpc != xj_stops[0] || st.ipc != xj_stops[1] || st.ppc != xj_stops[2], 0)) {
                 xj_unlink_all(); xj_stops[0] = st.hpc; xj_stops[1] = st.ipc; xj_stops[2] = st.ppc; t18_xj_stopflush++;
             }
@@ -2294,7 +2298,12 @@ static void w_rlog(uint32_t a, uint32_t n, const uint8_t *m) {
 void t18_jit_idle_pc(arm7_t *c, uint32_t pc);
 #endif
 uint32_t t18_ipc_skip, t18_ipc_fail;   /* (reset with t18_idle_reset at a game start) */
-void t18_idle_reset(void) { t18_ipc_skip = t18_ipc_fail = 0; }
+void t18_idle_reset(void) {
+    t18_ipc_skip = t18_ipc_fail = 0;
+#ifdef T18_IDLE_MEMO
+    rm_ok=0;
+#endif
+}
 static void idle_try(arm7_t *c, uint64_t target) {
     uint32_t r0[16], cpsr0 = c->cpsr, p0 = c->r[15];
     uint64_t start = c->cycles;

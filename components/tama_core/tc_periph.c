@@ -2,6 +2,7 @@
  * without floating point. Time comes from counted cycles. */
 #include "tc.h"
 #include "tn4u/tn4u_core.h"
+#include "esp_attr.h"
 #define CMU_BASE 0x301B00u
 #define IOB(a) e->ioram[(a) - e->dev.io_base]
 #define IR_BASE  0x300B10u
@@ -74,15 +75,16 @@ static void itc_scan(Emu *e);
  * acknowledged with its address, a read returns the register. Not saved with the session (the chip
  * powers up again). */
 #define IR_TRIG (IR_BASE + 5u)
-static struct { uint8_t reg[0x40], q[192], fifo_n, q_n, wr, tx;
+static EXT_RAM_BSS_ATTR struct { uint8_t reg[0x40], q[192], fifo_n, q_n, wr, tx;   /* (TamaNest: PSRAM, only the 4U uses it) */
     uint8_t fifo[64], fifo_pos, real_fifo, field, mode; unsigned polls, activity; bool touched;
+    uint32_t ph, pn_bytes;   /* (TamaNest 2026-12-19) hash and count of the UART traffic since the last poll-loop pass */
 } g_pn;
 static bool tn4u_enabled, tn4u_irq_owned, tn4u_exact, tn4u_bump_active;
 static uint64_t tn4u_adc_due;
 static uint32_t tn4u_skip_cycles;
 /* R37: owner-task-only, no heap or save-layout changes. A bounded PC histogram
  * is sampled at existing peripheral ticks; it is not an instruction trace. */
-static struct { uint32_t pc[8], hits[8], samples, short_cycles, tick_host_sum; } tn4u_r37;
+static EXT_RAM_BSS_ATTR struct { uint32_t pc[8], hits[8], samples, short_cycles, tick_host_sum; } tn4u_r37;
 static void tn4u_r37_reset(void) { memset(&tn4u_r37,0,sizeof tn4u_r37); }
 static void __attribute__((noinline)) tn4u_r37_sample(uint32_t pc,uint32_t host_tick) {
     unsigned empty=8;
@@ -111,8 +113,8 @@ void tc_tn4u_bump_end(void) { tn4u_bump_active=false; }
 uint32_t tc_tn4u_skipped(void) { return tn4u_skip_cycles; }
 static unsigned tn4u_native_mode;
 void tc_tn4u_select_mode(unsigned m) { tn4u_native_mode=m; if(m)g_pn.mode=(uint8_t)m; }
-static tn4u_radio pn_card;
-static tn4u_peer pn_peer;
+static EXT_RAM_BSS_ATTR tn4u_radio pn_card;
+static EXT_RAM_BSS_ATTR tn4u_peer pn_peer;
 void tc_tn4u_begin(uint8_t *reply) { tn4u_radio_init(&pn_card,reply); }
 void tc_tn4u_detach(void) { tn4u_radio_init(&pn_card,NULL); tn4u_peer_init(&pn_peer,NULL,0); }
 void tc_tn4u_enable(bool enabled) { tn4u_enabled=enabled; if(!enabled) tn4u_irq_owned=false; }
@@ -185,7 +187,7 @@ static void pn_radio_send(void) {
 static const uint8_t pn_init[] = { 0x01, 0x20, 0x11, 0x3F, 0x14, 0x80, 0x15, 0x40, 0x18, 0x84, 0x19, 0x4D, 0x1F, 0xEB, 0x26, 0x48, 0x27, 0x88, 0x37, 0x82 };
 TC_SRAM static void pn_host_byte(Emu *e, uint8_t b)
 {
-    (void)e; g_pn.touched=true;
+    (void)e; g_pn.touched=true; g_pn.ph = (g_pn.ph ^ b) * 16777619u; g_pn.pn_bytes++;
     uint8_t *r = g_pn.reg, a = g_pn.wr & 0x3F, v;
     if (!r[0x37]) for (unsigned i = 0; i < sizeof pn_init; i += 2) r[pn_init[i]] = pn_init[i + 1];   /* power up */
     if (g_pn.wr) {                                      /* register write, acknowledged with the address */
@@ -210,6 +212,7 @@ TC_SRAM static void pn_host_byte(Emu *e, uint8_t b)
         else if (a == 0x08) v = (tn4u_enabled && pn_card.armed && pn_card.pps && g_pn.real_fifo && g_pn.fifo_n) ? 1 : (((r[1] & 0x0F) == 0x0C || (r[1] & 0x0F) == 0x08) ? 0x05 : 0x00);
         a = v;
     } else { g_pn.wr = (uint8_t)(0x40 | b); if(tn4u_enabled) g_pn.tx=1; return; }
+    g_pn.ph = (g_pn.ph ^ (0x100u | a)) * 16777619u;
     if (g_pn.q_n < (tn4u_enabled ? sizeof g_pn.q : 16u)) g_pn.q[g_pn.q_n++] = a;
     g_pn.tx = 1;
 }
@@ -223,6 +226,39 @@ TC_SRAM static void pn_tick(Emu *e)
         IOB(IR_STAT) |= 0x01u; f |= 0x10;
     }
     if (f) { IOB(0x300286) |= f; itc_scan(e); }
+}
+
+/* ---- 4U BUMP: steady poll-loop passes (TamaNest 2026-12-19) ------------------------------------
+ * While a BUMP searches for the other toy, the game polls the PN512 in a loop (4U+ 0x252de28, 4U 0x24f5c78):
+ * send three register reads (0x0A, 0x08, 0x06) through its UART ring buffers, wait for the three answers (six
+ * UART interrupts), check them and the time, go round again. Our chip model answers the same every time, so a pass
+ * leaves the game exactly as the pass before did (the ring buffers reset at every send). Once two passes in a row
+ * had the same traffic and interrupts, the next passes up to the next peripheral event (a timer interrupt
+ * changes the time the loop looks at) are counted as done: about 70,000 UART interrupts per second of game time
+ * stopped emulation at ~15 % speed on the ESP. The UART is idle at the back edge, so nothing is left half-done. */
+static struct { uint64_t cyc; uint32_t pc, ph, irq, len, bytes; uint8_t steady; } g_pass; static uint32_t g_pass_dirq;
+uint32_t tc_tn4u_pass_skip(Emu *e, uint32_t iaddr, uint64_t cyc, uint64_t ziel, int32_t left)
+{
+    uint32_t ph = g_pn.ph, irq = tc_prof.irq_taken, bytes = g_pn.pn_bytes, skip = 0;
+    g_pn.ph = 2166136261u; g_pn.pn_bytes = 0;
+    bool idle = !g_pn.tx && !g_pn.q_n && !(IOB(IR_STAT) & 0x01u) && !(IOB(0x300286) & 0x30u) && !e->pending_irq;
+    if (g_pass.pc == iaddr && idle && cyc > g_pass.cyc) {
+        uint32_t len = (uint32_t)(cyc - g_pass.cyc), dirq = irq - g_pass.irq;
+        bool same = ph == g_pass.ph && bytes == g_pass.bytes && bytes == 3u && dirq == g_pass_dirq && dirq <= 8u &&
+                    len + 600u > g_pass.len && g_pass.len + 600u > len;
+        g_pass.steady = same ? (uint8_t)(g_pass.steady < 2 ? g_pass.steady + 1 : 2) : 0;
+        g_pass.len = len; g_pass_dirq = dirq;
+        if (g_pass.steady >= 2 && len >= 200u) {
+            uint64_t due = e->last_tick + periph_next(e);
+            if (due > ziel) due = ziel;
+            uint64_t room = due > cyc + 1u ? due - cyc - 1u : 0;   /* (like the delay skip: past the 256-cycle tick, up to the next real event) */
+            (void)left;
+            uint64_t n = room / len;
+            if (n) { skip = (uint32_t)(n * len); g_pass.cyc = cyc + skip; g_pass.irq = irq; g_pass.ph = ph; g_pass.bytes = bytes; return skip; }
+        }
+    } else g_pass.steady = 0;
+    g_pass.pc = iaddr; g_pass.cyc = cyc; g_pass.irq = irq; g_pass.ph = ph; g_pass.bytes = bytes;
+    return 0;
 }
 
 #ifdef TC_IRLINK

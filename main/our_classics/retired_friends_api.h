@@ -1,4 +1,5 @@
-/* Retired Wavie Classic API: inert shared-UI type compatibility only. */
+/* Retired API: declarations only for inert shared UI; no Classic engine. */
+#pragma once
 #include <stddef.h>
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -33,4 +34,5 @@ static inline bool fl_ui_back(void) { return false; }
 static inline void fl_ui_cancel(void) {  }
 static inline bool fl_ui_save(uint32_t save_crc, bool (*write)(void)) { return false; }
 static inline bool fl_recover(uint32_t save_crc) { return false; }
+
 #pragma GCC diagnostic pop

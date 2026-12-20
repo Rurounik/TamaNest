@@ -42,6 +42,7 @@ void t18g_set_native_rate(unsigned hz);
  * adult), +0x20 Tamapoints (16 bit), +0x52 stage (0 egg .. 4 adult), +0x16 flags (bit 0 sick, bit 7 toothache,
  * bit 4 gone), +0x0C calls). -1 / nothing while not found. Emulator task (or between run calls) for writes. */
 uint32_t t18g_param_addr(void);
+uint32_t t18g_age_sec_off(void);         /* EZGROW: Param offset of the age's seconds counter, 0 = unknown */
 int t18g_param_rd(uint32_t off, int n);
 void t18g_param_wr(uint32_t off, uint32_t v, int n);
 
@@ -50,6 +51,7 @@ void t18g_param_wr(uint32_t off, uint32_t v, int n);
 void t18g_ram_copy(uint8_t *dst);
 int t18g_ram_rd(uint32_t addr);
 uint32_t t18g_loc_switch(void);           /* pet data offset of the downloaded-location switches (slot 0, slot 1 = +1), 0 = unknown */
+bool t18g_home_shortcut(bool armed);    /* FAST MENUS: skip the half-second wait back to the home screen (after each step) */
 uint32_t t18g_home_byte(void);            /* address of the "home room on screen" byte, 0 = not found */
 int t18g_away(void);                      /* 1 = the pet is out (outing / hotel), 0 = no, -1 = unknown for this ROM */           /* one byte of the game's RAM (0xF8000000..), -1 outside */
 
@@ -65,10 +67,16 @@ bool t18g_clock_was_set(void);            /* the game set its own clock since th
 bool t18g_snapshot(void);                 /* into memory (PSRAM) */
 bool t18g_write_snapshot(const char *path);
 bool t18g_load(const char *path);         /* false: no save / not for this ROM: keep the fresh start */
+bool t18g_load_nomem(void);               /* (2026-12-18) the last t18g_load failed for want of PSRAM (not a bad save) */
+int t18g_save_blocks(const char *path);     /* 64 KB flash blocks a save changes, -1 = none */
+uint32_t t18g_cow_fails(void);            /* (2026-12-18) flash writes lost since the game opened (no PSRAM): never save then */
+int t18g_sleep_state(void);               /* (2026-12-18) the game's own answer: 0 awake, 1 just woke, 2 sleepy, 3 asleep, -1 unknown (emulator task) */
 bool t18g_flash_written(void);            /* the game wrote its own flash since the last call */
 uint32_t t18g_flash_blocks(void);         /* 64 KB blocks the game has written so far */
 
 /* the toy's Bluetooth (t18_ble.c; emulator task only) */
 void t18g_ble_connect(int on);                          /* a phone connected / gone */
 int t18g_ble_from_phone(const uint8_t *d, int n);       /* 1 taken, 0 no room yet (try again later) */
+int t18g_ir_menu(void); /* native connection dispatcher: 1 active, 0 inactive, -1 unknown ROM */
+int t18g_ir_rx_enabled(void); /* guest UART receiver enabled */
 int t18g_ble_discoverable(void);                        /* the game wants to be found (its app mode) */

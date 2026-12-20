@@ -11,6 +11,10 @@ void t18ble_service(void);
 /* the game ended: Bluetooth off at once */
 void t18ble_stop_now(void);
 bool t18ble_on(void);
+bool t18ble_peer_waiting(void); /* bounded guest hold during discovery or peer reply */
+void t18ble_peer_slice(void); /* snapshot native FIFO availability for one emulator slice */
+bool t18ble_peer_ready(void); /* established peer, not phone BLE */
+bool t18ble_peer_active(void); /* automatic native IR transport */
 /* the game ended (after t18ble_stop_now): free the message queues */
 void t18ble_release(void);
 /* statistics for the log (packets to the game / to the phone, connected) */

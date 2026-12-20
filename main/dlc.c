@@ -391,6 +391,22 @@ void dlc_name(const uint8_t *p, size_t len, char *out, size_t n)
     out[k] = 0;
     while (k && out[k - 1] == ' ') out[--k] = 0;
     if (ascii && k) return;
+    /* (2026-12-18) else the name the game shows, in the game's letters at 0x5E (English P's items: bytes, 4U+: 16-bit;
+     * 0xE0 = A, 0xC6 = 0, 0xFF / 0x6C = space), if every character is one of those. (iD L keeps it elsewhere.) */
+    if (len >= 0x5E + 32) {
+        k = 0; bool ok = true;
+        const bool w16 = p[0x5E] && p[0x5E] < 0x20;   /* (4U+: 16-bit characters, high byte 0x04) */
+        for (size_t i = 0x5E; i < 0x5E + (w16 ? 32 : 16); i += w16 ? 2 : 1) {
+            const uint8_t c = w16 ? p[i + 1] : p[i];
+            if (!c || (w16 && p[i] != p[0x5E])) break;
+            char o = c >= 0xE0 && c <= 0xF9 ? (char)('A' + c - 0xE0) : c >= 0xC6 && c <= 0xCF ? (char)('0' + c - 0xC6) : c == 0xFF || c == 0x6C ? ' ' : 0;
+            if (!o) { ok = false; break; }
+            if (k + 1 < n) out[k++] = o;
+        }
+        out[k] = 0;
+        while (k && out[k - 1] == ' ') out[--k] = 0;
+        if (ok && k >= 2) return;
+    }
     k = 0;                                            /* else its ASCII id */
     for (size_t i = 0x34; i < 0x48 && p[i] >= 32 && p[i] <= 126 && k + 1 < n; i++) out[k++] = (char)p[i];
     out[k] = 0;

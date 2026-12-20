@@ -1,5 +1,5 @@
 /* Vintage Classics: independent R3k runtime from the owner-supplied source tree.
- * Included only on LCD154 with TN_OUR_CLASSICS. The original Wavie Classic engine is not compiled. No ROM or save migration. */
+ * Included on AMOLED 2.16 with TN_OUR_CLASSICS. The original Wavie Classic engine is not compiled. No ROM or save migration. */
 #include "classic_runtime.inc"
 
 static void our_classics_menu(void)

@@ -108,19 +108,60 @@ static int paeth(int a, int b, int c)
     return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 }
 
-static bool inflate_all(const uint8_t *in, size_t in_n, uint8_t *out, size_t out_n)
+/* (2026-12-15) unpack the IDAT chunks straight from the file: no copy of all the packed data first (that copy
+ * cost about the file's size in PSRAM, and a game running from memory, e.g. a P's, can be short of it) */
+typedef struct { const uint8_t *f; size_t n; } Chunks;
+static const uint8_t *next_idat(const Chunks *c, size_t *pos, uint32_t *len)
 {
+    while (*pos + 12 <= c->n) {
+        const uint32_t l = be32(c->f + *pos);
+        const uint8_t *t = c->f + *pos + 4;
+        if (l > c->n - *pos - 12) return NULL;
+        const size_t at = *pos + 8;
+        *pos += 12 + l;
+        if (!memcmp(t, "IDAT", 4)) { *len = l; return c->f + at; }
+        if (!memcmp(t, "IEND", 4)) return NULL;
+    }
+    return NULL;
+}
+static bool inflate_chunks(const Chunks *c, uint8_t *out, size_t out_n)
+{
+    size_t pos = 8; uint32_t len = 0;
+    const uint8_t *in = next_idat(c, &pos, &len);
+    if (!in) return false;
 #ifdef IMG_HOST
-    uLongf n = out_n;
-    return uncompress(out, &n, in, in_n) == Z_OK && n == out_n;
+    z_stream z; memset(&z, 0, sizeof z);
+    if (inflateInit(&z) != Z_OK) return false;
+    z.next_out = out; z.avail_out = (uInt)out_n;
+    int r = Z_OK;
+    while (in) {
+        z.next_in = (Bytef *)in; z.avail_in = len;
+        r = inflate(&z, Z_NO_FLUSH);
+        if (r == Z_STREAM_END || (r != Z_OK && r != Z_BUF_ERROR)) break;
+        in = next_idat(c, &pos, &len);
+    }
+    const bool ok = r == Z_STREAM_END && z.total_out == out_n;
+    inflateEnd(&z);
+    return ok;
 #else
     tinfl_decompressor *d = IMG_ALLOC(sizeof *d);   /* ~11 KB: not on a task stack */
     if (!d) return false;
     tinfl_init(d);
-    size_t ni = in_n, no = out_n;
-    tinfl_status st = tinfl_decompress(d, in, &ni, out, out, &no, TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    size_t done = 0;
+    tinfl_status st = TINFL_STATUS_FAILED;
+    while (in) {
+        size_t p2 = pos; uint32_t l2 = 0;
+        const bool more = next_idat(c, &p2, &l2) != NULL;
+        size_t ni = len, no = out_n - done;
+        st = tinfl_decompress(d, in, &ni, out, out + done, &no,
+                              TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF | (more ? TINFL_FLAG_HAS_MORE_INPUT : 0));
+        done += no; in += ni; len -= (uint32_t)ni;
+        if (st == TINFL_STATUS_DONE || st < 0) break;
+        if (st == TINFL_STATUS_NEEDS_MORE_INPUT) { if (len) continue; in = next_idat(c, &pos, &len); continue; }
+        if (st == TINFL_STATUS_HAS_MORE_OUTPUT) break;  /* (more data than the picture needs) */
+    }
     IMG_FREE(d);
-    return st == TINFL_STATUS_DONE && no == out_n;
+    return st == TINFL_STATUS_DONE && done == out_n;
 #endif
 }
 
@@ -172,6 +213,15 @@ static bool bmp_head(const uint8_t *f, size_t n, int *w, int *h)
     return true;
 }
 
+static bool webp_head(const uint8_t *f, size_t n) { return n >= 12 && !memcmp(f, "RIFF", 4) && !memcmp(f + 8, "WEBP", 4); }
+bool img_is_webp(const char *path)
+{
+    uint8_t h[12]; FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    const bool ok = fread(h, 1, sizeof h, f) == sizeof h && webp_head(h, sizeof h);
+    fclose(f);
+    return ok;
+}
 bool img_size(const char *path, int *w, int *h)
 {
     FILE *f = fopen(path, "rb");
@@ -191,6 +241,7 @@ bool img_load(const char *path, int w, int h, uint16_t *rgb, uint8_t *alpha, int
     Pic p; memset(&p, 0, sizeof p);
     p.trns_grey = p.trns_r = -1;
     if (!f) { if (n == (size_t)-1) FAIL("file over %u MB", IMG_MAX_FILE >> 20); FAIL("not found / not readable"); }
+    if (webp_head(f, n)) FAIL("a WebP picture, not PNG (save it again as PNG)");
     if (png_head(f, n, &p.w, &p.h)) {
         p.depth = f[24]; p.ctype = f[25];
         if (f[26] || f[27]) FAIL("unknown PNG compression");
@@ -204,35 +255,29 @@ bool img_load(const char *path, int w, int h, uint16_t *rgb, uint8_t *alpha, int
         p.stride = 1 + ((size_t)p.w * (size_t)ch * (size_t)p.depth + 7) / 8;
         size_t raw_n = p.stride * (size_t)p.h;
         if (raw_n > IMG_MAX_RAW) FAIL("picture %dx%d too big", p.w, p.h);
-        /* chunks: gather IDAT data, palette and transparency */
+        /* chunks: palette and transparency; the IDAT data is unpacked where it is (inflate_chunks) */
         size_t idat_n = 0, pos = 8;
-        for (int pass = 0; pass < 2; pass++) {    /* 1: measure IDAT, 2: copy it */
-            pos = 8; idat_n = 0;
-            while (pos + 12 <= n) {
-                uint32_t len = be32(f + pos);
-                const uint8_t *type = f + pos + 4, *d = f + pos + 8;
-                if (len > n - pos - 12) FAIL("PNG file cut short");
-                if (!memcmp(type, "IDAT", 4)) { if (pass) memcpy(idat + idat_n, d, len); idat_n += len; }
-                else if (!pass && !memcmp(type, "PLTE", 4)) {
-                    p.npal = (int)(len / 3 > 256 ? 256 : len / 3);
-                    for (int i = 0; i < p.npal; i++) { p.pal[i][0] = d[i * 3]; p.pal[i][1] = d[i * 3 + 1]; p.pal[i][2] = d[i * 3 + 2]; p.pal[i][3] = 255; }
-                } else if (!pass && !memcmp(type, "tRNS", 4)) {
-                    if (p.ctype == 3) for (uint32_t i = 0; i < len && i < 256; i++) p.pal[i][3] = d[i];
-                    else if (p.ctype == 0 && len >= 2) p.trns_grey = d[0] << 8 | d[1];
-                    else if (p.ctype == 2 && len >= 6) { p.trns_r = d[0] << 8 | d[1]; p.trns_g = d[2] << 8 | d[3]; p.trns_b = d[4] << 8 | d[5]; }
-                    if (p.depth < 16 && p.ctype == 0) p.trns_grey &= 0xff;
-                    if (p.depth < 16 && p.ctype == 2) { p.trns_r &= 0xff; p.trns_g &= 0xff; p.trns_b &= 0xff; }
-                } else if (!memcmp(type, "IEND", 4)) break;
-                pos += 12 + len;
-            }
-            if (!pass) {
-                if (!idat_n) FAIL("PNG without picture data");
-                if (p.ctype == 3 && !p.npal) FAIL("PNG palette missing");
-                if (!(idat = IMG_ALLOC(idat_n))) FAIL("not enough memory");
-            }
+        while (pos + 12 <= n) {
+            uint32_t len = be32(f + pos);
+            const uint8_t *type = f + pos + 4, *d = f + pos + 8;
+            if (len > n - pos - 12) FAIL("PNG file cut short");
+            if (!memcmp(type, "IDAT", 4)) idat_n += len;
+            else if (!memcmp(type, "PLTE", 4)) {
+                p.npal = (int)(len / 3 > 256 ? 256 : len / 3);
+                for (int i = 0; i < p.npal; i++) { p.pal[i][0] = d[i * 3]; p.pal[i][1] = d[i * 3 + 1]; p.pal[i][2] = d[i * 3 + 2]; p.pal[i][3] = 255; }
+            } else if (!memcmp(type, "tRNS", 4)) {
+                if (p.ctype == 3) for (uint32_t i = 0; i < len && i < 256; i++) p.pal[i][3] = d[i];
+                else if (p.ctype == 0 && len >= 2) p.trns_grey = d[0] << 8 | d[1];
+                else if (p.ctype == 2 && len >= 6) { p.trns_r = d[0] << 8 | d[1]; p.trns_g = d[2] << 8 | d[3]; p.trns_b = d[4] << 8 | d[5]; }
+                if (p.depth < 16 && p.ctype == 0) p.trns_grey &= 0xff;
+                if (p.depth < 16 && p.ctype == 2) { p.trns_r &= 0xff; p.trns_g &= 0xff; p.trns_b &= 0xff; }
+            } else if (!memcmp(type, "IEND", 4)) break;
+            pos += 12 + len;
         }
+        if (!idat_n) FAIL("PNG without picture data");
+        if (p.ctype == 3 && !p.npal) FAIL("PNG palette missing");
         if (!(raw = IMG_ALLOC(raw_n))) FAIL("not enough memory");
-        if (!inflate_all(idat, idat_n, raw, raw_n)) FAIL("PNG data damaged");
+        { const Chunks ck = { f, n }; if (!inflate_chunks(&ck, raw, raw_n)) FAIL("PNG data damaged"); }
         IMG_FREE(idat); idat = NULL;
         IMG_FREE(f); f = NULL;                    /* (only the unpacked rows are needed now) */
         /* undo the row filters */

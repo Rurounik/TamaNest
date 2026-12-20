@@ -1,0 +1,2 @@
+# Preserve the exact source and CMD bytes covered by SOURCE_AUDIT.json on Windows.
+* -text

@@ -1,0 +1,35 @@
+=== test_amoled_port ===
+test_compatibility_headers (__main__.PortTests.test_compatibility_headers) ... ok
+test_mode_sources_pinned (__main__.PortTests.test_mode_sources_pinned) ... ok
+test_provider_exclusive (__main__.PortTests.test_provider_exclusive) ... ok
+test_touch_render (__main__.PortTests.test_touch_render) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.128s
+
+OK
+=== updater ===
+test_bad_table (__main__.Test.test_bad_table) ... ok
+test_capacity_failure (__main__.Test.test_capacity_failure) ... ok
+test_check (__main__.Test.test_check) ... ok
+test_selection_verify_failure (__main__.Test.test_selection_verify_failure) ... ok
+test_success_both_slots_and_layouts (__main__.Test.test_success_both_slots_and_layouts) ... ok
+test_unconfirmed_previous (__main__.Test.test_unconfirmed_previous) ... ok
+test_verify_failure_no_commit (__main__.Test.test_verify_failure_no_commit) ... ok
+test_write_failure_no_commit (__main__.Test.test_write_failure_no_commit) ... ok
+test_wrong_board (__main__.Test.test_wrong_board) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.319s
+
+OK
+=== R45 workspace synthetic ===
+V3 scenario=0 size=3088 hash=8693a0ca EEPROM reset PASS
+V3 scenario=1 size=3088 hash=8693a0ca EEPROM reset PASS
+URA scenario=0 size=4112 hash=dd9fd13c EEPROM reset PASS
+URA scenario=1 size=4112 hash=dd9fd13c EEPROM reset PASS
+PASS internal workspace allocated only on entry, released twice safely; states total 7088 bytes; cold LCD snapshots 1536 bytes
+=== native tools ===
+IDF_PATH: None
+idf.py: None
+xtensa-esp-elf-gcc: None

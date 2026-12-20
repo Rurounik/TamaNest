@@ -619,6 +619,25 @@ lv_display_t *bsp_display_start_with_config(bsp_display_cfg_t *cfg)
     return disp;
 }
 
+/* R45 Classics only. The CST9217 coordinates already use the BSP's
+ * swap/mirror configuration. Convert the 480-square logical panel to
+ * the original Classics 240-square coordinate system exactly once.
+ * Normal LVGL typing remains unchanged (its input device is disabled
+ * during Classics, as at boot). */
+bool bsp_vintage_touch_point(int *x, int *y)
+{
+    if (!tp || !x || !y) return false;
+    esp_lcd_touch_point_data_t point = {0};
+    uint8_t n = 0;
+    if (esp_lcd_touch_read_data(tp) != ESP_OK ||
+        esp_lcd_touch_get_data(tp, &point, &n, 1) != ESP_OK ||
+        n == 0 || point.x >= BSP_LCD_H_RES || point.y >= BSP_LCD_V_RES)
+        return false;
+    *x = point.x / 2;
+    *y = point.y / 2;
+    return true;
+}
+
 lv_indev_t *bsp_display_get_input_dev(void)
 {
     return disp_indev;

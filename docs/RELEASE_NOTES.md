@@ -1,16 +1,124 @@
-# Rurounik R45 (unofficial fork)
+# TamaNest 1.12.0
 
-Source-only release, derived from the R19/R20 fork and the private R45 code. See the root README for the current feature list, validation scope and build/update instructions.
+## Thank you, Rurounik
 
-- 4U JP/EN app reconnection, 4U+ and Touch Spot, native BUMP.
-- EZTOOLS/EZGROW for compatible ROM revisions and Virtual Deka for supported colour models.
-- R45 reserve/heap checks and dynamic Classic workspaces; no save-format or ROM changes relative to private R44.
-- About screen and QR point here. Online/SD firmware updates and web installer are disabled until a fork-signed release is available.
-- Only source is distributed. Public build and physical smoke test remain to be done.
+The 4U / 4U+ BUMP, Touch Spot cards and app link, and the classic EZTOOLS are **Rurounik**'s work. I brought them
+into TamaNest and tested them. Thank you, Rurounik!
 
----
+## New
 
-## Upstream history (preserved for attribution)
+- **BUMP for the 4U and 4U+** (quick menu > GAME > BUMP): the toy's own NFC BUMP without a second toy. Choose it on
+  the home screen while your pet is awake; if a little animation is playing, TamaNest waits and tries again.
+- **Touch Spot cards and app link for the 4U and 4U+:** with Rurounik's companion app on an Android phone or tablet,
+  TamaNest receives Touch Spot cards and links with the app over Bluetooth.
+- **Classic EZTOOLS** (quick menu > EZTOOLS): EZCARE and EZGROW for P1, P1 (Japan), P2, Angel, Morino, Umino,
+  Genjintchi, Mothra, Tamaotch (EZGROW moves it on by an hour), Yasashii, Digimon V1 (English), V2, V3 and V4,
+  Connection V3, Uratama, Tama-Go and Friends, plus EZGOTCHI (points) for Connection V3, Uratama, Tama-Go and Friends.
+  The Santaclautchi has EZCARE.
+
+## Improvements
+
+- **Saves while the pet sleeps:** while the game's screen is off, TamaNest now saves every hour (every 5 minutes
+  while you play). Before, a sleeping pet was sometimes saved only when you left the game.
+- **P's catch game:** its occasional slow moments should be much less noticeable now, as the game no longer races
+  ahead afterwards to catch up.
+- **EZGROW** now also works on the Japanese P's and on more 4U+ dumps.
+
+# TamaNest 1.11.0
+
+## Thank you, Rurounik
+
+EZGROW for Plus Color, iD, iD L, P's, 4U and 4U+, VIRTUAL DEKA and the Devilgotchi's EZTOOLS are **Rurounik**'s
+work. I brought them into TamaNest and tested them. Thank you, Rurounik!
+
+## New
+
+- **EZGROW** (quick menu > EZTOOLS): your pet grows to its next stage now. TamaNest only brings the moment forward;
+  the game evolves the pet itself, with its own animation. Works for Plus Color, Hexagontchi, iD, iD Lovely
+  Melody, iD L (incl. 15th Anniversary and Princess Spacy), P's English, 4U, 4U+ English and Meets/On/Some. On
+  Meets/On/Some, TamaNest asks the game itself whether the pet is asleep,
+  and if it is, EZGROW waits for another time.
+- **VIRTUAL DEKA** (quick menu > EZTOOLS): donate 1000 Gotchi Points to the Big Heart Tamagotchi for the
+  Magokorotchi item. For Plus Color, Hexagontchi, iD, iD Lovely Melody and iD L (incl. 15th Anniversary and Princess
+  Spacy).
+- **Devilgotchi EZTOOLS:** EZCARE and EZGROW for the Devilgotchi.
+- **Battery percentage while playing:** quick menu > BORDER > BATTERY: OFF, ICON or ICON+%.
+- **5% steps** for SOUND and BRIGHTNESS (SOUND now goes down to 5%).
+- **DARK MODE** (SETTINGS > SCREEN): dark menus, in every menu colour.
+- **DLC pictures:** ADD FROM SD shows a picture of each item, and B on an item opens a page with a big picture,
+  its name and what it is. The lists of installed items show pictures and names too.
+
+## Improvements
+
+- **Wi-Fi and MyMeets after a Meets/On game:** TamaNest now keeps more memory free, so CHECK ONLINE no longer
+  restarts TamaNest after a Meets/On game, and MyMeets gifts save at full speed.
+- **Meets/On "CANNOT LOAD SAVE":** when the ROM store was full, a Meets/On game could run short of memory and refuse
+  its save (the save itself was never harmed). It now goes into the ROM store instead (the first start after that
+  takes a little longer).
+- **Walking pet:** the P's loading-screen pet no longer mixes in pictures of its earlier stages.
+
+# TamaNest 1.10.0
+
+## New
+
+- **Classic pets in the menu:** CLASSIC TMGC now shows each classic's pet next to its name, like COLOUR TMGC, with
+  the pet's age for most Tamagotchis and the Digimon (AGE 3). The pet is found on the toy's own dots while you play,
+  so a game shows its pet after its next save. The loading screen shows it too, and SETTINGS > SCREEN > LOADING > PET
+  works for the classics as well.
+- **Classic families:** editions of the same classic (for example P1, P1 JAPAN and P1 EN) are grouped into one row,
+  like the colour games.
+- **CLOCK SYNC:** quick menu > GAME > CLOCK SYNC, for each game. ON (as before): the game's clock follows the
+  device's clock. OFF: the game keeps its own time, so a time you set in the game stays.
+- **English-patched Meets:** the Meets English patch now runs at full speed with fast saves, and a pet's name no longer
+  shows up before its speech bubble or on top of menus.
+- **FAST MENUS is faster:** the On's menus now open and scroll about as quickly as you can press, and closing a menu
+  with C goes straight back to the room (the toy normally waits half a second there). Only the menus are sped up:
+  the pet, walks, outings and games keep their normal speed.
+- **10-icon skins:** a skin's `icons.png` can now replace the 10 icons of Connection V3 and Uratama (two rows of five,
+  or one row of ten).
+
+## Improvements
+
+- **The COLOUR TMGC list opens quickly after a restart:** TamaNest remembers which ROMs it has already checked.
+- **Meets/On animations during big saves:** to get through a big save quickly (for example hatching after a marriage
+  or a MyMeets gift), TamaNest used to run the whole game faster, so an animation playing at the same time could look
+  sped up. Now only the writing of the save is quicker; the pet and its animations keep their normal speed.
+- **MyMeets gifts save faster when memory is short:** when Bluetooth has to borrow memory from TamaNest's fast Meets/On
+  engine, a gift's save used to slow right down. In that case it is now about 3 times faster. More work on this is on
+  the way, so that Bluetooth does not need to borrow at all.
+- **Classic toys use a little less battery** while their screen is off. Further battery improvements are being worked
+  on.
+
+## Known issue
+
+- **CHECK ONLINE after playing a Meets/On game** can restart TamaNest once (nothing is lost). Check again after the
+  restart. A fix is being worked on.
+
+# TamaNest 1.9.2
+
+## Thank you, Rurounik
+
+Much of this release is **Rurounik**'s work again: Uratama, Santaclautchi and Devilgotchi, the faster colour-game
+pictures, the idea for the PIEZO sound, and the report that led to the fix for the 30-second hiccups. I brought it
+into TamaNest and tested it on both boards. Thank you, Rurounik!
+
+## New
+
+- **Three more classic toys:** **Tamagotchi Santaclautchi**, **Tamagotchi Devilgotchi** and
+  **Ura Jinsei Enjoi! Tamagotchi Plus (Uratama)**, the English Final Edition. Their clocks follow the device's clock
+  like the other classics, and each has its own icons. Santaclautchi's date and time screens need a long press of C
+  (about a second). The Devilgotchi runs from Rurounik's Devilgotchi file (`.tnx`), not a plain dump.
+- **The CLASSIC TMGC list opens much faster:** TamaNest remembers the ROMs it has already checked.
+- **No more hiccups every 30 seconds:** checking for the pet's picture now waits until the game is idle.
+- **Smoother colour games:** pictures are passed on as soon as the game has finished drawing them (at most 40 a
+  second), and loading screens draw faster.
+- **PIEZO sound for colour games:** quick menu > GAME > AUDIO > PIEZO gives a colour game the brighter sound of a
+  real toy's buzzer, like the Meets/On.
+- **LCD COLOURS** is now its own setting (SETTINGS > SCREEN, or quick menu > DISPLAY), and LCD EFFECT only chooses
+  the pattern (GRID, MATRIX or STRIPE). On the LCD 1.54 LCD COLOURS is off by default.
+- **Shell pictures:** a picture saved as WebP with a `.png` name now gets a clear message ("SAVE IT AGAIN AS PNG"),
+  and PNG pictures need less memory to load. If one still cannot load because the game leaves too little memory, the
+  screen says so.
 
 # TamaNest 1.9.1
 

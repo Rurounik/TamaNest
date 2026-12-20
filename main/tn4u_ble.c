@@ -66,6 +66,7 @@ static void r45_reserve_start(void){
 /* 0 off, 1 starting, 2 on, 3 stopping, 4 ended, 5 failed cleanly, 6 teardown failed */
 static atomic_int state;
 static atomic_bool bump,cancel,permit,ui_gate,bump_busy;
+static volatile long long bump_req_until, bump_retry_until; /* TamaNest: BUMP asked for from the quick menu (until this time) */
 static bool bump_left_room,bump_count_seen,bump_wait_logged;
 static uint32_t bump_counter,bump_skip;
 static uint64_t bump_cycles;
@@ -251,7 +252,7 @@ void tn4u_ble_begin(Emu *e,const char *rom_path){
  native_ready=false;boot_disabled=false;tc_tn4u_enable(false);
  if(atomic_load(&state)!=0){ESP_LOGE(TAG,"R05 previous host not released; restart required");return;}
  tc_tn4u_end();tc_tn4u_begin(NULL);last_allowed=false;link_start=last_payload=0;hold=(tn4u_hold){.down=true,.consumed=true};last_poll=activity=0;last_rf=retry=field_off=0;mode=phase=0;read_logged=false;
- atomic_store(&bump,false);atomic_store(&cancel,false);atomic_store(&permit,false);atomic_store(&ui_gate,false);atomic_store(&bump_busy,false);bump_left_room=false;
+ atomic_store(&bump,false);atomic_store(&cancel,false);atomic_store(&permit,false);atomic_store(&ui_gate,false);atomic_store(&bump_busy,false);bump_left_room=false;bump_req_until=0;bump_retry_until=0;
  (void)e; native_ready=false;boot_start=0;room=(tn4u_room){0};room_root=browser_ret=0;known_r07=false;native_profile=NULL;native_screen=0;native_attempted=false;native_seen=0;r44_rearm_pending=false;r44_rearm_poll=0;r44_poll_at=0;
  FILE *flag=fopen("/sdcard/tn4u_disable.flag","rb");
  if(flag){fclose(flag);boot_disabled=true;ESP_LOGW(TAG,"R05 recovery: TN4U disabled by microSD flag");}
@@ -280,6 +281,9 @@ void tn4u_ble_touch(bool down,unsigned long long now){
  if(!atomic_load(&ui_gate))return;
  if(tn4u_hold_update(&hold,now,down,atomic_load(&permit)))atomic_store(&bump,true);
 }
+/* TamaNest 2026-12-19: BUMP from the quick menu (GAME > BUMP) instead of a 2 s touch hold: the request waits up to
+ * 4 s for the game to be ready (idle home room) and then starts the BUMP like the hold did. */
+void tn4u_ble_bump_request(long long now){atomic_store(&ui_gate,true);bump_req_until=now+4000000;bump_retry_until=now+15000000;}
 void tn4u_ble_cancel(void){atomic_store(&cancel,true);}
 bool tn4u_ble_busy(void){return atomic_load(&state)!=0||atomic_load(&bump_busy);}
 void tn4u_ble_service(Emu*e,long long now){
@@ -335,6 +339,12 @@ void tn4u_ble_service(Emu*e,long long now){
    if(ready||expired){
     uint32_t rf=tc_tn4u_bump_rf_state();tc_tn4u_field(e,false);field_off=0;
     ESP_LOGI(TAG,"R36B BUMP field off reason=%s elapsed_ms=%lld cycles=%llu RF=%08lx PC=%08lx",ready?"guest-ready":"legacy-timeout",(now-bump_start)/1000,(unsigned long long)(e->cycles-bump_cycles),(unsigned long)rf,(unsigned long)e->pc);
+   }else if(!bump_left_room&&now-bump_start>=1000000&&now<bump_retry_until){
+    /* TamaNest 2026-12-19: the game did not take the BUMP within 1 s (it was busy, e.g. an animation the C press for
+     * the quick menu started): field off and try again once the home room is ready (until 15 s after the request) */
+    tc_tn4u_field(e,false);field_off=0;tc_tn4u_bump_end();atomic_store(&bump_busy,false);running=false;last_rf=now;
+    atomic_store(&ui_gate,true);bump_req_until=bump_retry_until;
+    ESP_LOGI(TAG,"BUMP: the game did not answer, trying again");
    }else if(!bump_wait_logged&&now-bump_start>=1000000){
     bump_wait_logged=true;ESP_LOGI(TAG,"R36B BUMP still waiting elapsed_ms=%lld cycles=%llu RF=%08lx PC=%08lx",(now-bump_start)/1000,(unsigned long long)(e->cycles-bump_cycles),(unsigned long)tc_tn4u_bump_rf_state(),(unsigned long)e->pc);
    }
@@ -346,13 +356,14 @@ void tn4u_ble_service(Emu*e,long long now){
   if((bump_left_room||count!=bump_counter)&&room_ok){
    if(field_off){tc_tn4u_field(e,false);field_off=0;ESP_LOGI(TAG,"R36B BUMP field off reason=room-return elapsed_ms=%lld",(now-bump_start)/1000);}
    tc_tn4u_bump_end();atomic_store(&bump_busy,false);running=false;last_rf=now;
-   ESP_LOGI(TAG,"R36B BUMP returned count=%u -> %u skipped=%lu elapsed_ms=%lld",(unsigned)bump_counter,(unsigned)count,(unsigned long)(tc_tn4u_skipped()-bump_skip),(now-bump_start)/1000);
+   bump_retry_until=0;ESP_LOGI(TAG,"R36B BUMP returned count=%u -> %u skipped=%lu elapsed_ms=%lld",(unsigned)bump_counter,(unsigned)count,(unsigned long)(tc_tn4u_skipped()-bump_skip),(now-bump_start)/1000);
   }
  }
  if(known_r07&&room_ok&&st==0&&!running&&!native_screen&&e->lcd.disp_on&&e->lcd.sleep_out)tc_tn4u_resume_idle(e);
  bool allowed=known_r07&&room_ok&&st==0&&!running&&!native_screen&&!field_off&&e->lcd.disp_on&&e->lcd.sleep_out&&!e->stopped&&!e->flash_busy&&!e->flash_autoselect&&(!last_rf||now-last_rf>2000000)&&tc_tn4u_field_ready();
  if(allowed!=last_allowed){last_allowed=allowed;ESP_LOGI(TAG,"R09 idle touch %s",allowed?"enabled":"disabled");}
  atomic_store(&permit,allowed);
+ if(bump_req_until){if(allowed){bump_req_until=0;atomic_store(&bump,true);}else if(now>=bump_req_until){bump_req_until=0;atomic_store(&ui_gate,false);ESP_LOGI(TAG,"BUMP request: the game was not ready (home room, awake)");}}
  if(atomic_exchange(&bump,false)&&allowed&&atomic_load(&ui_gate)){
   atomic_store(&bump_busy,true);running=true;bump_left_room=false;bump_count_seen=false;bump_wait_logged=false;bump_start=now;bump_cycles=e->cycles;bump_skip=tc_tn4u_skipped();bump_counter=tn4u_native_bump_count(native_profile,e->a0ram,sizeof e->a0ram);
   r37_prev_cycles=e->cycles;r37_prev_time=now;r37_next_trace=now+1000000;

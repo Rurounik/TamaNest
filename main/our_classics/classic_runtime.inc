@@ -1,6 +1,6 @@
 /* TamaNest Classic R2k: ESP-IDF adapter. UI task owns display and SD, core 1 owns CPU.
- * Included only in the existing LCD154 menu integration; all Colour paths untouched. */
-#if CONFIG_TAMANEST_BOARD_LCD154
+ * Included in the AMOLED 2.16 menu integration; all Colour paths untouched. */
+#if TN_OUR_CLASSICS
 #include "epson6200.h"
 #include "classic_render.h"
 #include "classic_save.h"

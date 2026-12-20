@@ -83,43 +83,6 @@ void lcd_cmd(Emu *e, uint8_t c)
     }
 }
 
-static inline void lcd_pixel_complete(Emu *e, uint16_t p)
-{
-    Lcd *l = &e->lcd;
-    int x = l->cx, y = l->cy;
-    if (x >= 0 && x < GRAM_W && y >= 0 && y < GRAM_H) {
-        if (l->gram[y][x] != p) { l->gram[y][x] = p; mark(l, x, y); }
-    }
-    g_lcd_px++; s_win_px++;
-    if (++l->cx > l->xe) { l->cx = l->xs;
-        if (tc_lcd_row_hook && l->cy >= 0 && l->cy < GRAM_H) {
-            int rx0 = l->xs < 0 ? 0 : l->xs, rx1 = l->xe > GRAM_W - 1 ? GRAM_W - 1 : l->xe;
-            if (rx0 <= rx1) tc_lcd_row_hook(e, rx0, rx1, l->cy);
-        }
-        if (++l->cy > l->ye) { l->cy = l->ys; g_lcd_wdone++;
-        if (l->xe - l->xs >= 127 && l->ye - l->ys >= 127) g_lcd_full++;
-        win_done(e); } }
-}
-
-static inline void r14_lcd_rgb(Emu *e, uint8_t r, uint8_t g, uint8_t b)
-{
-    Lcd *l = &e->lcd;
-    tc_prof.mem_wr += 3; tc_slow_ops += 3; tc_side_ops += 3;
-    tc_side_last = e->dev.lcd_data_addr; e->lcd_writes += 3;
-    l->pix_buf[0] = r; l->pix_buf[1] = g; l->pix_buf[2] = b;
-    lcd_pixel_complete(e, (uint16_t)(((uint16_t)(r >> 3) << 11) | ((uint16_t)(g >> 2) << 5) | (b >> 3)));
-}
-
-/* R15: same complete RGB565 pixel as two writes to the LCD data port. */
-static inline void r15_lcd_565(Emu *e, uint8_t hi, uint8_t lo)
-{
-    Lcd *l = &e->lcd;
-    tc_prof.mem_wr += 2; tc_slow_ops += 2; tc_side_ops += 2;
-    tc_side_last = e->dev.lcd_data_addr; e->lcd_writes += 2;
-    l->pix_buf[0] = hi; l->pix_buf[1] = lo;
-    lcd_pixel_complete(e, (uint16_t)(((uint16_t)hi << 8) | lo));
-}
-
 void lcd_data(Emu *e, uint8_t d)
 {
     Lcd *l = &e->lcd;
@@ -134,7 +97,19 @@ void lcd_data(Emu *e, uint8_t d)
                 p = (uint16_t)(((r6 >> 1) << 11) | (g6 << 5) | (b6 >> 1));
             }
             l->pix_n = 0;
-            lcd_pixel_complete(e, p);
+            int x = l->cx, y = l->cy;
+            if (x >= 0 && x < GRAM_W && y >= 0 && y < GRAM_H) {
+                if (l->gram[y][x] != p) { l->gram[y][x] = p; mark(l, x, y); }
+            }
+            g_lcd_px++; s_win_px++;
+            if (++l->cx > l->xe) { l->cx = l->xs;
+                if (tc_lcd_row_hook && l->cy >= 0 && l->cy < GRAM_H) {
+                    int rx0 = l->xs < 0 ? 0 : l->xs, rx1 = l->xe > GRAM_W - 1 ? GRAM_W - 1 : l->xe;
+                    if (rx0 <= rx1) tc_lcd_row_hook(e, rx0, rx1, l->cy);
+                }
+                if (++l->cy > l->ye) { l->cy = l->ys; g_lcd_wdone++;
+                if (l->xe - l->xs >= 127 && l->ye - l->ys >= 127) g_lcd_full++;
+                win_done(e); } }
         }
         return;
     }

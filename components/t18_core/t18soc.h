@@ -35,14 +35,21 @@ void tg18_set_buttons(tg18_t *t, int mask);
 /* test6: phone side of the Bluetooth module over a link (Paradise UART) */
 void tg18_link_out(const uint8_t *d, int n);   /* given by the platform: data for the phone */
 /* test7: infrared of a visit to and from the other Paradise (given by the platform) */
+void tg18_link_ir_arm(void); /* receiver explicitly enabled/re-armed */
 void tg18_link_ir_out(uint8_t b);
 int tg18_link_ir_in(uint8_t *b);
 int tg18_link_ir_avail(void);
+/* Optional accelerated virtual UART supplied by the platform. Active only
+ * for an established native Nest peer. Availability is frozen per slice. */
+int tg18_link_ir_fast(void);
+unsigned tg18_link_ir_tx_room(void);
+unsigned tg18_link_ir_in_many(uint8_t *d,unsigned n);
 void tg18_ble_connect(tg18_t *t, int on);
 int tg18_ble_ready(tg18_t *t);
 int tg18_ble_discoverable(tg18_t *t);
 int tg18_ble_from_phone(tg18_t *t, const uint8_t *d, int n);
 #endif
+int tg18_ir_rx_enabled(tg18_t *t);
 void tg18_set_present(tg18_t *t, t18_present_fn fn, void *user);
 #ifndef PARADISE
 const uint16_t *tg18_picture(tg18_t *t);       /* PC: the last finished picture */

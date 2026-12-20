@@ -98,7 +98,7 @@ __attribute__((noinline)) static void nb_why(uint32_t f, uint32_t n, int side, i
 /* (2026-12-06, player report: P's catch game sometimes at 16 % speed for ~10 s) a rejected loop stayed rejected until four
  * other loops had been rejected after it, so a waiting loop that once changed something while the ball moved was never
  * skipped again. Rejections now expire after NB_REJ_CYC guest cycles (~1 s) and the loop is probed again. */
-#define NB_REJ_CYC ((tn4u_exact && tn4u_enabled && tn4u_bump_active && !g_pn.field) ? 1000000ull : 20000000ull)
+#define NB_REJ_CYC ((tn4u_exact && tn4u_enabled && tn4u_bump_active && !g_pn.field) ? 1000000ull : 20000000ull)   /* (Rurounik R37: 4U BUMP) */
 static uint32_t nb_rej[4]; static uint32_t nb_rej_k; static uint64_t nb_rej_t[4];
 #define NB_REJ1(k, f) (nb_rej[k] == (f) && CYC() - nb_rej_t[k] < NB_REJ_CYC)
 #define NB_REJECTED(f) (NB_REJ1(0, f) || NB_REJ1(1, f) || NB_REJ1(2, f) || NB_REJ1(3, f))
@@ -178,6 +178,7 @@ static inline int nbt_f(int v, uint32_t h0) { tc_prof.nb_cyc += esp_cpu_get_cycl
 /* R37: short arithmetic loops with no I/O, stack or RAM access.
  * Called only at a taken, non-delayed branch. Leave the final (not-taken)
  * iteration to the interpreter, and never skip across its next event. */
+uint32_t tc_tn4u_pass_skip(Emu *e, uint32_t iaddr, uint64_t cyc, uint64_t ziel, int32_t left);
 static __attribute__((noinline)) uint64_t tn4u_r37_short_loop(Emu *e,const uint16_t *q,
         uint32_t span,uint32_t hw,uint32_t budget,uint32_t flags)
 {
@@ -427,6 +428,12 @@ L_jc: {
                 fwlen>=2 && iaddr-fwlo<fwlen-1 && iaddr-target>=2 && iaddr-target<=6) {
                 uint64_t res=tn4u_r37_short_loop(e,(const uint16_t *)(fwp+(target-fwlo)),iaddr-target,hw,(uint32_t)(left-1),fl);
                 skipped=(uint32_t)res;if(skipped){fl=(uint32_t)(res>>32);tn4u_r37.short_cycles+=skipped;}
+            }
+            if (!skipped && __builtin_expect(tn4u_exact && tn4u_enabled && tn4u_bump_active,0) &&
+                iaddr-target==0xAEu && !e->pending_irq && !slot && target>=fwlo && iaddr-fwlo<fwlen-1) {
+                const uint16_t *pq=(const uint16_t *)(fwp+(target-fwlo));   /* (TamaNest: 4U BUMP poll loop, steady passes) */
+                if (pq[0]==0xdffeu && pq[1]==0x6ca4u && pq[2]==0x3414u && pq[0x56]==0xdfffu && pq[0x57]==0x16a9u)
+                    skipped=tc_tn4u_pass_skip(e,iaddr,CYC(),ziel,left-1);
             }
             if(skipped){left-=(int32_t)skipped;tn4u_skip_cycles+=skipped;tc_prof.idle_cyc+=skipped;}
             else { IDLE_JUMP(iaddr,target); }

@@ -96,6 +96,7 @@ void arm7_reset(arm7_t *c, uint32_t pc);
 int64_t arm7_run(arm7_t *c, uint64_t target);
 int arm7_step(arm7_t *c);
 extern int t18_idle_on;
+void t18_idle_reset(void);
 void arm7_exception(arm7_t *c, uint32_t mode, uint32_t vec, uint32_t ret);
 uint32_t arm7_read32(arm7_t *c, uint32_t a);
 uint16_t arm7_read16(arm7_t *c, uint32_t a);
@@ -121,6 +122,8 @@ void arm7_load(arm7_t *c, const arm7_state_t *s);
 #ifdef T18_HLE_FILL
 extern uint32_t t18_hle_pc, t18_hle_n;   /* 1.7.4: the firmware's picture fill natively (t18hle.c) */
 int t18_hle_find(void);
+void t18_hle_find_others(void);                 /* (the other native routines, without the fill) */
+extern uint32_t t18_others_found;
 extern volatile uint32_t t18_hle_done;
 int t18_hle_busy(void);
 #endif

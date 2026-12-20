@@ -1,155 +1,85 @@
-# Rurounik R45
+# Rurounik R45 AMOLED 2.16 · R12
 
-**A virtual pet emulator for the Waveshare ESP32-S3-Touch-LCD-1.54.**
+An unofficial firmware port for the **Waveshare ESP32-S3-Touch-AMOLED-2.16**. It combines the Rurounik R45 Classics engine with the colour and ON/Meets modes from [WavieGotchi's TamaNest 1.12.0](https://github.com/WavieGotchi/TamaNest/commit/2558e52c947878a46a6a9476f0db8de8cb0f1865).
 
-Play classic and colour virtual pets on a single handheld device, with original firmware emulation, custom display options, improved audio and an expanded collection of classic systems.
+[AMOLED source](https://github.com/Rurounik/TamaNest/tree/release-amoled-r12) · [Guia em português](LEIA_ME_AMOLED_R12.md) · [LCD 1.54 source](https://github.com/Rurounik/TamaNest/tree/release-r45) · [Credits](#credits-and-licence)
 
-Rurounik R45 is an independently maintained, unofficial modification of **[TamaNest 1.9.1](https://github.com/WavieGotchi/TamaNest)** by WavieGotchi, focused on the 1.54-inch LCD hardware.
+## Connecting two Nests
 
-[![Platform](https://img.shields.io/badge/Platform-ESP32--S3-1f6feb)](https://github.com/espressif/esp-idf)
-[![Display](https://img.shields.io/badge/Display-240%20%C3%97%20240-555555)](#getting-started)
-[![License](https://img.shields.io/badge/License-GPL--3.0-2ea44f)](LICENSE)
+Install **1.12.0-r45a12 on both devices**. Open the regular connection menu inside the ON or Meets game and choose the corresponding activity on each device. The two Nests automatically exchange the game's infrared data over Bluetooth LE. No additional pairing menu, phone or ROM modification is required. This feature connects two Nests and does not transmit physical infrared.
 
-[Supported systems](#supported-systems) · [Getting started](#getting-started) · [Build from source](#build-from-source) · [Credits](#credits-and-license)
+R12 gives the receiving game time to process a data frame before the sender retries. The Bluetooth service keeps running during this bounded wait. An animation can pause briefly while the other device is busy.
 
-## Latest update — R45
+The maintainer confirmed successful physical connections, including **Meets ↔ ON**. Two captured sessions ended with empty queues and no expired waits. Portable T18 tests also exercised Playdate in both directions, an Item Trade with a scooter, and Travel to Tama Hotel. Marriage and every possible ROM pairing have not been verified.
 
-- 4U / 4U+ connectivity: compatible app BLE and Touch Spot; BUMP follows the native guest flow. The 4U normal Japanese and supported English profiles can re-enter the app connection after a completed transfer.
-- R45 avoids the fragmented-internal-heap reconnection failure using a temporary contiguous reserve and lazy allocation of inactive V3/Uratama workspaces. Existing memory guards, saves and ROMs are preserved.
-- Revision-specific EZTOOLS/EZGROW for supported classic and colour models, including 4U English; Virtual Deka for supported Plus Color, Hexagontchi, iD and iD L revisions.
-- Previous R20 Uratama post-school LCD fix is retained. The R45 branch supersedes R19/R20 without modifying either the old branch or upstream.
-- Source-only release: the About screen, corresponding-source QR and update menu identify the unofficial R45 fork. Neither online nor SD-card firmware updates are offered until a fork-signed update service exists. USB app-only flashing is the supported update method for an existing compatible installation.
+## Build and update on Windows
 
-**Validation:** the maintainer confirmed repeated 4U English BLE transfers without reboot. Host regression checks passed on 14 Vintage models and three 4U profiles; 226/226 private-payload hashes matched. The public source is based on that revision with release-only branding and update isolation. A clean ESP-IDF build of this exact public tree and extended hardware verification are still pending. No ready-to-flash binary is distributed here.
+This is a source-only branch. No game ROMs, saves, private artwork or compiled firmware are included. Start with Git and Python installed. Keep the AMOLED checkout and build directory separate from LCD 1.54.
 
-## Features
-
-| Feature | Description |
-| --- | --- |
-| **Colour emulation** | Synchronized screen updates, improved rendering and selectable 40 Hz or Legacy timing. |
-| **Display customization** | RGB Stripe, Matrix and Pixel Perfect filters with adjustable intensity, palettes and optional artwork. |
-| **Audio** | Original, Enhanced and Piezo modes for colour models, plus dedicated sound options for classic systems. |
-| **Vintage Classics** | Independent classic emulator runtime with native game controls, LCD rendering and save management. |
-| **Digimon battles** | Battles against compatible Digimon V1–V4 ROMs on your microSD card, including cross-version opponent graphics on compatible patches. Opponents are prepared once and cached for subsequent sessions. |
-| **Friends V8** | Meet virtual friends, reconnect with known friends and use supported native social activities without a second device. Original fonts, portraits and names are read from the local ROM. The daily BUMP limit is configurable. |
-| **Customization & DLC** | Per-game display settings, compatible downloadable content, Tama-Go figures and supported EZTOOLS features. |
-| **Connectivity** | MyMeets-compatible Bluetooth on Meets/On/Some; compatible 4U/4U+ app BLE and Touch Spot; Wi-Fi file transfer and USB access to the microSD card. |
-| **Portable gameplay** | Persistent saves, configurable controls and power management tailored to the handheld. |
-
-## Supported systems
-
-### Colour Tamagotchi
-
-| Family | Models and editions |
-| --- | --- |
-| Plus Color | Tamagotchi Plus Color, Hexagontchi |
-| iD | Tamagotchi iD, Lovely Melody |
-| iD L | Tamagotchi iD L, 15th Anniversary, Princess Spacy |
-| P's | Tamagotchi P's |
-| 4U | Tamagotchi 4U, 4U+ |
-| Meets / On / Some | Supported regional and special editions |
-
-English, Japanese and compatible translated firmware can be used. Available features and performance vary by model and ROM revision.
-
-### Vintage Classics
-
-| Family | Models |
-| --- | --- |
-| Original Tamagotchi | P1 (US and Japan), P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii |
-| Connection & related | Connection V3, Uratama, Tama-Go, Tamagotchi Friends, Mini (2017) |
-| Digimon | Digital Monster V1–V4, D-Tector US v2, D-Power EU 1.01 |
-| Special projects | Devilgotchi R55 (TNX), Santaclautchi |
-| Pokémon mini | Pokémon Breeder Mini |
-
-Some classic systems remain experimental and are marked as **TEST** in the device menu. Support is revision-specific; the inclusion of a system does not imply that every ROM variant or hardware feature has been validated.
-
-## Getting started
-
-### Hardware
-
-- Waveshare **ESP32-S3-Touch-LCD-1.54**, with its 240 × 240 LCD.
-- FAT32-formatted microSD card (8–32 GB recommended).
-- USB-C data cable.
-- Compatible firmware dumps or separately obtained, authorized game files.
-
-This revision targets the LCD 1.54 board only. The original project's AMOLED 2.16 hardware is not supported by this fork release.
-
-### Set up your microSD card
-
-Keep colour firmware and classic firmware in their respective directories:
-
-```text
-microSD/
-├── roms/                  Colour firmware
-├── saves/                 Colour saves
-├── dlc/                   Colour DLC, organized by model
-├── skins/                 Compatible colour artwork
-├── classics/
-│   ├── roms/              Classic firmware and supported TNX files
-│   ├── saves/             Classic saves
-│   ├── cache/             Generated Digimon opponents
-│   ├── art/               Optional compatible classic artwork
-│   └── dlc/
-│       ├── tamago/        Tama-Go figures
-│       └── friends/       Compatible Friends DLC
-└── screenshots/
+```bat
+git clone --single-branch --branch release-amoled-r12 https://github.com/Rurounik/TamaNest.git R45-AMOLED
+cd R45-AMOLED
+MULTIBOOT_BUILD.cmd
 ```
 
-The firmware creates its save and cache directories as needed. Classic models use specific filenames; consult the [classic game list](main/our_classics/classic_runtime.inc), [additional classic models](main/our_classics/classic_6502.inc) and [Devilgotchi configuration](main/our_classics/devil/devil_runtime.inc) for the accepted filenames.
+The first build sets up ESP-IDF 6.1 if needed. For subsequent builds, retain the SDK, managed components, sdkconfig.amoled216 and build-amoled216.
 
-Insert the microSD card, start the device and choose the desired model. Colour games are available from the main game list; classic systems are accessed through **CLASSIC TMGC**.
-
-### Controls and customization
-
-| Input | General function |
+| Command | Purpose |
 | --- | --- |
-| A | Move through menu options |
-| B | Select / confirm |
-| C | Go back |
-| A / B / C during gameplay | Native game controls |
-| Hold C for approximately 2 seconds | Open the Quick Menu on supported models |
+| `MULTIBOOT_BUILD_INCREMENTAL.cmd` | Reuse the existing build cache without flashing. |
+| `MULTIBOOT_CHECK.cmd` | Check the connected board and OTA layout without writing. |
+| `MULTIBOOT_BUILD_UPDATE_FAST.cmd` | Build incrementally and update one compatible AMOLED board over USB. |
+| `MULTIBOOT_UPDATE_FAST.cmd` | Flash the already validated application to the second board. |
 
-Touch and motion inputs are available where implemented. Individual games may have their own shortcuts and controls.
+Connect one board at a time. The updater requires an existing compatible installation and partition layout. It writes the inactive application slot and OTA selection metadata. If the check fails, stop and inspect the error. Do not erase the flash, install an LCD image, or use the upstream web installer to update this fork.
 
-Use the Quick Menu to adjust supported audio, display, brightness, game options and DLC settings. For Digimon battles, the first preparation may take longer; subsequent sessions reuse the generated cache.
+Use your own compatible files under `roms/` for colour and ON/Meets and `classics/` for R45 Classics on microSD. Keep your existing saves. Original upstream Classic save formats may differ.
 
-## Build from source
+## Tests
 
-R45 is currently distributed as **source code**, not as a ready-to-flash firmware release.
+Run the following from the repository root with Python 3 and GCC on Linux. [R12 test results](TESTES_R12.txt) include the host checks. The optional `tests/playdate_local.py` comparison requires a matching, locally supplied Fantasy English image.
 
-Use ESP-IDF 6.1 with the ESP32-S3 toolchain. The private build's recorded SDK reference is `fff9895c82d744c7237be8847347bdd1b07c6643`.
-
-```bash
-git clone --branch release-r45 https://github.com/Rurounik/TamaNest.git
-cd TamaNest
-
-idf.py -B build-lcd154 -D IDF_TARGET=esp32s3 -D TAMANEST_BOARD=lcd154 -D SDKCONFIG=sdkconfig.lcd154 -D CMAKE_SUPPRESS_REGENERATION=ON reconfigure
-ninja -C build-lcd154 all
+```sh
+python3 tests/test_nest_ir.py
+python3 tests/test_amoled_port.py
+python3 tests/test_build_metadata.py
+python3 test_update_fast.py
 ```
 
-The resulting application binary is `build-lcd154/tamanest_lcd154.bin`.
+The published tree updates the About screen and QR source link from the hardware-tested package. Its peer transport code is unchanged. Report fork-specific problems [here](https://github.com/Rurounik/TamaNest/issues) without uploading game images or private saves.
 
-For an existing compatible LCD154 installation, use the app-only update method (do not erase the whole flash or overwrite the partition layout). Use the build's matching bootloader and partition layout only for a new installation where those are needed. Preserve your existing saves before changing firmware. The upstream web installer, SD-update binaries and online update service distribute official TamaNest builds, **not Rurounik R45**; do not use them to update this fork. R45's firmware-update menu and inherited web installer are intentionally disabled for this source-only branch.
+## Credits and licence
 
-## Support
+TamaNest by **WavieGotchi** (https://github.com/WavieGotchi). Copyright (C) 2026 WavieGotchi.
+TamaNest is free software under the **GNU GPL-3.0**.
 
-Report fork-specific issues through the [GitHub issue tracker](https://github.com/Rurounik/TamaNest/issues). Include the affected model, ROM revision, steps to reproduce and relevant logs when available. Do not attach copyrighted ROMs, private saves or credentials.
+- Modified Rurounik AMOLED source: https://github.com/Rurounik/TamaNest/tree/release-amoled-r12
+- Upstream source: https://github.com/WavieGotchi/TamaNest
+- Community: https://discord.gg/X9EURyrZmZ
+- Emulator core: based on **TamaEmu** by maragotchi (https://github.com/maragotchi/tamaemu, GPL-3.0) and the embedded core of
+  **Paramix Studio** by mameise (https://github.com/mameise/Paramix-Studio, GPL-3.0), extended
+  with a generated threaded interpreter and native graphics routines.
+- Meets/On core: the T18 core of **Paramix Studio** (T18Emu) by mameise (GPL-3.0), with TamaNest's translator to
+  ESP32 code and native routines.
+- Classic cores: the E0C6200 and GPL191X interpreters by **Rurounik**, written after **BrickEmuPy** by azya52
+  (https://github.com/azya52/BrickEmuPy, CC0); the Connection V3 and Tama-Go / Friends cores of **Paramix Studio**
+  by mameise (GPL-3.0; the V3 core after BrickEmuPy, the Tama-Go core a port of **tamago** by asterick), and
+  mameise's icons for those three toys (and Uratama); the Uratama core (Rurounik's version of the Connection V3 core) and
+  the Devilgotchi runtime by **Rurounik**; the D-Power core by **Rurounik** (from VPetGO); the Pokémon mini emulator
+  **PokeMini** by JustBurn (GPL-3.0), through Rurounik's port.
+- Thanks to **Rurounik** for the classic toys and their extras (Uratama, Santaclautchi and Devilgotchi, the D-Power, the Pokémon mini port, English patch
+  support, Digimon battles and their English-patch pictures, Tama-Go figures, Friends Bump and the Friends link, the
+  AUDIO modes, the classic palettes, case taps, the Connection V3 restart, the D-Tector's step counter and touch
+  inputs, the classic EZTOOLS), the 4U/4U+ BUMP, Touch Spot cards and app link, the MyMeets Bluetooth design, the button queue idea, the Meets/On drawing and speed-up ideas, the MATRIX
+  and STRIPE patterns of LCD EFFECT, the safer Meets/On start, the Wi-Fi retries, and findings and faster screen
+  updates for the LCD 1.54 (from their own port to that board).
+- Fonts: **Press Start 2P** (CodeMan38) and **Silkscreen** (Jason Kottke), SIL Open Font License 1.1.
+- Installer: **ESP Web Tools** (Apache-2.0), and Google's **web-serial-polyfill** (Apache-2.0) for Android.
+  USB drive: Espressif **esp_tinyusb**.
+- Board support: Waveshare / Espressif ESP-IDF (the LCD 1.54 board support is TamaNest's own, with pins and panel
+  set-up from Waveshare's examples).
 
-For the original TamaNest project and its community, visit [WavieGotchi/TamaNest](https://github.com/WavieGotchi/TamaNest) or the [TamaNest Discord](https://discord.gg/X9EURyrZmZ).
+See NOTICE.md for all credits and the additional licence terms (keep the credits and the About screen, mark
+modified versions, do not use the TamaNest name for them).
 
-## Credits and license
-
-Rurounik R45 is based on **TamaNest by WavieGotchi**, copyright © 2026 WavieGotchi, with modifications maintained by **Rurounik**.
-
-- **[TamaEmu](https://github.com/maragotchi/tamaemu)** — maragotchi; colour emulation foundations.
-- **[Paramix Studio](https://github.com/mameise/Paramix-Studio)** — mameise; emulator cores, T18 emulation and classic system support.
-- **[BrickEmuPy](https://github.com/azya52/BrickEmuPy)** — azya52; hardware emulation references.
-- **[tamago](https://github.com/asterick/tamago)** — asterick; Tama-Go emulation foundations.
-- **PokeMini** — JustBurn and contributors; Pokémon mini emulator.
-- **Rurounik** — Vintage runtime, classic system integrations, Digimon battles, Friends V8, D-Power, Devilgotchi and Santaclautchi integration, display and audio enhancements.
-
-Additional contributors, component licenses and attribution requirements are documented in [NOTICE.md](NOTICE.md). This project is distributed under the [GNU General Public License v3.0](LICENSE), subject to the applicable additional terms and component licenses.
-
-**Corresponding source:** [Rurounik/TamaNest — release-r45](https://github.com/Rurounik/TamaNest/tree/release-r45). Based on upstream TamaNest 1.9.1, commit `d95034c`.
-
-Game ROMs, proprietary BIOS files, personal saves and external artwork packs are not included. Tamagotchi, Digimon and Pokémon are trademarks of their respective owners. This is an independent community project and is not affiliated with or endorsed by Bandai or the other rights holders.
+Not affiliated with or endorsed by Bandai. Tamagotchi is a trademark of Bandai. Please only use ROMs of toys you own.

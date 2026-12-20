@@ -98,6 +98,7 @@ struct tg18 {
     uint64_t aud_cyc;        /* emulated cycle up to which audio was produced */
     uint32_t aud_phase;      /* 16.16 phase within PWM period (in ticks) */
     uint32_t st_end;
+    int ur_fast; /* runtime transport state; not part of the serialized state */
 #ifndef PARADISE
 #endif
     uint8_t spi_rx[8]; int spi_rxn;
@@ -714,6 +715,7 @@ static uint32_t ur_byte_cycles(tg18_t *t) {
     if (div < 16) div = t->sys_hz / 9600;
     return (uint32_t)((uint64_t)div * 10 * t->cpu_hz / t->sys_hz);   /* 10 bits per byte, in master ticks */
 }
+int tg18_ir_rx_enabled(tg18_t *t) { return t->power && (reg_get(t,0xC0060008) & 0x2000) != 0; }
 static int ur_rx_count(tg18_t *t) { return (int)(t->ur_rx_w - t->ur_rx_r); }
 static uint32_t ur_status(tg18_t *t);
 static void ur_irq(tg18_t *t) {
@@ -729,11 +731,39 @@ static void ur_feed(tg18_t *t) {
     /* test7: the infrared of a visit comes from the other Paradise over the link (as the Android T18Emu's WLAN or
        Bluetooth link: the bytes 1:1, the firmware does the rest), at line rate into the RX FIFO */
     uint8_t b;
-    while (ur_rx_count(t) < 16 && now >= t->ur_next_rx && tg18_link_ir_in(&b)) {
-        if (R(0xC0060008) & 0x2000) { t->ur_rx[t->ur_rx_w & 63] = b; t->ur_rx_w++; }
-        uint64_t base = t->ur_next_rx > now - ur_byte_cycles(t) ? t->ur_next_rx : now;
-        t->ur_next_rx = base + ur_byte_cycles(t);
-        t->ir_last_activity = now;
+    if(t->ur_fast){
+        /* A complete BLE byte is already delivered by the radio; no
+         * physical IR shift register is present. Drain only the currently
+         * visible transport bytes, through the unchanged 16-byte FIFO. */
+        t->ur_next_rx=0;t->ur_tx_busy_until=0;t->ur_tx_evt=~0ull;
+        if((R(0xC0060008)&0x2000) && ur_rx_count(t)==0){
+            uint8_t data[16];
+            unsigned n=tg18_link_ir_in_many(data,(unsigned)(16-ur_rx_count(t)));
+            for(unsigned i=0;i<n;i++){t->ur_rx[t->ur_rx_w&63]=data[i];t->ur_rx_w++;}
+            if(n)t->ir_last_activity=now;
+        }
+        ur_irq(t);
+        return;
+    }
+    /* A BLE packet can arrive before the native IR receiver opens. Leave it in
+       the platform queue until RX is enabled, instead of consuming it as noise. */
+    if (!(R(0xC0060008) & 0x2000)) t->ur_next_rx = 0;
+    else if (!tg18_link_ir_avail()) {
+        if (now >= t->ur_next_rx) t->ur_next_rx = 0;
+    } else {
+        uint32_t bc = ur_byte_cycles(t);
+        if (!bc) bc = 1;
+        /* Start fresh after silence; while the queue is continuously pending,
+         * preserve the line clock rather than losing elapsed byte intervals. */
+        if (!t->ur_next_rx) t->ur_next_rx = now;
+        while (ur_rx_count(t) < 16 && now >= t->ur_next_rx && tg18_link_ir_in(&b)) {
+            t->ur_rx[t->ur_rx_w & 63] = b; t->ur_rx_w++;
+            t->ur_next_rx += bc;
+            t->ir_last_activity = now;
+        }
+        /* A full FIFO or newly empty queue cannot accumulate retroactive credit. */
+        if (ur_rx_count(t) >= 16 && t->ur_next_rx < now) t->ur_next_rx = now;
+        if (!tg18_link_ir_avail() && t->ur_next_rx <= now) t->ur_next_rx = now + bc;
     }
 #else
     (void)now;      /* no IR link on the Paradise: nothing arrives */
@@ -744,6 +774,17 @@ static uint32_t ur_status(tg18_t *t) {
     uint64_t now = t->cpu.cycles;
     uint32_t st = 0;
     if (ur_rx_count(t) == 0) st |= 0x10;
+#ifdef T18_LINK
+    if(t->ur_fast){
+        /* The PSRAM transport ring accepts the bytes immediately. Keep
+         * backpressure if there is not room for a full hardware FIFO.
+         * "idle" describes the local UART, NOT remote reception. */
+        if(tg18_link_ir_tx_room()<16)st|=0x20;
+        else st|=0x4000|0x80|0x40;
+        if(ur_rx_count(t)>0 && (R(0xC0060008)&0x8000))st|=0x8000;
+        return st;
+    }
+#endif
     /* TX FIFO model: busy until last byte shifted out */
     uint64_t bc = ur_byte_cycles(t);
     uint64_t pending = t->ur_tx_busy_until > now ? (t->ur_tx_busy_until - now + bc - 1) / bc : 0;
@@ -755,6 +796,9 @@ static uint32_t ur_status(tg18_t *t) {
 }
 /* schedule an event when the TX FIFO gains room or completes, if TX interrupts are enabled */
 static void ur_tx_sched(tg18_t *t) {
+#ifdef T18_LINK
+    if(t->ur_fast){t->ur_tx_evt=~0ull;return;}
+#endif
     uint64_t now = t->cpu.cycles, bc = ur_byte_cycles(t);
     t->ur_tx_evt = ~0ull;
     if (!(R(0xC0060008) & 0x4000) || t->ur_tx_busy_until <= now) return;
@@ -764,6 +808,14 @@ static void ur_tx_sched(tg18_t *t) {
     if (at < t->next_event) t->next_event = at;
 }
 static void ur_tx(tg18_t *t, uint8_t b) {
+#ifdef T18_LINK
+    if(t->ur_fast){
+        tg18_link_ir_out(b);
+        t->ir_tx_count++;t->ir_last_activity=t->cpu.cycles;
+        ur_irq(t);
+        return;
+    }
+#endif
     uint64_t now = t->cpu.cycles, bc = ur_byte_cycles(t);
     uint64_t start = t->ur_tx_busy_until > now ? t->ur_tx_busy_until : now;
     t->ur_tx_busy_until = start + bc;
@@ -915,9 +967,9 @@ static uint32_t io_rd(void *ctx, uint32_t a, int size) {
     case 0xD0100028: v = intc_vec(t, 0); break;
     case 0xC0090010: v = 1; break;
     case 0xC0060000:
-        ur_feed(t);
+        if(!t->ur_fast || !ur_rx_count(t))ur_feed(t);
         if (ur_rx_count(t) > 0) { v = t->ur_rx[t->ur_rx_r & 63]; t->ur_rx_r++; } else v = 0;
-        ur_feed(t);
+        if(!t->ur_fast || !ur_rx_count(t))ur_feed(t);
         break;
     case 0xC0060010: ur_feed(t); v = ur_status(t) | (R(0xC0060010) & 0x0F00); break;
     case 0xC008000C: v = (R(0xC008000C) & ~7u) | (uint32_t)(t->spi_rxn > 7 ? 7 : t->spi_rxn); break;
@@ -1075,7 +1127,16 @@ static int io_stable(void *ctx, uint32_t a) {
     if (!is_io(a)) return 1;
     a &= ~3u;
     switch (a) {
-    case 0xC015000C: case 0xD0100028: case 0xD010002C: case 0xC0060000: case 0xC0060010:
+    case 0xC0060010:
+#ifdef T18_LINK
+        /* RX visibility is frozen for each ARM slice and TX only drains at
+         * its boundary. If no refill is pending, a read-only UART polling
+         * loop may use the existing verified idle-skip mechanism. */
+        return ((tg18_t*)ctx)->ur_fast && !tg18_link_ir_avail();
+#else
+        return 0;
+#endif
+    case 0xC015000C: case 0xD0100028: case 0xD010002C: case 0xC0060000:
     case 0xC008000C: case 0xC0080010: case 0xC0080014:
     case 0xC0040000: case 0xC0040004: case 0xC0040008:
         return 0;
@@ -1253,7 +1314,13 @@ static void io_wr(void *ctx, uint32_t a, uint32_t v, int size) {
     case 0xD0000078: if (!(v & 1)) power_off(t); break;
     case 0xD000001C: case 0xD000005C: case 0xD00000AC: clk_update(t); break;
     case 0xC0060000: ur_tx(t, (uint8_t)v); break;
-    case 0xC0060008: ur_tx_sched(t); ur_irq(t); break;
+    case 0xC0060008:
+#ifdef T18_LINK
+        /* Explicit receiver re-arm, even if two writes keep RX enabled
+         * between platform polls (native Meets/On ROM variants). */
+        if (R(0xC0060008) & 0x2000) tg18_link_ir_arm();
+#endif
+        ur_tx_sched(t); ur_irq(t); break;
     case 0xC0080008: {
 #ifdef T18_RADIO
         uint8_t in = t->rcs ? radio_xfer(t, (uint8_t)v) : 0x00;
@@ -1442,6 +1509,16 @@ void tg18_set_trace(tg18_t *t, int on) { t->trace = on; }
 static void off_run(tg18_t *t, uint64_t target);
 void tg18_run_cycles(tg18_t *t, uint64_t target) {
     rtc_rebase(t);
+#ifdef T18_LINK
+    int fast=tg18_link_ir_fast();
+    if(fast!=t->ur_fast){
+        t->ur_fast=fast;
+        t->ur_next_rx=0;t->ur_tx_evt=~0ull;t->ur_tx_busy_until=0;
+        /* An idle memo learned with frozen UART status cannot be used when
+         * the line returns to its normal timed model (or vice versa). */
+        t18_idle_reset();events_recalc(t);
+    }
+#endif
     /* keep awake: hold the idle counter below the sleep limit, as if a button had
        been touched a few seconds ago. Everything that happens earlier still does. */
     while (t->cpu.cycles < target) {
@@ -1452,9 +1529,16 @@ void tg18_run_cycles(tg18_t *t, uint64_t target) {
             if (ic >= 25 && ic < 0x80) t18_sram_wr(io, 15, 1);
         }
 #ifdef T18_LINK
-        if (tg18_link_ir_avail()) ur_feed(t);
+        if (t->ur_fast || tg18_link_ir_avail() || t->ur_next_rx) ur_feed(t);
 #endif
         uint64_t stop = target < t->next_event ? target : t->next_event;
+#ifdef T18_LINK
+        /* Feed queued RX bytes at their native baud even when the guest waits
+         * for an IRQ instead of polling UART registers. */
+        if (!t->ur_fast && t->ur_next_rx > t->cpu.cycles && t->ur_next_rx < stop &&
+            (R(0xC0060008) & 0x2000) && ur_rx_count(t) < 16 && tg18_link_ir_avail())
+            stop = t->ur_next_rx;
+#endif
         if (stop > t->cpu.cycles) arm7_run(&t->cpu, stop);
         if (t->cpu.halted && t->cpu.cycles < stop) t->cpu.cycles = stop;
 #ifdef T18_PROF_CC

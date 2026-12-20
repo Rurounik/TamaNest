@@ -70,8 +70,17 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
   PSRAM, and their AUDIO modes) and their wrapper (`pmmini_core.c`, `.h`, `pmmini_resample.h`; TamaNest changed two
   lines: PokeMini's own free BIOS when no BIOS file is found, and an include path). The Pokémon mini BIOS is not
   shipped.
+- **Uratama core** (`main/classic/ura/`: `vintage_uracpu.c`, `uracpu.h`, `uralcd.inc`, `v3ops.inc`) by **Rurounik**
+  (from their R19 work, GNU GPL version 3), used unchanged: a version of mameise's Connection V3 core (Paramix
+  Studio, GNU GPL version 3 or later, after BrickEmuPy's SPLB32 by azya52, CC0) for Ura Jinsei Enjoi! Tamagotchi Plus.
+- **Devilgotchi runtime** (`main/classic/devil/`) by **Rurounik** (from their R19 work, GNU GPL version 3): runs their
+  TNX file of the Devilgotchi; used unchanged except three small additions at the end of `devil_bridge.cpp` / `.h`
+  (marked: the save checkpoint in memory and the game's RAM for its clock).
+- **Santaclautchi:** the E0C6200 interpreter's TNX128 bank extension (in Rurounik's R19 `epson6200.h`, used unchanged)
+  runs Rurounik's 128 KB Santaclautchi.
 - **Icons of the Connection V3, Tama-Go and Friends** (`main/classic/paramix_icons.h`): the 20x20 icons drawn by
-  mameise for Paramix Studio, GNU GPL version 3 or later, used unchanged.
+  mameise for Paramix Studio, GNU GPL version 3 or later, used unchanged (Uratama uses the Connection V3 ones, with
+  TamaNest's own drawings in two places).
 - TamaNest's own: the glue and picture (`main/classic_game.c`), the icon art of the other classic toys
   (`main/classic/classic_icons.h`) and skins.
 
@@ -94,6 +103,15 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
   Their R04 work (TamaNest 1.8.0): the D-Power and the Pokémon mini port, English patches of the classic toys (the
   E0C6200 bank extension for the 32 KB Digimon patches), the Digimon battle update, the toys' native button
   chords (A+B+C for the fourth input) and the dimmer low brightness settings on the LCD 1.54.
+  Their R19 work (TamaNest 1.9.2): Uratama, Santaclautchi and Devilgotchi (see Classic core), the faster colour-game
+  picture updates (a finished picture is passed on as soon as the game has drawn it, at most 40 a second), the idea
+  of the PIEZO sound for colour games, and the report that led to TamaNest's quieter pet-picture checks.
+  Their R45 work (TamaNest 1.11.0 and 1.12.0): EZGROW for the colour toys, VIRTUAL DEKA and the Devilgotchi's
+  EZTOOLS (`main/ezgrow_color_r18.h`, `main/virtual_deka_r41.h`, `main/classic/devil/devil_eztools.h`), the classic
+  EZTOOLS (`main/classic/classic_eztools.h`, `classic_ez_splb.h`, `santa_policy.h`), and the 4U / 4U+ NFC over
+  Bluetooth (`components/tama_core/tn4u/`, `main/tn4u_ble.c`, `.h`: the PN512 model, BUMP, Touch Spot cards and the
+  app link with their companion app; TamaNest added the BUMP menu item and retries, the faster "TOUCH!" wait and the
+  profiles of more dumps, marked in the files).
 
 ## Fonts
 
@@ -134,15 +152,9 @@ These terms add to the GPL; they do not limit anyone's right under the GPL to co
 including commercially, as long as the source code is provided.
 
 
-## Rurounik R19 modification notice
+## AMOLED 2.16 R45 Classics modification
+This modified build retains WavieGotchi TamaNest 1.12.0 for non-Classics modes and replaces its Classics provider with Rurounik release-r45. See upstream and fork sources and GPL notices. Game ROMs and SD assets are not included.
 
-This is an unofficial modified version maintained by Rurounik, based on the upstream commit identified in README.md. The original attribution and license terms remain applicable. The modified Classics provider resides in `main/our_classics/`, with the original source-file notices retained. It incorporates Rurounik's Vintage runtime, Friends V8, Digimon link and sprite work, D-Power, Devilgotchi TNX runtime and Santaclautchi integration. The upstream notices for BrickEmuPy (azya52), TamaEmu (maragotchi), Paramix Studio (mameise), tamago (asterick), PokeMini (JustBurn) and the other listed contributions remain in force. The emulator sources are distributed separately from game ROMs and external asset packs. The FreeBIOS from Team Pokeme is an alternative implementation included with PokeMini, not Nintendo's original BIOS.
+The R45 public runtime is based on the independent Rurounik Vintage provider, incorporating the author's Friends V8, Digimon link and sprite work, D-Power, Devilgotchi TNX and Santaclautchi integration. The original notices for BrickEmuPy (azya52), TamaEmu (maragotchi), Paramix Studio (mameise), tamago (asterick), PokeMini (JustBurn), and other listed contributions remain applicable. FreeBIOS from Team Pokeme is an alternative implementation from PokeMini, not Nintendo's original BIOS. The source of this modified port is provided in the source archive; upstream references are listed in LEIA_ME_AMOLED_R04.md.
 
-Corresponding source for this revision: https://github.com/Rurounik/TamaNest/tree/release-r19
-
-
-## Rurounik R45 modification notice
-
-R45 continues the independent R19/R20 fork of upstream TamaNest 1.9.1 (commit d95034c2f940b1b6222c42885e855fa122255664). Original attribution and component licenses above remain applicable. R45 includes Rurounik's 4U/4U+ BLE bridge and native profile integration, BUMP and reconnect guards, revised Classics memory allocation, EZTOOLS/EZGROW and Virtual Deka support. The emulation uses the user's separately obtained, compatible firmware; no game ROM, translation ROM, proprietary BIOS, save, recording, DLC or external microSD artwork pack is supplied. R45's public version displays a distinct identity and QR to this source; firmware-update routes are disabled in this source-only release. Existing signatures / verification code are retained.
-
-Corresponding source for this revision: https://github.com/Rurounik/TamaNest/tree/release-r45
+Rurounik R45 AMOLED R12 adds an automatic ON/Meets UART bridge over Bluetooth LE and a bounded peer reply wait. Corresponding source for this modified version: https://github.com/Rurounik/TamaNest/tree/release-amoled-r12

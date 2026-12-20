@@ -30,20 +30,17 @@ static volatile bool s_clock_set;
 static bool s_written;
 static uint32_t s_rom_fp;             /* fingerprint of the ROM's first block (saves belong to one ROM) */
 static uint8_t *s_snap; static uint32_t s_snap_len;
-static int s_hle_tries;
-static uint32_t s_tick_timer, s_tick_flag;
-static uint64_t s_tick_since;
-static uint16_t s_tick_prev_t;
-static uint8_t s_tick_prev_f;
-static bool s_tick_valid, s_en_pending;
 static uint64_t s_hle_look;           /* next look for the native picture fill (master ticks) */
+static int s_hle_tries;               /* (2026-12-16) looks without a fill: the other native routines are looked for anyway */
 
 /* ---- the guest's flash ---- */
+static uint32_t s_cow_fail;           /* (2026-12-18) flash writes lost: no PSRAM for the block copy */
+uint32_t t18g_cow_fails(void) { return s_cow_fail; }
 static uint8_t *cow(uint32_t b)
 {
     if (s_cow[b]) return s_cow[b];
     uint8_t *p = heap_caps_malloc(0x10000, MALLOC_CAP_SPIRAM);
-    if (!p) { ESP_LOGE(TAG, "T18: no PSRAM for a flash block the game writes"); return NULL; }
+    if (!p) { if (!s_cow_fail++) ESP_LOGE(TAG, "T18: no PSRAM for a flash block the game writes (PSRAM free %u KB)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024)); return NULL; }
     if (s_orig[b]) memcpy(p, s_orig[b], 0x10000); else memset(p, 0xFF, 0x10000);
     s_cow[b] = p; t18_fblk[b] = p;
     return p;
@@ -144,6 +141,25 @@ int t18g_away(void)
     return 0;
 }
 
+/* Detect the ROM's own connection dispatcher, before its short IR handshake.
+ * Unlike away(), ignore old return addresses below the currently live stack. */
+int t18g_ir_menu(void)
+{
+    if (!T || !s_away_ret[2] || !t18_sram) return -1;
+    arm7_t *c=tg18_cpu(T);
+    uint32_t sp=c->r[13];
+    if ((c->cpsr & 31u)==0x12u || (c->cpsr & 31u)==0x11u) sp=c->bank_usr[5];
+    if (sp<0xF8000000u || sp>=0xF8020000u) return 0;
+    uint32_t lo=(sp-0xF8000000u+3u)&~3u;
+    if(lo<0x17800u)lo=0x17800u;
+    for(uint32_t o=lo;o<0x17A00u;o+=4){
+        uint32_t w;memcpy(&w,t18_sram+o,4);
+        if(w==s_away_ret[2])return 1;
+    }
+    return 0;
+}
+int t18g_ir_rx_enabled(void) { return T ? tg18_ir_rx_enabled(T) : 0; }
+
 int t18g_ram_rd(uint32_t a) { a -= 0xF8000000u; return t18_sram && a < T18_SRAM_SIZE ? t18_sram[a] : -1; }
 
 /* DLC (dlc.c): bytes put straight into the flash (not flash programming: the slot was filled with 0xFF first). The
@@ -202,6 +218,9 @@ static void raw_find(void)
         }
     }
 }
+/* FAST MENUS home tick shortcut (2026-12-16, find_home_tick below) */
+static uint32_t s_tick_timer, s_tick_flag;           /* guest addresses, 0 = not found */
+static uint64_t s_tick_since; static uint16_t s_tick_prev_t; static uint8_t s_tick_prev_f; static bool s_tick_valid;
 static int s_draw_mode = 2;
 static uint32_t s_fill_seen;                       /* t18_hle_done at the last picture taken */
 static uint64_t s_pic_cyc;                         /* when the last picture was taken (master ticks) */
@@ -230,8 +249,8 @@ static void present(void *u, uint32_t src, uint32_t len)
     int t18_hle_busy(void);
     if (s_lcd_src != src || s_lcd_len != len) frame_probe_reset();
     s_lcd_src = src; s_lcd_len = len;
-    { int t18_hle_en(void); if (t18_hle_en()) return; }
     if (s_probe && s_draw_mode >= 2) return;
+    { int t18_hle_en(void); if (t18_hle_en()) return; }      /* (English patcher: finished fills only, fill_done_cb) */
     /* (2026-12-03, owner: the real On never shows half-drawn pictures) no picture in the middle of a full-screen redraw in
      * any mode; AUTHENTIC = every refresh otherwise, up to 60 a second like the real panel */
     if (t18_hle_busy()) return;                              /* mid-redraw */
@@ -246,8 +265,7 @@ static void capture(uint32_t src, uint32_t len)
     if (o >= T18_SRAM_SIZE || T18_SRAM_SIZE - o < len) return;
     const uint16_t *g = (const uint16_t *)(t18_sram + o);
     uint32_t n = len / 2, r0 = 1, r1 = 0;           /* pixel range that may hold label numbers */
-    int t18_hle_en(void);
-    if (t18_raw_n && !t18_hle_en()) {
+    if (t18_raw_n) {
         uint64_t now = tg18_cycles(T);
         if (t18_raw_n != s_raw_seen) { s_raw_seen = t18_raw_n; s_raw_t = now; }
         if (now - s_raw_t > (uint64_t)T18G_HZ * 5) { t18_raw_n = 0; s_raw_seen = 0; memset(t18_raw_v, 0, sizeof t18_raw_v); }
@@ -308,18 +326,16 @@ static void frame_probe(void)
     s_probe_src = s_lcd_src; s_probe_len = len; s_probe_valid = true;
     s_probe_due = now + settle;
 }
+/* (2026-12-16) English-patched Meets: the patch's area routine (names in speech bubbles) writes finished colours
+ * straight into the picture between fills - on its own the name showed before its bubble and over menus opened while
+ * it was up. Like the Japanese firmware's colour numbers (capture), those writes are shown only with the next finished
+ * fill: every finished fill is the picture (no rate limit: the display task sends the latest), nothing else is. */
+static uint64_t s_fill_cyc;
 static void fill_done_cb(void)
 {
     int t18_hle_en(void);
-    if (!T || !s_pic || !s_lcd_src) return;
-    if (t18_hle_en()) {
-        s_en_pending = true;
-        if (!s_native_rate || tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
-            frame_probe_reset(); capture(s_lcd_src, s_lcd_len); s_en_pending = false;
-        }
-        return;
-    }
-    if (s_draw_mode >= 2) return;
+    if (T && s_pic && s_lcd_src && t18_hle_en()) { s_fill_cyc = tg18_cycles(T); frame_probe_reset(); capture(s_lcd_src, s_lcd_len); return; }
+    if (!T || !s_pic || !s_lcd_src || s_draw_mode >= 2) return;
     if (tg18_cycles(T) - s_pic_cyc < (uint64_t)T18G_HZ / (s_draw_mode == 0 ? 60u : 30u)) return;
     capture(s_lcd_src, s_lcd_len);
 }
@@ -356,6 +372,96 @@ static uint32_t find_param(const uint8_t *const blk[128])
     }
     return 0;
 }
+/* EZGROW (2026-12-18): the pet's age (Param +0x1C, minutes) ticks when its own seconds counter wraps at 60. That
+ * counter's place differs per firmware (On +0x41B, Meets / Some +0x3FF or +0x403): read from the game's own code,
+ * "ldr r1, =Param; ldr r2, =offset; ldrb r3, [r1, r2]; adds r3, #1; strb r3, [r1, r2]" (found in all 9 ROMs and the
+ * English patches on the Mac). 0 = not found. */
+static uint32_t s_age_sec;
+static uint32_t find_age_sec(const uint8_t *const blk[128])
+{
+    static const uint8_t PAT[6] = { 0x8b, 0x5c, 0x01, 0x33, 0x8b, 0x54 };
+    uint32_t found = 0; int n = 0;
+    for (int b = 0x18; b < 0x22; b++) {                  /* (the code copied to RAM sits near 1.9 MB) */
+        if (!blk[b]) continue;
+        const uint8_t *p = blk[b], *e = blk[b] + 0x10000;
+        while ((p = memmem(p, (size_t)(e - p), PAT, sizeof PAT)) != NULL) {
+            const uint32_t at = (uint32_t)b << 16 | (uint32_t)(p - blk[b]);
+            p++;
+            if (at < 4) continue;
+            const uint16_t l1 = (uint16_t)(t18_flash_rd(at - 4) | t18_flash_rd(at - 3) << 8), l2 = (uint16_t)(t18_flash_rd(at - 2) | t18_flash_rd(at - 1) << 8);
+            if ((l1 >> 8) != 0x49 || (l2 >> 8) != 0x4a) continue;
+            const uint32_t a1 = ((at - 4 + 4) & ~3u) + (l1 & 0xFFu) * 4, a2 = ((at - 2 + 4) & ~3u) + (l2 & 0xFFu) * 4;
+            uint32_t v1 = 0, v2 = 0;
+            for (int i = 0; i < 4; i++) { v1 |= (uint32_t)t18_flash_rd(a1 + i) << (8 * i); v2 |= (uint32_t)t18_flash_rd(a2 + i) << (8 * i); }
+            if (v1 != s_param || v2 < 0x100u || v2 > 0x600u) continue;
+            found = v2; n++;
+        }
+    }
+    return n == 1 ? found : 0;
+}
+uint32_t t18g_age_sec_off(void) { return s_age_sec; }
+/* (2026-12-18) The game's own sleep-state routine (On Magic EN 0x2015584c): 0 awake, 1 just woke up, 2 getting sleepy,
+ * 3 asleep (bedtime / wake-up hour of the pet's character, baby naps at age 30..34). Found by its code (literals and
+ * branch offsets masked; found once in all 9 Meets/On/Some ROMs and the English patches on the Mac, each with its own
+ * Param address at +0xC); t18g_sleep_state runs it for a moment on a copy of the CPU and puts everything back. */
+static const uint16_t SLEEP_PAT[90] = {
+    0xb570,0x4b2c,0xf000,0xf992,0x0004,0x2352,0x4a2a,0x5cd3,0x2000,0x2b00,0xd034,0x2b01,
+    0xd02c,0x4a27,0x8811,0x4a27,0x4291,0xd82d,0x4a24,0x7d92,0x2000,0x0752,0xd428,0x2b03,
+    0xd829,0x2100,0x3001,0x4b22,0xf000,0xf978,0x0005,0x7deb,0x2003,0x429c,0xd31c,0x7e2a,
+    0x42a2,0xd919,0x429c,0xd021,0x7e2b,0x3b01,0x2000,0x42a3,0xd112,0x4b17,0x7d9b,0x2b00,
+    0xd10e,0x4b18,0xf000,0xf962,0x232c,0x4283,0x4180,0x4240,0x0040,0xe005,0x69d3,0x3b1e,
+    0x3003,0x2b04,0xd900,0x2000,0xbc70,0xbc02,0x4708,0x2100,0x2000,0x4b0d,0xf000,0xf94e,
+    0x0005,0xe7d4,0x4b08,0x7d9b,0x2000,0x2b00,0xd1f0,0x4b09,0xf000,0xf944,0x1e43,0x061b,
+    0x0e1b,0x2001,0x2b0e,0xd8cf,0xe7e6,0x46c0,
+};
+static uint16_t sp_mask(uint16_t h)
+{
+    if ((h & 0xF800) == 0x4800) return 0xFF00;          /* ldr rX, [pc, #n] */
+    if ((h & 0xF000) == 0xF000) return 0x0000;          /* bl halves */
+    if ((h & 0xF000) == 0xD000) return 0xFF00;          /* conditional branch offsets */
+    if ((h & 0xF800) == 0xE000) return 0xF800;          /* branch offsets */
+    return 0xFFFF;
+}
+static uint16_t fl16(uint32_t a) { return (uint16_t)(t18_flash_rd(a) | t18_flash_rd(a + 1) << 8); }
+static uint32_t s_sleep_fn;
+static uint32_t find_sleep_fn(const uint8_t *const blk[128])
+{
+    uint32_t found = 0; int n = 0;
+    for (int b = 0x10; b < 0x1E; b++) {
+        if (!blk[b]) continue;
+        for (uint32_t o = 0; o < 0x10000; o += 2) {
+            if (blk[b][o] != 0x70 || blk[b][o + 1] != 0xb5) continue;
+            const uint32_t at = (uint32_t)b << 16 | o;
+            int i = 1;
+            for (; i < 90; i++) { const uint16_t m = sp_mask(SLEEP_PAT[i]); if ((fl16(at + 2 * i) & m) != (SLEEP_PAT[i] & m)) break; }
+            if (i < 90) continue;
+            const uint16_t l = fl16(at + 0xC);
+            const uint32_t la = ((at + 0xC + 4) & ~3u) + (l & 0xFFu) * 4;
+            uint32_t v = 0; for (int k = 0; k < 4; k++) v |= (uint32_t)t18_flash_rd(la + k) << (8 * k);
+            if (v != s_param) continue;
+            found = 0x20000000u | at | 1u; n++;
+        }
+    }
+    return n == 1 ? found : 0;
+}
+int t18g_sleep_state(void)
+{
+    if (!T || !s_sleep_fn || !s_param) return -1;
+    arm7_t *c = tg18_cpu(T);
+    const arm7_t sv = *c;
+    const uint32_t sp = c->r[13];
+    if (sp < 0xF8000100u || sp > 0xF8020000u) return -1;    /* (only with the stack in guest RAM) */
+    uint32_t below[64];
+    for (int k = 0; k < 64; k++) below[k] = c->rd(c->ctx, sp - 256 + 4 * k, 4);
+    c->r[15] = s_sleep_fn & ~1u; c->cpsr |= 0x20u; c->r[14] = 0xF7000001u; c->watch = 0;
+    int steps = 0;
+    while ((c->r[15] & ~1u) != 0xF7000000u && steps < 4000 && !c->fault) { arm7_step(c); steps++; }
+    const bool ok = (c->r[15] & ~1u) == 0xF7000000u && !c->fault;
+    const uint32_t r0 = c->r[0];
+    *c = sv;
+    for (int k = 0; k < 64; k++) c->wr(c->ctx, sp - 256 + 4 * k, below[k], 4);
+    return ok && r0 <= 3 ? (int)r0 : -1;
+}
 uint32_t t18g_param_addr(void) { return s_param; }
 int t18g_param_rd(uint32_t off, int n)
 {
@@ -369,6 +475,10 @@ void t18g_param_wr(uint32_t off, uint32_t v, int n)
     if (!s_param || !t18_sram) return;
     uint32_t a = s_param - 0xF8000000u + off;
     for (int i = 0; i < n; i++) t18_sram_wr(a + (uint32_t)i, (v >> (8 * i)) & 0xFFu, 1);
+    {   void t18rec_ble(int type, const uint8_t *d, int n);   /* (session recorder, main.c: the replay writes the same) */
+        const uint32_t g = a + 0xF8000000u; uint8_t d[8] = { (uint8_t)g, (uint8_t)(g >> 8), (uint8_t)(g >> 16), (uint8_t)(g >> 24) };
+        for (int i = 0; i < n && i < 4; i++) d[4 + i] = (uint8_t)(v >> (8 * i));
+        t18rec_ble(3, d, 4 + (n < 4 ? n : 4)); }
 }
 
 bool t18g_open(const uint8_t *const blk[128], void *state_mem)
@@ -376,6 +486,7 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     { void t18_idle_reset(void), t18_memo_reset(void); t18_idle_reset(); t18_memo_reset(); }
     t18g_close();
     for (int b = 0; b < 128; b++) { s_orig[b] = blk[b]; s_cow[b] = NULL; t18_fblk[b] = blk[b]; }
+    s_cow_fail = 0;
     s_rom_fp = blk[0] ? fnv(blk[0], 0x10000, 2166136261u) : 0;
     t18_sram = heap_caps_calloc(1, T18_SRAM_SIZE, MALLOC_CAP_SPIRAM);
     s_pic = heap_caps_calloc(T18G_W * T18G_H, 2, MALLOC_CAP_SPIRAM);
@@ -388,6 +499,10 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     tg18_init(T, blk[0] ? blk[0] : (const uint8_t *)"", 0x800000);   /* its address searches read through t18_fblk */
     s_param = find_param(blk);
     find_away(blk);
+    s_age_sec = s_param ? find_age_sec(blk) : 0;
+    ESP_LOGI(TAG, "Meets/On: age seconds counter at Param+0x%lx", (unsigned long)s_age_sec);
+    s_sleep_fn = s_param ? find_sleep_fn(blk) : 0;
+    ESP_LOGI(TAG, "Meets/On: sleep-state routine %s %08lx", s_sleep_fn ? "at" : "NOT found", (unsigned long)s_sleep_fn);
     find_loc_switch(blk);
     tg18_set_param_addr(T, s_param);
     ESP_LOGI(TAG, "Meets/On: pet data at %08lx", (unsigned long)s_param);
@@ -398,7 +513,7 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     t18_hle_pc = 1u;                                  /* look for the picture fill again (another ROM) */
     t18_raw_pc = 1u; t18_raw_n = 0; memset(t18_raw_v, 0, sizeof t18_raw_v); s_raw_seen = 0; s_raw_look = 0; s_lcd_src = 0; s_pic_cyc = 0;
     tg18_set_cpu_k(T, 4);
-    s_hle_look = 0; s_hle_tries = 0; s_tick_timer = 0; s_tick_valid = false; s_en_pending = false; s_pic_new = false; s_clock_set = false; s_written = false;
+    s_hle_look = 0; s_hle_tries = 0; s_pic_new = false; s_clock_set = false; s_written = false; s_tick_timer = 0; s_tick_valid = false;
     return true;
 }
 
@@ -414,9 +529,15 @@ void t18g_close(void)
     free(s_snap); s_snap = NULL; s_snap_len = 0;
 }
 
-void t18g_reset(void) { if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; s_hle_tries = 0; s_tick_timer = 0; s_tick_valid = false; s_en_pending = false; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
+void t18g_reset(void) { s_tick_timer = 0; s_tick_valid = false; if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; s_hle_tries = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
 
-/* Upstream 1.10.0: recognize the native home frame timer, never guess its address. */
+/* (2026-12-16) FAST MENUS: the home screen's half-second tick. The firmware's timer routine (RAM, found by its code) counts a
+ * one-shot timer (u16, ms, taken down in 100 ms steps) and sets bit 0x20 of a flag byte when it runs out; the home loop draws
+ * and animates on that tick and starts the timer again (500 ms). Coming back to the home screen (closing the icon menu with C,
+ * leaving a list...) the loop starts the timer anew, so the room appears only ~0.5 s later - on the real toy too. With FAST
+ * MENUS, right after a button press, that first wait is skipped: the tick is given at once, as the timer would when it ran
+ * out. Recognised by its signature: the tick had stayed unused for >= 400 ms (the loop was away in a menu; a tick picked up late during a redraw waits < 0.4 s) and the timer is
+ * started again. Same code and layout in every Meets/On/Some ROM checked (Sanrio at other addresses). */
 static void find_home_tick(void)
 {
     static const uint16_t PAT[] = { 0x4b10, 0x881b, 0x2b00, 0xd018, 0x4a0f, 0x8812, 0x2a63, 0xd917, 0x2b64, 0xd906, 0x3b64,
@@ -425,12 +546,11 @@ static void find_home_tick(void)
     if (!t18_sram) return;
     uint32_t hit = 0; int n = 0;
     for (uint32_t o = 0; o + sizeof PAT + 0x40 <= T18_SRAM_SIZE; o += 2)
-        if (!t18_hole_n(o, sizeof PAT + 0x40) && !memcmp(t18_sram + o, PAT, sizeof PAT)) { hit = o; n++; }
+        if (!memcmp(t18_sram + o, PAT, sizeof PAT)) { hit = o; n++; }
     if (n != 1) return;
     const uint32_t lt = ((hit + 4) & ~3u) + 0x40, lf = ((hit + 0x28 + 4) & ~3u) + 0x20;
     uint32_t t, f; memcpy(&t, t18_sram + lt, 4); memcpy(&f, t18_sram + lf, 4);
     if (t - 0xF8000000u >= T18_SRAM_SIZE - 1 || f - 0xF8000000u >= T18_SRAM_SIZE || (t & 1)) return;
-    if (t18_hole_n(t - 0xF8000000u, 2) || t18_hole_n(f - 0xF8000000u, 1)) return;
     s_tick_timer = t; s_tick_flag = f;
 }
 bool t18g_home_shortcut(bool armed)
@@ -445,6 +565,10 @@ bool t18g_home_shortcut(bool armed)
         if (fl && !s_tick_prev_f) s_tick_since = now;
         if (armed && s_tick_prev_t == 0 && tm != 0 && !fl && s_tick_prev_f && now - s_tick_since >= (uint64_t)T18G_HZ * 4u / 10u) {
             t18_sram[ot] = 0; t18_sram[ot + 1] = 0; t18_sram[of] |= 0x20u;
+            void t18rec_ble(int type, const uint8_t *d, int n);   /* (session recorder: the replay does the same) */
+            const uint8_t d1[6] = { (uint8_t)s_tick_timer, (uint8_t)(s_tick_timer >> 8), (uint8_t)(s_tick_timer >> 16), (uint8_t)(s_tick_timer >> 24), 0, 0 };
+            const uint8_t d2[5] = { (uint8_t)s_tick_flag, (uint8_t)(s_tick_flag >> 8), (uint8_t)(s_tick_flag >> 16), (uint8_t)(s_tick_flag >> 24), t18_sram[of] };
+            t18rec_ble(3, d1, 6); t18rec_ble(3, d2, 5);
             done = true;
         }
     }
@@ -454,28 +578,49 @@ bool t18g_home_shortcut(bool armed)
     return done;
 }
 
+/* (2026-12-16) which native routines this firmware got (a missing one = that part runs interpreted) */
+static void natives_log(void)
+{
+    find_home_tick();
+    if (s_tick_timer) ESP_LOGI(TAG, "T18: home tick timer at %08lx, flag at %08lx (FAST MENUS shortcut)", (unsigned long)s_tick_timer, (unsigned long)s_tick_flag);
+    else ESP_LOGW(TAG, "T18: home tick timer not found (FAST MENUS: no shortcut back to the home screen)");
+    extern uint32_t t18_hle_pc, t18_memo_pc, t18_fp_pc, t18_lf_gb, t18_lf_c4, t18_spi_pc, t18_sx_pc, t18_mc_pc;   /* (t18_core: T18_XJIT, T18_LEAF) */
+    ESP_LOGI(TAG, "T18 natives: fill %s | polling memo %s | flash program %s, byte loop %s, send/receive %s, copy %s | leaves %s %s",
+             t18_hle_pc != 1u ? "yes" : "NO", t18_memo_pc ? "yes" : "no", t18_fp_pc ? "yes" : "NO", t18_spi_pc ? "yes" : "no",
+             t18_sx_pc ? "yes" : "no", t18_mc_pc ? "yes" : "no", t18_lf_gb ? "yes" : "-", t18_lf_c4 ? "yes" : "-");
+}
+
 void t18g_run_us(uint32_t us, int mask)
 {
     if (!T) return;
     extern uint32_t t18_hle_pc;
-    int t18_hle_find(void), t18_hle_en(void); void t18_hle_find_others(void);
+    int t18_hle_find(void); void t18_hle_find_others(void);
     /* the firmware's picture fill runs natively once found (it copies it into its RAM after start-up) */
-    if (t18_hle_pc == 1u && tg18_cycles(T) >= s_hle_look) { s_hle_look = tg18_cycles(T) + T18G_HZ / 2; if (t18_hle_find()) { ESP_LOGI(TAG, "T18: native picture fill at 0x%08lx", (unsigned long)t18_hle_pc); find_home_tick(); } else if (++s_hle_tries == 6 || s_hle_tries == 20) { t18_hle_find_others(); find_home_tick(); } }
-    if (!t18_hle_en() && t18_raw_pc == 1u && tg18_cycles(T) >= s_raw_look) { s_raw_look = tg18_cycles(T) + T18G_HZ; raw_find(); }
+    if (t18_hle_pc == 1u && tg18_cycles(T) >= s_hle_look) {
+        s_hle_look = tg18_cycles(T) + T18G_HZ / 2;
+        if (t18_hle_find()) { ESP_LOGI(TAG, "T18: native picture fill at 0x%08lx", (unsigned long)t18_hle_pc); natives_log(); }
+        else if (++s_hle_tries == 6 || s_hle_tries == 20) {   /* 3 s / 10 s: a patched drawing routine - the rest natively anyway */
+            t18_hle_find_others();
+            ESP_LOGW(TAG, "T18: picture fill NOT recognised (patched firmware?) - drawing runs slower");
+            natives_log();
+        }
+    }
+    if (t18_raw_pc == 1u && tg18_cycles(T) >= s_raw_look) { s_raw_look = tg18_cycles(T) + T18G_HZ; raw_find(); }
     tg18_set_buttons(T, mask);
     uint64_t i0 = s_draw_mode >= 2 && !s_probe ? tg18_cpu(T)->idle_cycles : 0;
     tg18_run_us(T, us);
-    /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
-    if (t18_hle_en()) {
-        int t18_hle_busy(void);
-        if (s_lcd_src && s_pic && !t18_hle_busy()) {
-            const uint64_t age = tg18_cycles(T) - s_pic_cyc;
-            const uint64_t period = s_native_rate ? (uint64_t)T18G_HZ / s_native_rate : 0;
-            if ((s_en_pending && age >= period) || age >= (uint64_t)T18G_HZ * 3u) {
-                frame_probe_reset(); capture(s_lcd_src, s_lcd_len); s_en_pending = false;
+    {   int t18_hle_en(void);
+        if (t18_hle_en()) {                         /* (English patcher: finished fills only; a scene without fills for 3 s
+                                                     * - none seen - still gets its picture) */
+            if (s_pic && s_lcd_src && tg18_cycles(T) - s_fill_cyc > (uint64_t)T18G_HZ * 3u && tg18_cycles(T) - s_pic_cyc > (uint64_t)T18G_HZ * 3u) {
+                int t18_hle_busy(void);
+                if (!t18_hle_busy()) capture(s_lcd_src, s_lcd_len);
             }
+            return;
         }
-    } else if (s_probe && s_draw_mode >= 2) frame_probe();
+    }
+    /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
+    if (s_probe && s_draw_mode >= 2) frame_probe();
     else if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
         && s_native_rate && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
         int t18_hle_busy(void);
@@ -501,10 +646,6 @@ bool t18g_take_picture(uint16_t *dst)
     return true;
 }
 void t18g_set_cpu_k(int k) { if (T) tg18_set_cpu_k(T, k); }
-/* R16: clock-only control, called exclusively from the T18 worker. */
-bool t18g_grow_time(int out[6]) { if (!T) return false; tg18_get_time(T, out); return true; }
-void t18g_grow_clock(int mult, bool awake) { if (T) { tg18_set_clock_mult(T, mult); tg18_set_keep_awake(T, awake); } }
-
 void t18g_set_time(int y, int mo, int d, int h, int mi, int s) { if (T) tg18_set_time(T, y, mo, d, h, mi, s); }
 bool t18g_clock_was_set(void) { bool r = s_clock_set; s_clock_set = false; return r; }
 bool t18g_flash_written(void) { bool r = s_written; s_written = false; return r; }
@@ -560,9 +701,33 @@ bool t18g_write_snapshot(const char *path)
     return ok;
 }
 
+static bool s_load_nomem;
+bool t18g_load_nomem(void) { return s_load_nomem; }
+/* (2026-12-18) how many 64 KB flash blocks a save changes (each needs a PSRAM copy while playing); -1 = no usable save */
+int t18g_save_blocks(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    SavHdr h;
+    int n = -1;
+    if (fread(&h, sizeof h, 1, f) == 1 && h.magic == SAV_MAGIC && h.nsec <= 128 * 16 &&
+        fseek(f, (long)(sizeof h + h.state_len + h.sram_len), SEEK_SET) == 0) {
+        uint8_t seen[16] = { 0 };
+        n = 0;
+        for (uint32_t i = 0; i < h.nsec; i++) {
+            uint32_t idx;
+            if (fread(&idx, 4, 1, f) != 1 || fseek(f, SEC, SEEK_CUR) != 0 || idx >= 128 * 16) { n = -1; break; }
+            uint32_t b = idx / 16;
+            if (!(seen[b >> 3] & (1 << (b & 7)))) { seen[b >> 3] |= (uint8_t)(1 << (b & 7)); n++; }
+        }
+    }
+    fclose(f);
+    return n;
+}
 bool t18g_load(const char *path)
 {
     if (!T) return false;
+    s_load_nomem = false;
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     SavHdr h;
@@ -575,6 +740,7 @@ bool t18g_load(const char *path)
     uint8_t *ram = ok ? heap_caps_malloc(T18_SRAM_SIZE, MALLOC_CAP_SPIRAM) : NULL;
     if (ok) ok = ram && fread(ram, 1, T18_SRAM_SIZE, f) == T18_SRAM_SIZE;
     uint8_t *secs = ok && h.nsec ? heap_caps_malloc((size_t)h.nsec * (4 + SEC), MALLOC_CAP_SPIRAM) : NULL;
+    if (ok && (!st || !ram || (h.nsec && !secs))) s_load_nomem = true;
     if (ok && h.nsec) ok = secs && fread(secs, 4 + SEC, h.nsec, f) == h.nsec;
     fclose(f);
     if (ok && tg18_load_state(T, st, h.state_len) != 0) ok = false;
@@ -584,7 +750,7 @@ bool t18g_load(const char *path)
             uint32_t idx; memcpy(&idx, secs + i * (4 + SEC), 4);
             if (idx >= 128 * 16) { ok = false; break; }
             uint8_t *p = cow(idx / 16);
-            if (!p) { ok = false; break; }
+            if (!p) { ok = false; s_load_nomem = true; break; }
             memcpy(p + (idx % 16) * SEC, secs + i * (4 + SEC) + 4, SEC);
         }
         ESP_LOGI(TAG, "T18: loaded %s (%lu changed flash sectors)%s", path, (unsigned long)h.nsec, ok ? "" : " - FAILED");

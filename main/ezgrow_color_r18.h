@@ -36,6 +36,9 @@ static const R18GrowProfile R18_GROW_PROFILES[] = {
     /* P's English. */
     { 0x024fdfe6u, 0x0add38edu, 0x12bcu, 0x1456u, 0x12deu,
       0x024fe0a0u, 0x4f3cu, 0x0240c6e6u, 0x4f, 0xa35ded28u, { 0, 60, 1500, 2940 }, 4 },
+    /* TamaNest 2026-12-19: P's Japanese (same RAM and code addresses; the English patch only changes a few bytes). */
+    { 0x024fdfe6u, 0xd33223e5u, 0x12bcu, 0x1456u, 0x12deu,
+      0x024fe0a0u, 0x4f3cu, 0x0240c6e6u, 0x4f, 0x70442206u, { 0, 60, 1500, 2940 }, 4 },
     /* R38: 4U v001 exact owner ROM, distinct native addresses. */
     { 0x024c680au, 0xb92fcdb5u, 0x12b8u, 0x151au, 0x12eau,
       0x024c68c4u, 0x4f3cu, 0x0240b8d0u, 0x4c, 0x413c3938u, { 0, 60, 2940, 0 }, 3 },
@@ -45,6 +48,11 @@ static const R18GrowProfile R18_GROW_PROFILES[] = {
     /* 4U+ exact English: baby/child/adult (there is no teen stage). */
     { 0x024f6256u, 0xdbdde4d4u, 0x11b0u, 0x1426u, 0x11e2u,
       0x024f6310u, 0x4f3cu, 0x0240b994u, 0x4f, 0x17333615u, { 0, 60, 2940, 0 }, 3 },
+    /* TamaNest 2026-12-19: 4U+ English and Japanese dumps whose block 0x4f is the Japanese original. */
+    { 0x024f6256u, 0xdbdde4d4u, 0x11b0u, 0x1426u, 0x11e2u,
+      0x024f6310u, 0x4f3cu, 0x0240b994u, 0x4f, 0x96ca5a1du, { 0, 60, 2940, 0 }, 3 },
+    { 0x024f6256u, 0xba33cfb4u, 0x11b0u, 0x1426u, 0x11e2u,
+      0x024f6310u, 0x4f3cu, 0x0240b994u, 0x4f, 0x96ca5a1du, { 0, 60, 2940, 0 }, 3 },
     /* R40: fw_tg13_jp_v43_2009_10_03_iD.bin */
     { 0xc907fau, 0x6a94b958u, 0x841b4u, 0x8406eu, 0x841d2u, 0xc908b4u, 0x4fccu, 0xc079c6u, 0x9u, 0x9e0352d3u, { 0, 60, 1500, 2940 }, 4 },
     /* R40: fw_tg13_jp_v48_2010_09_17_iD_Lovely_Melody.bin */
@@ -88,7 +96,17 @@ static inline const R18GrowProfile *r41_grow_loaded(Emu *e,uint32_t *rv,uint32_t
     *rv=(uint32_t)code[0]|((uint32_t)code[1]<<8)|((uint32_t)code[2]<<16)|((uint32_t)code[3]<<24);
     if (!r41_grow_known_vector(*rv)) return NULL;
     *fp=r41_grow_hash(code);
-    return r18_grow_profile(*rv,*fp);
+    /* TamaNest 2026-12-19: two dumps can share the vector block and differ in the guarded code block (4U+ EN):
+     * prefer the entry whose code block matches, else the first (its code guard then fails closed). */
+    const R18GrowProfile *first=NULL;
+    for (unsigned i=0;i<sizeof R18_GROW_PROFILES/sizeof R18_GROW_PROFILES[0];i++) {
+        const R18GrowProfile *p=&R18_GROW_PROFILES[i];
+        if (p->rv!=*rv || p->fp!=*fp) continue;
+        if (!first) first=p;
+        const uint8_t *cb=e->rom_src[p->code_block];
+        if (cb && r41_grow_hash(cb)==p->code_fp) return p;
+    }
+    return first;
 }
 static inline uint16_t r18_grow_threshold(const R18GrowProfile *p, unsigned stage)
 {

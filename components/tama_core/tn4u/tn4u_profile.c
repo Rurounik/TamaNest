@@ -37,6 +37,9 @@ bool tn4u_profile_load_native(const char *path,tn4u_room *room,uint32_t *root,ui
   uint32_t reset=read?le32(vec):0;
   if(read&&(reset==0x024f6256u||reset==0x024c680au)&&fingerprint(known,&h)){
    if(reset==0x024f6256u&&h==0x3e2edc33u)*native=&native_plus;
+   /* TamaNest 2026-12-19: 4U+ EN and JP dumps with the Japanese block 0x4f; the native return addresses were
+    * checked to sit on the same call sequences. */
+   else if(reset==0x024f6256u&&(h==0x5360e05bu||h==0x6e1cfc2eu))*native=&native_plus;
    else if(reset==0x024c680au&&h==0x1197ab47u&&code_block(known,0x4d0000,0x60b4b734u)&&code_block(known,0x4e0000,0x8fa244d6u))*native=&native_4u;
    /* R42: Mr.Blinky English 4U, same native room addresses verified separately. */
    else if(reset==0x024c680au&&h==0xb6e01e5fu&&code_block(known,0x4d0000,0x617ae4e5u)&&code_block(known,0x4e0000,0x740a6c12u))*native=&native_4u;

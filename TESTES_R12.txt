@@ -1,0 +1,70 @@
+test_actual_arm_soc_echo (__main__.NestIR.test_actual_arm_soc_echo) ... UART ARM echo legacy baud, CPU 100%, 244 bytes/2 ms: 4096 intact bytes, 356.0 guest ms, 0 idle ticks skipped
+UART ARM echo virtual FIFO, CPU 100%, 244 bytes/2 ms: 4096 intact bytes, 34.0 guest ms, 851088 idle ticks skipped
+PASS actual T18 ARM/SoC synthetic UART echo: 10.47x less guest time (NOT physical BLE speed)
+UART ARM echo legacy baud, CPU 25%, 244 bytes/2 ms: 4096 intact bytes, 356.1 guest ms, 0 idle ticks skipped
+UART ARM echo virtual FIFO, CPU 25%, 244 bytes/2 ms: 4096 intact bytes, 34.0 guest ms, 2464 idle ticks skipped
+PASS at adaptive CPU 25%: 10.47x less guest time (synthetic)
+UART ARM echo virtual FIFO, CPU 25%, 93 bytes/10 ms: 4096 intact bytes, 442.1 guest ms, 26239584 idle ticks skipped
+ok
+test_first_byte_hold_is_bounded (__main__.NestIR.test_first_byte_hold_is_bounded) ... ok
+test_live_native_connection_frame (__main__.NestIR.test_live_native_connection_frame) ... ok
+test_no_new_user_menu_and_scope (__main__.NestIR.test_no_new_user_menu_and_scope) ... ok
+test_peer_both_roles (__main__.NestIR.test_peer_both_roles) ... PASS native peer server/client discovery, exclusive alternating slots, 519 recovery, ordered UART, ACK, backpressure, timeout, overflow, cleanup
+ok
+test_peer_only_controller_budget_wrap (__main__.NestIR.test_peer_only_controller_budget_wrap) ... PASS GNU linker wrap: peer 2->6, other modes 2->2, error/scope cleanup, larger capacity preserved
+ok
+test_reply_window (__main__.NestIR.test_reply_window) ... PASS native data window, 720 ms reply, bounded lost peer, fast reply, disconnect, reset
+ok
+test_two_independent_endpoints (__main__.NestIR.test_two_independent_endpoints) ... PASS replay of R05 capacity hypothesis: 11 simulated advertisement 519 errors at 2 activities
+PASS 48 two-endpoint scenarios, 64 KiB per direction at MTU 23/81/247, both streams intact, zero GAP overlap
+ok
+test_uart_rx_delivery_preserves_line_rate (__main__.NestIR.test_uart_rx_delivery_preserves_line_rate) ... ok
+test_virtual_fifo_batching_backpressure_and_irq (__main__.NestIR.test_virtual_fifo_batching_backpressure_and_irq) ... ok
+test_virtual_slice_budgets_are_frozen (__main__.NestIR.test_virtual_slice_budgets_are_frozen) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 2.986s
+
+OK
+test_classic_blit_board_selection (__main__.PortTests.test_classic_blit_board_selection) ... ok
+test_compatibility_headers (__main__.PortTests.test_compatibility_headers) ... ok
+test_mode_sources_pinned (__main__.PortTests.test_mode_sources_pinned) ... ok
+test_provider_exclusive (__main__.PortTests.test_provider_exclusive) ... ok
+test_touch_render (__main__.PortTests.test_touch_render) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.183s
+
+OK
+test_descriptor_retry_recovers_without_cleaning (__main__.Metadata.test_descriptor_retry_recovers_without_cleaning) ... ok
+test_log_size_and_version (__main__.Metadata.test_log_size_and_version) ... ok
+test_no_rebuild_when_descriptor_matches (__main__.Metadata.test_no_rebuild_when_descriptor_matches) ... ok
+test_peer_config_migrates_existing_cache (__main__.Metadata.test_peer_config_migrates_existing_cache) ... ok
+test_reject_oversized_image_without_retry (__main__.Metadata.test_reject_oversized_image_without_retry) ... ok
+test_reject_wrong_project_and_damaged_image (__main__.Metadata.test_reject_wrong_project_and_damaged_image) ... ok
+test_retry_bounded_and_wrong_version_rejected (__main__.Metadata.test_retry_bounded_and_wrong_version_rejected) ... ok
+test_sdkconfig_only_identity_updated (__main__.Metadata.test_sdkconfig_only_identity_updated) ... ok
+test_stale_config_and_cache_reconfigured (__main__.Metadata.test_stale_config_and_cache_reconfigured) ... ok
+test_updater_requires_exact_validated_image (__main__.Metadata.test_updater_requires_exact_validated_image) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.143s
+
+OK
+test_bad_table (__main__.Test.test_bad_table) ... ok
+test_capacity_failure (__main__.Test.test_capacity_failure) ... ok
+test_check (__main__.Test.test_check) ... ok
+test_selection_verify_failure (__main__.Test.test_selection_verify_failure) ... ok
+test_success_both_slots_and_layouts (__main__.Test.test_success_both_slots_and_layouts) ... ok
+test_unconfirmed_previous (__main__.Test.test_unconfirmed_previous) ... ok
+test_verify_failure_no_commit (__main__.Test.test_verify_failure_no_commit) ... ok
+test_write_failure_no_commit (__main__.Test.test_write_failure_no_commit) ... ok
+test_wrong_board (__main__.Test.test_wrong_board) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.299s
+
+OK
+Optional host A/B run, Fantasy English, tests/playdate_local.py
+Guard off: transmitted 54108 / 2012 bytes, holds 0 / 0, expirations 0 / 0
+Guard on: transmitted 55050 / 41912 bytes, holds 2 / 1, expirations 0 / 0
