@@ -1174,7 +1174,6 @@
       "docs/LEIA_ME_DigiNOW2.md": "fdf161e02b7674f90ca9e3b17bc83d6a309b49fe3b939420da2f1746e6bf6047",
       "docs/RELEASE.md": "a04559cd853e03030fbf8a3aaab1639d662941e54f056e8aea3c9115cc860035",
       "docs/TESTES_DigiNOW2.txt": "6f8de53d8495a95a74395ec81877aae05ca1fd8cc52fbc8da695f8fe4e241b07",
-      "docs/rurounik.svg": "2e0c730031911baad192ebde0bc9f9cb3e98fd18171d2e471789c23bc6c1278e",
       "tests/dmc_pair.py": "4669f9d4e4f46f13be022050ff524cc254093fbfa572b96fdc985e6162ab59e0",
       "tests/test_nest_ir.py": "296bd789fb84fd81ad3deee8b43baf33a0b7ead9c545ea983c037db52ad14ccd"
     }
@@ -1191,6 +1190,7 @@
       "docs/LEIA_ME_DigiNOW2.md": "fdf161e02b7674f90ca9e3b17bc83d6a309b49fe3b939420da2f1746e6bf6047",
       "docs/RELEASE.md": "a04559cd853e03030fbf8a3aaab1639d662941e54f056e8aea3c9115cc860035",
       "docs/TESTES_DigiNOW2.txt": "6f8de53d8495a95a74395ec81877aae05ca1fd8cc52fbc8da695f8fe4e241b07",
+      "docs/rurounik.svg": "2e0c730031911baad192ebde0bc9f9cb3e98fd18171d2e471789c23bc6c1278e",
       "main/dmc_keys.h": "bbe98f9082ae975da838c7ef768e593db073faaaa22b7d801b86db1493612b04",
       "main/dmc_session.inc": "be3ced32f8d013417f4fd11effbc2c2fca84761d051ce80cc0d7c2e9442d5d69",
       "main/main.c": "773cae4e70e2f63e1b4c458de533dfee5b1418c37e08d69f682a6eef82a5db8c",
@@ -1211,13 +1211,14 @@
     "changed_and_new_sha256": {
       "CMakeLists.txt": "41c42e9ebbd216d09c5f0d16318a9f06189b2f284c5f1d8b89480ef736655137",
       "NOTICE.md": "92c981c22f4363cd81f2764c5be225defbc31ad892cc401598f8edc3a96496b6",
-      "README.md": "d3ea825e8ca8b5ca6aa2d9b75614b2eaa2330f5eef9dbae3e32aaedd3aae9f7b",
+      "README.md": "c5e16998f43c0edb09e589ad489ed298e00b06f3f44f1dd9164cd75881f5ad70",
       "components/dmc/ORIGIN.md": "4551a718c4871f2fae1085df0f120e713f207923c0599cf2c1ae33d7c53efe5c",
       "components/dmc/dmc.cpp": "3a944fe7a789c9d55b3232e02c384db831707116eded55021c881949e0782945",
       "components/dmc/dmc.h": "9031f0199795a27e73ffcc0a58c9b69192bf9f61552cd14aae7c74d0c5fdc419",
       "docs/LEIA_ME_DigiNOW2.md": "a0cbad7c70eefe94abc7433b41ca382bbcda726229484c6900dbd6c6c1970d35",
       "docs/RELEASE.md": "57dcb9be5e4c960d6c6d3e953fdc967b2d5f42f5debb8ef054887c4763422238",
       "docs/TESTES_DigiNOW2.txt": "d1150b3ee3020b909a31968146292ee4b59a8990e1d71059610e17610e1cd657",
+      "docs/tamanest.png": "db3db9acb9eedd23654dc4defb3bf78fd793f8011921e4a1f441eadf1fbd52ae",
       "main/dmc_keys.h": "72de89b1cb4df7dd12f9b0520b274b1e927226ea6d9cc80e0aed95d9588dc3e5",
       "main/dmc_session.inc": "d21915f374231338e824b12ec6e3c15921034c76be1919d453c4c1d850830489",
       "main/main.c": "693a975e3d326a7978109aaa1810ed8b06db67f6da256f4ac8c83027d81a2a91",

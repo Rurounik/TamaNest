@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/rurounik.svg" width="100%" alt="Rurounik · Virtual pets for Waveshare ESP32-S3 handhelds">
+  <img src="docs/tamanest.png" width="100%" alt="TAMANEST · Pochitchi and Kuchipatchi on Waveshare ESP32-S3 handhelds">
 </p>
 
 <p align="center">
