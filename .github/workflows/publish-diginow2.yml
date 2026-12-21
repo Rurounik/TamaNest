@@ -1,0 +1,41 @@
+name: Publish R26 DigiNOW2
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-diginow2.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == '42dcc0fa81dd00a72a4fbdb2b84ede3e16a4f164'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Publish the reviewed AMOLED source commit as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create amoled-r26-diginow2 --repo Rurounik/TamaNest \
+            --target d0abf9fa19375595cb36ea2c7557ab4ebc4130df --latest \
+            --title 'R26 DigiNOW2 · AMOLED 2.16″' --notes-file - <<'RELEASE_NOTES'
+          ![Rurounik](https://raw.githubusercontent.com/Rurounik/TamaNest/d0abf9fa19375595cb36ea2c7557ab4ebc4130df/docs/rurounik.svg)
+          
+          **Waveshare ESP32-S3-Touch-AMOLED-2.16** · 480 × 480 · ESP-IDF 6.1
+          
+          [**Download source ZIP ↓**](https://github.com/Rurounik/TamaNest/archive/d0abf9fa19375595cb36ea2c7557ab4ebc4130df.zip) · [Build on Windows](https://github.com/Rurounik/TamaNest/blob/d0abf9fa19375595cb36ea2c7557ab4ebc4130df/README.md#build-on-windows) · [Guia em português](https://github.com/Rurounik/TamaNest/blob/d0abf9fa19375595cb36ea2c7557ab4ebc4130df/docs/LEIA_ME_DigiNOW2.md)
+          
+          ## What's new
+          
+          - **17 colour editions.** Digimon Color and Pendulum Color join R45 Classics, M!X and ON/Meets.
+          - **Local multiplayer.** Start battles, Jogres and compatible Tamagotchi connections from the game menus using ESP-NOW. App connections retain Bluetooth LE.
+          - **Native debug mode.** Press **A+B+C**, release, then **B+C** at home for fast time or on the age and weight page for the debug menu. No jumper or USB cable is needed.
+          - **Display and sound.** Custom borders, saturation, LCD effects, transparent pet previews and separate piezo profiles for both families.
+          
+          ## Before installing
+          
+          This release provides source code. Bring your own game dumps and internal ROMs. The USB updater requires a compatible AMOLED installation. For the LCD 1.54″, use [R45](https://github.com/Rurounik/TamaNest/tree/release-r45).
+          
+          All 472 simulated cases passed in each of two runs. Hardware testing is still pending. [Test report](https://github.com/Rurounik/TamaNest/blob/d0abf9fa19375595cb36ea2c7557ab4ebc4130df/docs/TESTES_DigiNOW2.txt) · [Credits](https://github.com/Rurounik/TamaNest/blob/d0abf9fa19375595cb36ea2c7557ab4ebc4130df/README.md#credits)
+          RELEASE_NOTES
