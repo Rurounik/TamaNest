@@ -14225,7 +14225,7 @@ static void about_screen(void)
     char title[32];
     snprintf(title, sizeof title, IC_ABOUT " RUROUNIK R45");
     static const char *const P1[] = { "RUROUNIK R45 AMOLED", "BASED ON TAMANEST 1.12.0", "BY WAVIEGOTCHI", "FREE SOFTWARE - GPL-3.0",
-                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R12", "R26 DIGINOW2 MOD", "NOT AN OFFICIAL BUILD" };
+                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R26", "R26 DIGINOW2 MOD", "NOT AN OFFICIAL BUILD" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
@@ -14249,7 +14249,7 @@ static void about_screen(void)
             for (int r = 0; r < n; r++)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (UINT64_C(1) << (n - 1 - c))) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
-            vlcd_text_small_center(y0 + w + 10, "R12 BASE SOURCE CODE", 2);
+            vlcd_text_small_center(y0 + w + 10, "R26 DIGINOW2 SOURCE", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),

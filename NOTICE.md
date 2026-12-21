@@ -186,3 +186,5 @@ Rurounik R45 AMOLED R26 DMC3 PenC1 (2026-12-21) adds 231024A mask ROM support, P
 Rurounik R45 AMOLED R26 DigiNOW1 (2026-12-21) adds a virtual Digimon data contact, four ESP-NOW discovery groups and paired host replays. It adapts the shared M!X and ON/Meets radio driver. The existing credits and licence terms apply.
 
 Rurounik R45 AMOLED R26 DigiNOW2 (2026-12-21) adds native Digimon debug input, independent colour controls, shell and screenshot support, per-pet previews and host tests. The GPCE4/unSP and display code retain their respective licensing and credits.
+
+The R26 DigiNOW2 About page and QR code point to the corresponding source at https://github.com/Rurounik/TamaNest/tree/release-amoled-r26

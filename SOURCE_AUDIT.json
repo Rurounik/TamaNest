@@ -1101,13 +1101,14 @@
       "tests/dmc_test.py": "14d504e9cc268d68a47c103e14616dff5a141f94633425c05b47596944f49144",
       "tests/dmc_ui.c": "864bc7cf4118476e26edda223428d6a0aed6735f9890edc188f7275390cff17d",
       "tests/test_nest_ir.py": "d448c54d1e59b15f198d346d85e22f2cd69baf5e522aa514d89daad5bcbbfaaf",
-      "update_auto_amoled.py": "6272e48553bef8d61e246e1ea1554de891c4053e02eb3bdb4f0446ae1512b098"
+      "update_auto_amoled.py": "6272e48553bef8d61e246e1ea1554de891c4053e02eb3bdb4f0446ae1512b098",
+      "main/about_qr.h": "436e084ba99aea0d84772e3f024f2158aa948934958ccfa8d1a0265342bae383"
     },
     "changed_and_new_sha256": {
       "CMakeLists.txt": "ced91e3f9e81220b163c41b1943f89336e0cc5447dc0ce48723b14dfec54d7a8",
       "LEIA_ME_DigiNOW2.md": "55fd931731ce7a83f48f8f1f0a405a6f25e46cb696ce7cf1c3898eea4b2d5d12",
-      "NOTICE.md": "5f319c64344945e3ce4d82f5ef0145fcb78665a30e829a9095da0d483d15b606",
-      "README.md": "db6c850fb0ff3cf42b66717e2fb221b82229926271a68e9c22fb959d9571216b",
+      "NOTICE.md": "4318eab08f6781b795481c57ab717a1d3d66002d3f45b8f6c9bfe4aecb19c524",
+      "README.md": "278fbbca4af0fa9bfa855a7e15c2712984ebfa97ac702ddcdbbb0956ec4dcba6",
       "TESTES_DigiNOW2.txt": "6f8de53d8495a95a74395ec81877aae05ca1fd8cc52fbc8da695f8fe4e241b07",
       "components/dmc/ORIGIN.md": "c90d510f60b4d9aa8a3b10a7aa52d1f4498b3eb392594e0f672b9fa31fbe1cc5",
       "components/dmc/compat/unsp.h": "c78bb08488a4f0a0a22598bc446fd98ab94344fd2e2a2b65c0df0eb31f93ecf5",
@@ -1117,13 +1118,15 @@
       "components/dmc/unsp_glue.cpp": "f5bcf1afc5e42477a8e1fcb7b98641ed3355c6c1600c77f97050a44b8a00d503",
       "main/dmc_keys.h": "bbe98f9082ae975da838c7ef768e593db073faaaa22b7d801b86db1493612b04",
       "main/dmc_session.inc": "be3ced32f8d013417f4fd11effbc2c2fca84761d051ce80cc0d7c2e9442d5d69",
-      "main/main.c": "20f34c33daddadaffdb737705c05ab1739abeb05b70673342dba2bd11b8ce6eb",
+      "main/main.c": "773cae4e70e2f63e1b4c458de533dfee5b1418c37e08d69f682a6eef82a5db8c",
       "tests/dmc_pair.cpp": "bd26af2e413896cc90610a70f19598384b3e2862776eac62734a5bdc78349b01",
       "tests/dmc_pair.py": "d0011edad31d4f05959a7c9ef45f6ad06913ed5e81c957fb17dc6036606c311b",
       "tests/dmc_test.py": "b7bda06a1bee60d423029adb60a5d43c042786e5cc8869c8bf0e9bea01bfc2e8",
       "tests/dmc_ui.c": "f1f81619ed260c8e328b83cc1388f7688a5aba08333410b852421f0e40a0eccc",
       "tests/test_nest_ir.py": "24841323e745fad31249c8daee4129534713b98066168d4b5376922cc0f2e5fe",
-      "update_auto_amoled.py": "0a220632c502ad219f1ffc22805629b728e2ce097e63675fe1e078ace8932835"
-    }
+      "update_auto_amoled.py": "0a220632c502ad219f1ffc22805629b728e2ce097e63675fe1e078ace8932835",
+      "main/about_qr.h": "ddf1e543899b6be2a37a2d0f9d6749114daf7bd93690ad46af6137efeb61c9f1"
+    },
+    "publication": "Rurounik/TamaNest release-amoled-r26. The About text, QR code and source references point to the published DigiNOW2 branch."
   }
 }

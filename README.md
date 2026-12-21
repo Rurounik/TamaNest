@@ -2,7 +2,7 @@
 
 An unofficial firmware port for the **Waveshare ESP32-S3-Touch-AMOLED-2.16**. It combines the Rurounik R45 Classics engine with the colour and ON/Meets modes from [WavieGotchi's TamaNest 1.12.0](https://github.com/WavieGotchi/TamaNest/commit/2558e52c947878a46a6a9476f0db8de8cb0f1865).
 
-[AMOLED R12 base](https://github.com/Rurounik/TamaNest/tree/release-amoled-r12) · [Guia em português](LEIA_ME_DigiNOW2.md) · [LCD 1.54 source](https://github.com/Rurounik/TamaNest/tree/release-r45) · [Credits](#credits-and-licence)
+[AMOLED R26 source](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) · [AMOLED R12 base](https://github.com/Rurounik/TamaNest/tree/release-amoled-r12) · [Guia em português](LEIA_ME_DigiNOW2.md) · [LCD 1.54 source](https://github.com/Rurounik/TamaNest/tree/release-r45) · [Credits](#credits-and-licence)
 
 ## Digimon Color and Pendulum Color controls
 
@@ -149,7 +149,7 @@ python3 tests/test_build_metadata.py
 python3 test_update_fast.py
 ```
 
-The About screen links to the published R12 base. R26 builds on the R25 AMOLED sources. Report fork-specific problems [here](https://github.com/Rurounik/TamaNest/issues) without uploading game images or private saves.
+The About screen and its QR code link to the [R26 DigiNOW2 sources](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26). R26 builds on the R25 AMOLED sources. Report fork-specific problems [here](https://github.com/Rurounik/TamaNest/issues) without uploading game images or private saves.
 
 ## Credits and licence
 
