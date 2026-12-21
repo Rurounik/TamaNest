@@ -4,14 +4,14 @@
 
 <p align="center">
   <a href="#choose-your-board"><strong>Downloads</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/docs/RELEASE.md">Release notes</a> &nbsp; · &nbsp;
+  <a href="https://github.com/Rurounik/TamaNest/releases/latest">Release notes</a> &nbsp; · &nbsp;
   <a href="https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/docs/LEIA_ME_DigiNOW2.md">Guia em português</a> &nbsp; · &nbsp;
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [R26 DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26)
+## Latest · [R26 DigiNOW2](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-diginow2)
 
-**AMOLED 2.16** &nbsp; · &nbsp; 21 December 2026 &nbsp; · &nbsp; [**Download source ZIP ↓**](https://github.com/Rurounik/TamaNest/archive/refs/heads/release-amoled-r26.zip)
+**AMOLED 2.16** &nbsp; · &nbsp; 21 December 2026 &nbsp; · &nbsp; [**Download source ZIP ↓**](https://github.com/Rurounik/TamaNest/archive/refs/tags/amoled-r26-diginow2.zip)
 
 Raise a Digimon on one handheld and challenge a friend on another. DigiNOW2 supports **8 Digimon Color** and **9 Pendulum Color** editions, including Xros Wars, Monster Hunter and Godzilla.
 
@@ -23,7 +23,7 @@ Raise a Digimon on one handheld and challenge a friend on another. DigiNOW2 supp
 
 | Waveshare display | Edition | Get the source | Set up |
 | --- | --- | --- | --- |
-| **AMOLED 2.16″** · 480 × 480 | [R26 DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/refs/heads/release-amoled-r26.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#build-on-windows) |
+| **AMOLED 2.16″** · 480 × 480 | [R26 DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/refs/tags/amoled-r26-diginow2.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#build-on-windows) |
 | **LCD 1.54″** · 240 × 240 | [R45](https://github.com/Rurounik/TamaNest/tree/release-r45) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/refs/heads/release-r45.zip) | [Build guide](https://github.com/Rurounik/TamaNest/tree/release-r45#build-from-source) |
 
 > [!IMPORTANT]
