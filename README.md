@@ -9,21 +9,21 @@
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [R26 DigiNOW2](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-diginow2)
+## Latest · [R26 DigiNOW2.4](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-diginow2.4)
 
-**AMOLED 2.16** &nbsp; · &nbsp; 21 December 2026 &nbsp; · &nbsp; [**Download source ZIP ↓**](https://github.com/Rurounik/TamaNest/archive/refs/tags/amoled-r26-diginow2.zip)
+**AMOLED 2.16″** &nbsp; · &nbsp; 21 December 2026 &nbsp; · &nbsp; [**Full source ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-diginow2.4/Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Fontes.zip) &nbsp; · &nbsp; [**Incremental ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-diginow2.4/Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Incremental.zip)
 
-Raise a Digimon on one handheld and challenge a friend on another. DigiNOW2 supports **8 Digimon Color** and **9 Pendulum Color** editions, including Xros Wars, Monster Hunter and Godzilla.
+**Tamagotchi Friends** keeps the same friends as your pet grows up. BUMP works in adulthood, Exchange opens the friend picker after you select a gift, and Text recognises special contacts. Keep your microSD and open your usual save to recover verified virtual friends.
 
-- **Local battles and Jogres.** Start the connection in the game's own menus. Two handhelds communicate directly over ESP-NOW.
-- **Native debug commands.** Speed up the clock or open the game's debug menu with the three buttons. No jumper or USB cable is required.
-- **Display and audio.** Choose a clean image or a pixel pattern, tune the colours and borders, and hear each family's piezo profile. The game list shows your current pet.
+**Digimon Color and Pendulum Color** support 17 editions with local battles and Jogres over ESP-NOW. Hold **C** for two seconds for the TamaNest Quick Menu, or tap **B+C** at home with no icon selected for the Digimon settings. Preview LCD colours, saturation and borders while the game is paused.
+
+Updating from DigiNOW2, 2.1, 2.2 or 2.3? Extract the incremental ZIP over the AMOLED project folder and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd` with one compatible board connected.
 
 ## Choose your board
 
 | Waveshare display | Edition | Get the source | Set up |
 | --- | --- | --- | --- |
-| **AMOLED 2.16″** · 480 × 480 | [R26 DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/refs/tags/amoled-r26-diginow2.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#build-on-windows) |
+| **AMOLED 2.16″** · 480 × 480 | [R26 DigiNOW2.4](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) | [Download ZIP](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-diginow2.4/Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Fontes.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#build-on-windows) |
 | **LCD 1.54″** · 240 × 240 | [R45](https://github.com/Rurounik/TamaNest/tree/release-r45) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/refs/heads/release-r45.zip) | [Build guide](https://github.com/Rurounik/TamaNest/tree/release-r45#build-from-source) |
 
 > [!IMPORTANT]
@@ -38,7 +38,7 @@ Raise a Digimon on one handheld and challenge a friend on another. DigiNOW2 supp
 | Digimon Color and Pendulum Color | 17 editions | — |
 | Wireless highlights | ESP-NOW for game links, BLE for compatible apps | 4U / 4U+ BLE and Touch Spot |
 
-For a first battle, open [the connection guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#connect-two-handhelds). The [DigiNOW2 test report](https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/docs/TESTES_DigiNOW2.txt) covers simulated sessions on Linux. Physical radio performance still needs testing on two boards.
+For a first battle, open [the connection guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#connect-two-handhelds). The [DigiNOW2.4 test report](https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/docs/TESTES_DigiNOW2.txt) covers 324 Friends connections and two runs of 472 paired Digimon cases on Linux. Physical radio performance still needs testing on two boards.
 
 ## Credits
 
