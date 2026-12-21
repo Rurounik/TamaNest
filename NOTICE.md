@@ -158,3 +158,31 @@ This modified build retains WavieGotchi TamaNest 1.12.0 for non-Classics modes a
 The R45 public runtime is based on the independent Rurounik Vintage provider, incorporating the author's Friends V8, Digimon link and sprite work, D-Power, Devilgotchi TNX and Santaclautchi integration. The original notices for BrickEmuPy (azya52), TamaEmu (maragotchi), Paramix Studio (mameise), tamago (asterick), PokeMini (JustBurn), and other listed contributions remain applicable. FreeBIOS from Team Pokeme is an alternative implementation from PokeMini, not Nintendo's original BIOS. The source of this modified port is provided in the source archive; upstream references are listed in LEIA_ME_AMOLED_R04.md.
 
 Rurounik R45 AMOLED R12 adds an automatic ON/Meets UART bridge over Bluetooth LE and a bounded peer reply wait. Corresponding source for this modified version: https://github.com/Rurounik/TamaNest/tree/release-amoled-r12
+
+Rurounik R45 AMOLED R13 test build adds an M!X profile and peripherals to the S1C33 colour core. The complete R13 source package includes these changes. The R12 link above identifies the base revision.
+
+Rurounik R45 AMOLED R14 adds M!X drawing acceleration, RGB handling, audio timing changes and local comparison tests. The full R14 source archive includes these changes under the project licence.
+
+Rurounik R45 AMOLED R15 extends M!X PWM audio, native rendering and input handling. It adds M!X status bars, EZTOOLS, a UART bridge to the R12 peer service, and host regressions. The R15 source archive contains the corresponding modified sources under the project licence.
+
+Rurounik R45 AMOLED R16 updates the T18 PWM and audio queue, display handoff, input timing, FAST MENUS, automatic BLE session handling and EZTOOLS validation. The full R16 source archive contains the corresponding modified sources and host tests under the project licence.
+
+Rurounik R45 AMOLED R17 changes T18 polling, native label and sprite drawing, frame settling and the transition back to the room. The full source archive includes the updated emulator files, the corresponding test programs and the existing license notices.
+
+Rurounik R45 AMOLED R19 uses the R17 base. This revision shares the M!X indexed pixel decoder, window handling, input and audio timing with a Wonder Garden adapter. It adds verification for the ARM polling cache, cartridge-specific sequencer handling and host regressions. The complete archive includes the modified sources under the project licence.
+
+Rurounik R45 AMOLED R20 builds on R19. Changes for Wonder Garden cover the ARM polling cache, page presentation, audio scheduling, display buffering and host tests. The M!X renderer remains shared under the project's existing licensing terms. No game data is included.
+
+Rurounik R45 AMOLED R21 restores internal display transfers for Wonder Garden and adds host regression tests for startup, wake and error handling. Game data is required separately.
+
+Rurounik R45 AMOLED R26 DMC1 is a modified build based on R26. It adds a Digimon Color emulator component derived from the GPCE4 port by Fakonov and MAME. The unSP instruction sources credit Segher Boessenkool, Ryan Holtz and David Haywood. The original core licence is GPL version 2 or later. Component notices, provenance and the full source are in [components/dmc](components/dmc/ORIGIN.md). The R26 DMC1 source package also includes the C adapter, launcher integration, SD save support and host regressions. No DMC cartridge images or internal ROMs are part of the source archive. No affiliation with Bandai is implied.
+
+Rurounik R45 AMOLED R26 DMC2 modifies the DMC1 emulator, display and audio integration. The release retains the source credits and licence terms above. Changes are dated 2026-12-21.
+
+Rurounik R45 AMOLED R26 DMC3 (2026-12-21) modifies GPCE4 output pitch, the host audio queue, the display adapter and the unSP execution loop. It adds separate DMC and PenC output responses, changed-region planning and host regression tests.
+
+Rurounik R45 AMOLED R26 DMC3 PenC1 (2026-12-21) adds 231024A mask ROM support, Pendulum Color cartridge mappings, launcher grouping, pendulum contact input, PenC audio levels and host tests. The credits and licence terms above apply. Game and internal ROM files are excluded from both source packages.
+
+Rurounik R45 AMOLED R26 DigiNOW1 (2026-12-21) adds a virtual Digimon data contact, four ESP-NOW discovery groups and paired host replays. It adapts the shared M!X and ON/Meets radio driver. The existing credits and licence terms apply.
+
+Rurounik R45 AMOLED R26 DigiNOW2 (2026-12-21) adds native Digimon debug input, independent colour controls, shell and screenshot support, per-pet previews and host tests. The GPCE4/unSP and display code retain their respective licensing and credits.

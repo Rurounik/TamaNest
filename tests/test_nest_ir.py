@@ -10,65 +10,14 @@ class NestIR(unittest.TestCase):
             exe=p/'test'
             subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror','-I',str(MAIN),'-I',str(ROOT/'tests/nest_ir_mock'),str(c),*extra,'-o',str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
-    def test_peer_both_roles(self):
-        with tempfile.TemporaryDirectory() as td:
-            exe=Path(td)/'peer'
-            subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror','-I',str(MAIN),'-I',str(ROOT/'tests/nest_ir_mock'),str(ROOT/'tests/test_nest_ir.c'),'-o',str(exe)],check=True)
-            subprocess.run([str(exe)],check=True)
-    def test_peer_only_controller_budget_wrap(self):
-        with tempfile.TemporaryDirectory() as td:
-            exe=Path(td)/'budget'
-            subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror',
-                            '-I',str(MAIN),'-I',str(ROOT/'tests/nest_ir_mock'),
-                            str(ROOT/'tests/test_nest_bt_budget.c'),
-                            str(ROOT/'tests/test_nest_bt_budget_controller.c'),
-                            str(MAIN/'nest_bt_budget.c'),
-                            '-Wl,--wrap=esp_bt_controller_init','-o',str(exe)],check=True)
-            subprocess.run([str(exe)],check=True)
-    def test_two_independent_endpoints(self):
+    def test_ir_and_phone(self):
+        import onmeets_pair
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)
-            common=['gcc','-std=c11','-Wall','-Wextra','-Werror','-I',str(MAIN),'-I',str(ROOT/'tests/nest_ir_mock')]
-            functions=('prepare','register','sync','reset','close','release','service','ready','tx','rx','rx_avail','active','rx_count','tx_space','rx_many','drained')
-            objs=[]
-            for prefix in ('a','b'):
-                obj=p/(prefix+'.o');objs.append(str(obj))
-                flags=[f'-Dt18nest_{f}={prefix}_{f}' for f in functions]
-                subprocess.run(common+flags+['-c',str(MAIN/'t18_nest_link.c'),'-o',str(obj)],check=True)
-            exe=p/'pair'
-            subprocess.run(common+[str(ROOT/'tests/test_nest_ir_pair.c'),*objs,'-o',str(exe)],check=True)
-            subprocess.run([str(exe)],check=True)
-    def test_first_byte_hold_is_bounded(self):
-        s=(MAIN/'t18_ble.c').read_text()
-        fun=s[s.index('bool t18ble_peer_waiting(void)'):s.index('bool t18ble_on(void)')]
-        self.compile(r"""
-#include <stdint.h>
-#include <stdbool.h>
-#include <assert.h>
-enum { BLE_MODE_NONE, BLE_MODE_PHONE, BLE_MODE_PEER };
-static int s_mode;
-static int64_t s_ir_hold_until,now;
-#include "t18_peer_turn.h"
-static bool active,ready,s_ir_fast_slice;
-static tn_turn s_turn;
-static bool t18nest_active(void){return active;}
-static bool t18nest_ready(void){return ready;}
-static int64_t esp_timer_get_time(void){return now;}
-"""+fun+r"""
-int main(void){
- s_mode=BLE_MODE_PEER;active=true;s_ir_hold_until=0;
- assert(!t18ble_peer_waiting());
- s_ir_hold_until=5500000;assert(t18ble_peer_waiting());
- now=5499999;assert(t18ble_peer_waiting());
- ready=true;assert(!t18ble_peer_waiting());
- s_ir_fast_slice=true;s_turn.paused=true;assert(t18ble_peer_waiting());
- s_mode=BLE_MODE_PHONE;assert(!t18ble_peer_waiting());s_mode=BLE_MODE_PEER;
- s_ir_fast_slice=false;ready=false;
- now=5500000;assert(!t18ble_peer_waiting());now=0;
- active=false;assert(!t18ble_peer_waiting());active=true;
- s_mode=BLE_MODE_PHONE;assert(!t18ble_peer_waiting());
- return 0;
-}""")
+            onmeets_pair.stubs(p)
+            self.compile((ROOT/'tests/test_nest_ir.c').read_text(),
+                 ['-I',str(p),'-I',str(ROOT/'tests'),str(ROOT/'tests/onmeets_bridge.c'),
+                  str(ROOT/'tests/mix_bridge.c'),'-Wformat=2'])
     def test_live_native_connection_frame(self):
         s=(MAIN/'t18_game.c').read_text()
         fun=s[s.index('int t18g_ir_menu(void)'):s.index('int t18g_ir_rx_enabled(void)')]
@@ -180,52 +129,6 @@ int main(void){
  t.ur_fast=0;ur_tx(&t,0x44);assert(t.ur_tx_busy_until==1100&&tx_count==3);
  return 0;
 }""")
-    def test_virtual_slice_budgets_are_frozen(self):
-        s=(MAIN/'t18_ble.c').read_text()
-        fun=s[s.index('static tn_turn s_turn;'):s.index('static bool s_ir_rx_prev')]
-        self.compile(r"""
-#include <stdint.h>
-#include <stdbool.h>
-#include <assert.h>
-#include <stdio.h>
-#define ESP_LOGI(tag,...) do{(void)(tag);if(0)printf(__VA_ARGS__);}while(0)
-static const char *TAG="test";
-enum {BLE_MODE_NONE,BLE_MODE_PHONE,BLE_MODE_PEER};
-static int s_mode=BLE_MODE_PEER;static bool ready=true;
-#include "t18_peer_turn.h"
-#define T18G_HZ 96000000u
-static uint64_t cycles;
-static uint64_t t18g_cycles(void){return cycles;}
-static unsigned queued=12,space=32768,nout;
-static int64_t now=1,s_ir_wanted_at;
-static int64_t esp_timer_get_time(void){return now;}
-static bool t18nest_ready(void){return ready;}
-static unsigned t18nest_rx_count(void){return queued;}
-static unsigned t18nest_tx_space(void){return space;}
-static unsigned t18nest_rx_many(uint8_t*d,unsigned n){
- if(!ready)return 0;
- if(n>queued)n=queued;
- for(unsigned i=0;i<n;i++)d[i]=(uint8_t)nout++;
- queued-=n;return n;
-}
-"""+fun+r"""
-int main(void){
- uint8_t data[16];
- t18ble_peer_slice();assert(tg18_link_ir_fast()&&s_ir_rx_budget==12);
- queued+=20; /* host arrived during ARM slice: not visible yet */
- assert(tg18_link_ir_in_many(data,16)==12&&s_ir_rx_budget==0&&queued==20);
- assert(tg18_link_ir_in_many(data,16)==0);
- t18ble_peer_slice();assert(s_ir_rx_budget==20);
- assert(tg18_link_ir_in_many(data,16)==16&&data[0]==12&&data[15]==27&&queued==4);
- queued=0;tn_turn_tx(&s_turn,192);tn_turn_tx(&s_turn,5);tn_turn_tx(&s_turn,0x34);
- tn_turn_tx(&s_turn,33);tn_turn_tx(&s_turn,193);
- t18ble_peer_slice();assert(!s_turn.paused);
- cycles+=T18G_HZ/4;t18ble_peer_slice();assert(s_turn.paused&&s_turn_holds==1);
- now+=350000;queued=5;t18ble_peer_slice();assert(!s_turn.paused&&!s_turn.expired);
- ready=false;assert(tg18_link_ir_in_many(data,16)==0&&s_ir_rx_budget==0);
- t18ble_peer_slice();assert(!tg18_link_ir_fast()&&!tg18_link_ir_tx_room());
- return 0;
-}""")
     def test_reply_window(self):
         self.compile((ROOT/'tests/test_nest_turn.c').read_text())
     def test_actual_arm_soc_echo(self):
@@ -240,25 +143,46 @@ int main(void){
             subprocess.run([str(exe)],check=True)
     def test_no_new_user_menu_and_scope(self):
         # The actual code recognizes native dispatch, not a launcher menu command.
-        s=(MAIN/'t18_ble.c').read_text()
+        s=(MAIN/'t18_nest_link.c').read_text()
+        ble=(MAIN/'t18_ble.c').read_text()
+        cm=(MAIN/'CMakeLists.txt').read_text()
         self.assertIn('int menu=t18g_ir_menu()',s)
-        self.assertIn('if(peer)nest_bt_budget_begin();',s)
-        self.assertIn('bool peer_budget_ok=peer?nest_bt_budget_end():true;',s)
-        self.assertIn('if(!peer_budget_ok)',s)
-        self.assertIn('--wrap=esp_bt_controller_init',(MAIN/'CMakeLists.txt').read_text())
+        self.assertNotIn('nimble',s.lower())
+        self.assertNotIn('BLE_MODE_PEER',ble)
+        self.assertNotIn('NEST-IR',ble)
+        self.assertNotIn('ble_gap_disc(',ble)
+        self.assertNotIn('nest_bt_budget.c',cm)
+        self.assertNotIn('--wrap=esp_bt_controller_init',cm)
+        self.assertIn('mix_now.c',cm)
+        self.assertIn('t18_nest_link.c',cm)
         self.assertIn('CONFIG_BT_CTRL_BLE_MAX_ACT=2',(ROOT/'sdkconfig.defaults').read_text())
-        self.assertIn('s_mode=disc?BLE_MODE_PHONE:BLE_MODE_PEER',s)
-        self.assertIn('if(disc || !transport_ok || (!want_peer && t18nest_drained()))',s)
-        self.assertIn('if(s_mode==BLE_MODE_PEER)t18nest_sync(s_own_addr)',s)
-        self.assertIn('(!s_ir_rx_prev || rearm)',s)
-        self.assertIn('s_ir_hold_used=true;s_ir_hold_until=now+IR_HOLD_US',s)
-        self.assertIn('if (t18ble_peer_waiting())', (MAIN/'main.c').read_text())
+        self.assertIn('if (t18link_peer_waiting())', (MAIN/'main.c').read_text())
         self.assertIn('tg18_link_ir_arm();',(ROOT/'components/t18_core/t18soc.c').read_text())
         main=(MAIN/'main.c').read_text()
         quick=main[main.index('static void quick_menu(void)\n{'):main.index('/* SCREEN sub-menu:',main.index('static void quick_menu(void)\n{'))]
         self.assertNotIn('NestIR',quick)
         self.assertNotIn('NEST LINK',quick)
         a=json.loads((ROOT/'SOURCE_AUDIT.json').read_text())
-        for k,v in a['r12_peer_turn']['changed_and_new_sha256'].items():
+        expected = dict(a['r12_peer_turn']['changed_and_new_sha256'])
+        expected.update(a['r13_mix']['changed_and_new_sha256'])
+        expected.update(a['r14_mix']['changed_and_new_sha256'])
+        expected.update(a['r15_mix']['changed_and_new_sha256'])
+        expected.update(a['r16_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r17_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r19_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r20_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r21_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r22_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r23_mix']['changed_and_new_sha256'])
+        expected.update(a['r24_mix']['changed_and_new_sha256'])
+        expected.update(a['r25_onmeets']['changed_and_new_sha256'])
+        expected.update(a['r26_gifts']['changed_and_new_sha256'])
+        expected.update(a['r26_dmc1']['changed_and_new_sha256'])
+        expected.update(a['r26_dmc2']['changed_and_new_sha256'])
+        expected.update(a['r26_dmc3']['changed_and_new_sha256'])
+        expected.update(a['r26_penc1']['changed_and_new_sha256'])
+        expected.update(a['r26_diginow1']['changed_and_new_sha256'])
+        expected.update(a['r26_diginow2']['changed_and_new_sha256'])
+        for k,v in expected.items():
             self.assertEqual(hashlib.sha256((ROOT/k).read_bytes()).hexdigest(),v,k)
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -2,19 +2,15 @@
 /* Meets / On: the toy's Bluetooth (MyMeets / MixingMeets apps) over the ESP32-S3's BLE. Design after Rurounik's tg18_ble
  * (TamaNest contribution 2026-12-03): a NimBLE peripheral "TMGC_meets", service 0xFFF0, 0xFFF1 notify (game -> phone),
  * 0xFFF2 write (phone -> game). The game itself checks and stores everything (the emulated radio module of the T18 core);
- * nothing is faked here. Bluetooth is only on while the game wants to be found (its app mode). */
+ * the ROM requests discovery for App / Online via SPI. The infrared UART has its own ESP-NOW link. */
 #include <stdbool.h>
 #include <stdint.h>
 
 /* the emulator task, between steps: starts / stops Bluetooth as the game asks, moves data both ways */
-void t18ble_service(void);
+void t18ble_service(bool disc, bool ir_pending);
 /* the game ended: Bluetooth off at once */
 void t18ble_stop_now(void);
 bool t18ble_on(void);
-bool t18ble_peer_waiting(void); /* bounded guest hold during discovery or peer reply */
-void t18ble_peer_slice(void); /* snapshot native FIFO availability for one emulator slice */
-bool t18ble_peer_ready(void); /* established peer, not phone BLE */
-bool t18ble_peer_active(void); /* automatic native IR transport */
 /* the game ended (after t18ble_stop_now): free the message queues */
 void t18ble_release(void);
 /* statistics for the log (packets to the game / to the phone, connected) */

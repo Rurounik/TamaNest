@@ -1,6 +1,6 @@
 #pragma once
 /* A single producer and single consumer per byte stream. The indices are in internal RAM;
- * bytes may reside in PSRAM. No locks, allocation or NimBLE calls in the guest UART hooks. */
+ * bytes may reside in PSRAM. No locks, allocation or radio calls in the guest UART hooks. */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -30,10 +30,4 @@ static inline void nest_ir_consume(nest_ir_ring *r,unsigned n) {
 static inline bool nest_ir_pop(nest_ir_ring *r,uint8_t *d) {
     if(!nest_ir_peek(r,d,1))return false;
     nest_ir_consume(r,1);return true;
-}
-/* Total ordering; both sides make complementary decisions without changing the ROM's roles.
- * The BLE identity is compared exactly as advertised (six bytes). */
-static inline int nest_ir_addr_order(const uint8_t a[6], const uint8_t b[6]) {
-    for(unsigned i=0;i<6;i++)if(a[i]!=b[i])return a[i]>b[i]?1:-1;
-    return 0;
 }

@@ -704,7 +704,10 @@ static void aud_catchup(tg18_t *t) { t->aud_cyc = t->cpu.cycles; }
 uint32_t tg18_tone_hz(tg18_t *t) {
     if (!t->power || !aud_pwm_on(t)) return 0;
     uint32_t pre = TREG(AUD_TMR, 8) & 0xFFFF, period = 0x10000 - pre;
-    if (period < 2) return 0;
+    /* Timer E counts from pre to 0xffff. A compare at or below the
+     * reload value leaves the output constant, with no audible edge. */
+    uint32_t cmp = TREG(AUD_TMR, 12) & 0xFFFF;
+    if (period < 2 || cmp <= pre) return 0;
     return tmr_rate(t, TREG(AUD_TMR, 0)) / period;
 }
 
@@ -715,7 +718,16 @@ static uint32_t ur_byte_cycles(tg18_t *t) {
     if (div < 16) div = t->sys_hz / 9600;
     return (uint32_t)((uint64_t)div * 10 * t->cpu_hz / t->sys_hz);   /* 10 bits per byte, in master ticks */
 }
-int tg18_ir_rx_enabled(tg18_t *t) { return t->power && (reg_get(t,0xC0060008) & 0x2000) != 0; }
+int tg18_ir_rx_enabled(tg18_t *t)
+{
+    /* The boot/wake UART (B060, divisor D0) also enables RX. That
+     * configuration is not an invitation to connect. Actual IR waits
+     * reconfigure the receiver (B070, divisor 341 on ON and Meets).
+     * Suppress only the observed idle setting. TX remains independent. */
+    uint32_t ctl=reg_get(t,0xC0060008);
+    return t->power && (ctl & 0x2000) &&
+           !((ctl & 0xffff)==0xb060 && reg_get(t,0xC006000C)==0xd0);
+}
 static int ur_rx_count(tg18_t *t) { return (int)(t->ur_rx_w - t->ur_rx_r); }
 static uint32_t ur_status(tg18_t *t);
 static void ur_irq(tg18_t *t) {
@@ -728,11 +740,10 @@ static void ur_irq(tg18_t *t) {
 static void ur_feed(tg18_t *t) {
     uint64_t now = t->cpu.cycles;
 #ifdef T18_LINK
-    /* test7: the infrared of a visit comes from the other Paradise over the link (as the Android T18Emu's WLAN or
-       Bluetooth link: the bytes 1:1, the firmware does the rest), at line rate into the RX FIFO */
+    /* ESP-NOW carries the original UART byte stream. The game handles the protocol. */
     uint8_t b;
     if(t->ur_fast){
-        /* A complete BLE byte is already delivered by the radio; no
+        /* A complete UART byte is already delivered by the radio; no
          * physical IR shift register is present. Drain only the currently
          * visible transport bytes, through the unchanged 16-byte FIFO. */
         t->ur_next_rx=0;t->ur_tx_busy_until=0;t->ur_tx_evt=~0ull;
@@ -745,7 +756,7 @@ static void ur_feed(tg18_t *t) {
         ur_irq(t);
         return;
     }
-    /* A BLE packet can arrive before the native IR receiver opens. Leave it in
+    /* A radio packet can arrive before the native IR receiver opens. Leave it in
        the platform queue until RX is enabled, instead of consuming it as noise. */
     if (!(R(0xC0060008) & 0x2000)) t->ur_next_rx = 0;
     else if (!tg18_link_ir_avail()) {

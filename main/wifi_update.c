@@ -3,6 +3,7 @@
  * TLS buffers go to PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC), and Wi-Fi is
  * only on while it is needed. */
 #include "wifi_update.h"
+#include "mix_now.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,6 +72,7 @@ static esp_err_t base_init(void)                     /* network stack + event lo
 esp_err_t wifi_on(void)
 {
     if (s_on) return ESP_OK;
+    if (mix_now_busy()) return ESP_ERR_INVALID_STATE;
     esp_err_t be = base_init();
     if (be != ESP_OK) return be;
     ESP_LOGI(TAG,"[R03] Wi-Fi start: internal %u largest %u DMA %u",
@@ -380,6 +382,12 @@ static dns_server_handle_t s_dns;
 static esp_netif_t *s_ap_netif;
 static esp_event_handler_instance_t s_h_ap;
 static bool s_portal;
+
+esp_err_t wifi_peer_prepare(void)
+{
+    if (s_on || s_portal) return ESP_ERR_INVALID_STATE;
+    return base_init();
+}
 static wifi_ap_t s_pnets[16];
 static int s_pn;
 static volatile int s_phones;
@@ -586,6 +594,7 @@ void portal_prepare(void)
 esp_err_t portal_start(const char *ap_ssid, const char *ap_pass, const wifi_ap_t *nets, int n)
 {
     if (s_portal) return ESP_OK;
+    if (mix_now_busy()) return ESP_ERR_INVALID_STATE;
     wifi_off();
     esp_err_t e = base_init();
     if (e != ESP_OK) return e;

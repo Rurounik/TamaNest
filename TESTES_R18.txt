@@ -1,0 +1,1 @@
+A R19 substitui a experiência da R18 para a AMOLED 2.16. A comparação desta entrega usa a R17 como referência. Consulte TESTES_R19.txt.

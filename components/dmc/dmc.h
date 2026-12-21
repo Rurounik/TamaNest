@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Dmc Dmc;
+typedef enum {
+    DMC_OK, DMC_NOMEM, DMC_BIOS, DMC_IMAGE, DMC_IO, DMC_BAD_SAVE, DMC_CORE
+} DmcResult;
+enum { DMC_WIDTH=96, DMC_HEIGHT=96, DMC_PITCH=128, DMC_LCD_TOP=18 };
+/* FNV-1a of the first 64 KiB provided by the launcher's ROM index. */
+const char *dmc_title(uint32_t fingerprint);
+/* True for the Pendulum Color cartridges using mask ROM 231024A. */
+bool dmc_is_penc(uint32_t fingerprint);
+/* The two native debug contexts. Input still goes to the guest. */
+bool dmc_debug_screen(const Dmc *d);
+/* Sync only at home. Seconds since local midnight. */
+bool dmc_sync_clock(Dmc *d, uint32_t seconds);
+typedef struct { bool valid; uint8_t food, strength; } DmcMeters;
+DmcMeters dmc_meters(const Dmc *d);
+/* Read only the pet layer. 48x48 storage, packed to w*h on success. */
+bool dmc_pet(Dmc *d, uint16_t *pixels, uint16_t key, uint8_t *w, uint8_t *h);
+bool dmc_motion_listening(const Dmc *d);
+enum { DMC_SHAKE=8 }; // bit 3 drives the separate PenC pendulum contact
+/* Separate discovery groups for the on-cartridge protocols. The
+ * service is selected by the guest, including on PenC and Xros Wars. */
+enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J', DMC_PACKET=16 };
+typedef struct { uint8_t service; bool driving, ready; } DmcPins;
+DmcPins dmc_pins(const Dmc *d);
+bool dmc_contact_read(const Dmc *d, uint8_t service, uint8_t bytes[DMC_PACKET]);
+bool dmc_contact_write(Dmc *d, uint8_t service, const uint8_t bytes[DMC_PACKET]);
+bool dmc_header(uint32_t first_word, size_t size);
+DmcResult dmc_open(Dmc **out, const char *image, const char *bios,
+                   uint32_t fingerprint, void *(*allocate)(size_t), void (*release)(void *));
+void dmc_close(Dmc *d);
+/* A/B/C use bits 0/1/2, 1 = down. Call even with panel off. */
+bool dmc_step(Dmc *d, uint32_t elapsed_us, uint8_t keys);
+/* Audio events live on the output queue only. Bits 0..15 are Hz, zero is silence. */
+enum { DMC_TONE_PENC = 1u << 16, DMC_TONE_SOFT = 1u << 17 };
+typedef void (*DmcToneSink)(uint64_t ns, uint32_t voice);
+bool dmc_step_audio(Dmc *d, uint32_t us, uint8_t keys, uint64_t origin_ns, DmcToneSink emit);
+uint32_t dmc_voice(const Dmc *d);
+const uint16_t *dmc_screen(const Dmc *d);
+bool dmc_screen_on(const Dmc *d);
+bool dmc_take_dirty(Dmc *d);
+/* Physical ST7735 tile rows with pending changes. Visible Y starts at line 18. */
+uint8_t dmc_take_rows(Dmc *d);
+uint32_t dmc_note(const Dmc *d);
+uint32_t dmc_pc(const Dmc *d);
+uint32_t dmc_pages(const Dmc *d);
+DmcResult dmc_save(Dmc *d, const char *path);
+DmcResult dmc_resume(Dmc *d, const char *path);
+void dmc_restart(Dmc *d); /* guest reset, keep guest SPI data */
+#ifdef __cplusplus
+}
+#endif

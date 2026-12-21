@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 /* ON/Meets peer, emulator task only. Observe IrLAP delimiters in the outgoing
- * UART stream, independent of BLE segmentation. Never synthesize a response.
+ * UART stream, independent of ESP-NOW segmentation. Never synthesize a response.
  * A peer can spend >500 guest ms programming flash after a full data frame.
  * Let the local CPU run normally for 160 guest ms, then yield the emulated
  * clock to the other Nest until the first RX byte, with a host-time limit.
@@ -14,7 +14,7 @@
 typedef struct {
     uint64_t sent_cycle;
     int64_t deadline;
-    uint8_t pos,addr,ctrl;
+    uint8_t pos,addr,ctrl,last;
     bool arm,waiting,paused;
     unsigned expired;
 } tn_turn;
@@ -23,6 +23,7 @@ static inline void tn_turn_tx(tn_turn *g,uint8_t b){
         g->pos=1;
         g->arm=g->waiting=false;
     }else if(b==0xc1){
+        g->last=g->pos==4 && (g->addr==4 || g->addr==5) ? g->ctrl : 0;
         g->arm=g->pos==4 && (g->addr==4 || g->addr==5) && (g->ctrl&0x11)==0x10;
         g->pos=0;
     }else if(g->pos==1){
@@ -31,7 +32,7 @@ static inline void tn_turn_tx(tn_turn *g,uint8_t b){
         g->ctrl=b;g->pos=3;
     }else if(g->pos==3)g->pos=4;
 }
-/* Called once before a CPU slice, after servicing BLE. No per-byte clocks. */
+/* Called once before a CPU slice, after servicing ESP-NOW. No per-byte clocks. */
 static inline bool tn_turn_wait(tn_turn *g,bool rx,uint64_t cycles,uint32_t hz,int64_t now){
     if(g->arm){
         g->arm=false;

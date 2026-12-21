@@ -10,6 +10,7 @@
  * Menus are drawn on a 160x160 "virtual LCD" with an 8x8 pixel font and scaled 3x, for an LCD look. */
 #include <stdio.h>
 #include <stdlib.h>
+#include "dmc.h"
 #include <string.h>
 #include <math.h>
 #include <dirent.h>
@@ -17,6 +18,7 @@
 #include "diskio_sdmmc.h"
 #include <ctype.h>
 #include "t18_game.h"
+#include "wg_panel.h"
 #include "classic_game.h"
 #include "our_classics/pmmini_core.h"
 #include "our_classics/classic_dpower_input.h"
@@ -25,6 +27,8 @@
 #include "skin_img.h"
 #include "jpg_thumb.h"
 #include "t18_ble.h"
+#include "t18_nest_link.h"
+#include "mix_now.h"
 #include "tn4u_ble.h"                       /* (Rurounik: 4U/4U+ NFC over Bluetooth, BUMP) */
 #include <strings.h>
 #include <unistd.h>
@@ -266,11 +270,13 @@ static uint16_t s_shell_col;
 static void shell_load(const char *filename);     /* (2026-12-06, issue #12) per-game shell colour */
 static void clock_sync_load(const char *filename);   /* (2026-12-16) per-game CLOCK SYNC */
 #include "our_classics/classic_audio.h"
+#include "dmc_piezo.h"
 #include "our_classics/santa56_piezo.h"
 /* AUDIO (2026-12-08, Rurounik's sound modes): CL_AUDIO_ORIGINAL (TamaNest's square wave / Meets-On piezo model),
  * CL_AUDIO_FILTERED, CL_AUDIO_ENHANCED (classic_audio.h). Per game in NVS settings "au<fnv of file name>", default
- * ORIGINAL; loaded with the shell at game start, back to ORIGINAL when a game ends. */
+ * PIEZO on ON/Meets and M!X, ENHANCED on other games. Menus return to ORIGINAL. */
 static volatile uint8_t s_audio_mode;
+static volatile bool s_dmc_active;  /* GPCE4 owns its CPU, so s_emu stays NULL */
 #if TN_OUR_CLASSICS
 /* Only the independent vintage menu owns these session flags. */
 static volatile bool s_vintage_active;
@@ -321,8 +327,7 @@ static volatile int s_bars_shown_loc = 0;          /* the location the bars curr
 static int64_t s_bars_wait_since;
 static bool s_game_clock = true;                  /* GAME CLOCK: time in the top-left border during play */
 static bool s_gclock_sk, s_bat_sk;                 /* the same two while a shell picture is used (default off: they cover the art) */
-static volatile bool s_fast_menus = true;          /* FAST MENUS (Meets / On, EXTRAS in a game): the game's CPU up to 4x faster than the toy's
-                                                    * while the ESP has room - menu pages are drawn by the CPU and open sooner */
+static volatile bool s_fast_menus = true;          /* ON/Meets: accelerate native fills during a short menu transition */
 static volatile bool s_clock_redraw;
 /* SCREENSHOT countdown (owner 2026-11-23): quick menu -> 3, 2, 1 in the border clock -> picture -> camera + OK */
 static volatile int64_t s_shot_at;                 /* when to take it (0 = no countdown) */
@@ -530,6 +535,20 @@ static void kq_push(uint8_t m)        /* UI task */
     __asm__ volatile("memw");
     s_kq_head = s_kq_head + 1;
 }
+/* Shared M!X button latch, driven by executed guest time. */
+static inline void mix_key_step(uint64_t ns,uint8_t *mask,uint64_t *until)
+{
+    if (s_kq_over) { s_kq_tail=s_kq_head; s_kq_over=0; *until=0; }
+    if (ns<*until) return;
+    uint8_t next=s_btn_mask;
+    if (s_kq_tail!=s_kq_head) {
+        next=s_kq[s_kq_tail%KQ_N]; s_kq_tail++;
+    }
+    if (next!=*mask) {
+        *until=ns+((next&~*mask) ? KQ_PRESS_NS:KQ_RELEASE_NS);
+        *mask=next;
+    }
+}
 static esp_partition_mmap_handle_t s_mmap_handle = 0;
 static bool s_rom_is_mmap = false;
 
@@ -584,13 +603,14 @@ static void rom_name_guess(const char *file, char *out, size_t n)   /* (fallback
 
 /* ---- Identifying a ROM by its content (2026-11-21) ----
  * Family from the start-up vector: Plus Color family ROMs start at 0xC0xxxx (the 4 MB ROM, often stored twice
- * in an 8 MB file), iD family ROMs at 0x024xxxxx (8 MB, code 4 MB in). Exact model from an FNV-1a fingerprint
+ * in an 8 MB file), iD family ROMs at 0x024xxxxx (8 MB, code 4 MB in), M!X at 0x021xxxxx (vectors at offset zero).
+ * Exact model from an FNV-1a fingerprint
  * of the 64 KB of code at that start (KNOWN_ROMS; add new dumps here). Unknown ROMs fall back to their family
  * and then to the file name. Everything per game (CPU profile, 4U NFC chip, name, year, shell colour, date
  * handling, status bars) follows the model. */
-typedef enum { M_UNKNOWN = 0, M_PLUS, M_HEXA, M_ID, M_IDL, M_PS, M_4U, M_4UP, M_IDM, M_IDL15, M_IDLSP, M_ON, M_MEETS, M_SOME } RomModel;
+typedef enum { M_UNKNOWN = 0, M_PLUS, M_HEXA, M_ID, M_IDL, M_PS, M_4U, M_4UP, M_IDM, M_IDL15, M_IDLSP, M_ON, M_MEETS, M_SOME, M_MIX, M_DMC, M_PENC } RomModel;
 typedef struct { RomModel m; int family; uint32_t fp, rv; bool known; } RomInfo;
-static void rom_path(char *out, size_t n, const char *file);   /* /sdcard/roms[/<folder>]/<file> (ROM folders, 2026-12-06) */   /* family: 0 unknown, 1 Plus Color, 2 iD, 3 TG18 (Meets / On, T18 core) */
+static void rom_path(char *out, size_t n, const char *file);   /* /sdcard/roms[/<folder>]/<file> (ROM folders, 2026-12-06) */   /* family: 0 unknown, 1 Plus Color, 2 iD, 3 TG18 (Meets / On, T18 core), 4 GPCE4 (DMC / PenC) */
 static const struct { RomModel m; const char *name, *year; } MODEL_INFO[] = {
     { M_UNKNOWN, "", "" },                { M_PLUS, "PLUS COLOR", "2008" },  { M_HEXA, "HEXAGONTCHI", "2009" },
     { M_ID, "TMGC iD", "2009" },          { M_IDL, "TMGC iDL", "2011" },     { M_PS, "TMGC P's", "2012" },
@@ -599,7 +619,23 @@ static const struct { RomModel m; const char *name, *year; } MODEL_INFO[] = {
     { M_IDM, "iD LOVELY MELODY", "2010" }, { M_IDL15, "iDL 15TH ANNIV.", "2011" }, { M_IDLSP, "iDL PRINCESS SPACY", "2012" },
     /* Tamagotchi Meets (Japan 2018) / On (2019): TG18 firmware, T18 core (2026-11-26) */
     { M_ON, "TMGC ON", "2019" },          { M_MEETS, "TMGC MEETS", "2018" },
-    { M_SOME, "TMGC SOME", "2019" } };   /* (the Korean On, 2026-12-06) */
+    { M_SOME, "TMGC SOME", "2019" },     { M_MIX, "TMGC M!X", "2016" },
+    { M_DMC, "DIGIMON COLOR", "2023" }, { M_PENC, "PENDULUM COLOR", "2024" } };
+
+/* Retail M!X editions have their vectors at offset zero. Match the image,
+ * not a substring like "mix" (also common in tool and export names). */
+static const char *mix_edition(uint32_t rv)
+{
+    switch (rv) {
+    case 0x02112D94u: return "MELODY";
+    case 0x02112D78u: return "SPACY";
+    case 0x02119334u: return "20TH ANNIV.";
+    case 0x0211D2D8u: return "SANRIO";
+    case 0x0211C794u: return "DREAM";
+    case 0x02131190u: return "GIFT";
+    default: return NULL;
+    }
+}
 /* Model by the game's reset vector (the first word of its vector table) - the same in every language and dump, so
  * translations are recognised too (2026-11-22; vectors from tamaemu's device map and Paramix Studio's tables). */
 static const struct { uint32_t rv; RomModel m; } RV_ROMS[] = {
@@ -666,6 +702,8 @@ static void rom_identify(const char *file, RomInfo *ri)
     int hit = -1;
     for (int i = 0; have && i < s_ridx_n; i++)
         if (s_ridx[i].key == key) { if (s_ridx[i].size == (uint32_t)st.st_size && s_ridx[i].mtime == (uint32_t)st.st_mtime) hit = i; break; }
+    /* An older RIX1 entry knew the header but never hashed this CPU family. */
+    if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && !dmc_title(s_ridx[hit].fp)) hit = -1;
     FILE *f = have && hit < 0 ? fopen(path, "rb") : NULL;
     if (f || hit >= 0) {
         long size; uint32_t v0 = 0, v4 = 0;
@@ -677,9 +715,13 @@ static void rom_identify(const char *file, RomInfo *ri)
             if (size >= 0x400004) { fseek(f, 0x400000, SEEK_SET); if (fread(&v4, 4, 1, f) != 1) v4 = 0; }
         }
         long code = -1;
-        if (v0 == 0x49495053u && size == 0x800000) {      /* "SPII": a TG18 image (Meets / On); the name tells which */
+        if (dmc_header(v0, size)) {
+            ri->family = 4; ri->m = M_DMC; code = 0;
+        } else if (v0 == 0x49495053u && size == 0x800000) {      /* "SPII": a TG18 image (Meets / On); the name tells which */
             ri->family = 3; ri->known = true;
             ri->m = name_has(file, "some") || name_has(file, "_ko") ? M_SOME : name_has(file, "meets") || name_has(file, "_jp") ? M_MEETS : M_ON;
+        } else if (size == 0x800000 && mix_edition(v0)) {
+            ri->family = 2; ri->known = true; ri->m = M_MIX; ri->rv = v0;
         } else if ((v0 & 0xFFC00000u) == 0x00C00000u) { ri->family = 1; code = 0; }
         else if (size >= 0x800000 && (v4 & 0xFF000000u) == 0x02000000u) { ri->family = 2; code = 0x400000; }
         if (code >= 0) {
@@ -695,11 +737,17 @@ static void rom_identify(const char *file, RomInfo *ri)
                 free(buf);
             }
             ri->fp = h;
-            for (size_t i = 0; i < sizeof KNOWN_ROMS / sizeof KNOWN_ROMS[0]; i++)
-                if (KNOWN_ROMS[i].fp == h) { ri->m = KNOWN_ROMS[i].m; ri->known = true; }
-            ri->rv = ri->family == 1 ? v0 : v4;
-            for (size_t i = 0; i < sizeof RV_ROMS / sizeof RV_ROMS[0]; i++)
-                if (RV_ROMS[i].rv == ri->rv) { ri->m = RV_ROMS[i].m; ri->known = true; }
+            if (ri->family == 4) {
+                ri->known = dmc_title(h) != NULL;
+                if (dmc_is_penc(h)) ri->m = M_PENC;
+                ri->rv = v0;
+            } else {
+                for (size_t i = 0; i < sizeof KNOWN_ROMS / sizeof KNOWN_ROMS[0]; i++)
+                    if (KNOWN_ROMS[i].fp == h) { ri->m = KNOWN_ROMS[i].m; ri->known = true; }
+                ri->rv = ri->family == 1 ? v0 : v4;
+                for (size_t i = 0; i < sizeof RV_ROMS / sizeof RV_ROMS[0]; i++)
+                    if (RV_ROMS[i].rv == ri->rv) { ri->m = RV_ROMS[i].m; ri->known = true; }
+            }
         }
         if (f) {
             fclose(f);
@@ -710,7 +758,7 @@ static void rom_identify(const char *file, RomInfo *ri)
             s_ridx_dirty = true;
         }
     }
-    if (!ri->known) {
+    if (!ri->known && ri->family != 4) {
         ri->m = model_from_name(file, ri->family);
         if (ri->family == 0) ri->family = (ri->m == M_PLUS || ri->m == M_HEXA) ? 1 : 2;   /* no file: as before */
     }
@@ -741,7 +789,8 @@ static void rom_profile(const char *file, DeviceProfile *d)   /* the device prof
      * Plus Color's apple game (fall speed and apple spacing): with 1 its CPU-bound minigames ran about twice too fast.
      * Every other game keeps 1 (they run right). */
     tc_cyc_word = rom_is_plus(file) ? 2 : 1;
-    if (rom_is_idc(file)) tc_profile_id(d, rom_info(file)->m == M_IDM);
+    if (rom_info(file)->m == M_MIX) tc_profile_mix(d);
+    else if (rom_is_idc(file)) tc_profile_id(d, rom_info(file)->m == M_IDM);
     else if (rom_is_plus(file)) {
         tc_profile_plus_color(d);
         /* Hexagontchi reads the debug strap (port P06) the other way round: with Plus Color's setting it started
@@ -763,8 +812,12 @@ static RomModel rom_base(const char *file)
 static void rom_display_name(const char *file, char *out, size_t n)
 {
     const RomInfo *ri = rom_info(file);
-    if (ri->m != M_UNKNOWN && (name_has(file, "export") || ends_with_ci(file, ".sav")))   /* an imported export (TamaNest, TamaEmu, Paramix) */
+    if (ri->family == 4) {
+        const char *title = dmc_title(ri->fp);
+        snprintf(out, n, "%s", title ? title : "DMC UNKNOWN");
+    } else if (ri->m != M_UNKNOWN && (name_has(file, "export") || ends_with_ci(file, ".sav")))   /* an imported export (TamaNest, TamaEmu, Paramix) */
         snprintf(out, n, "%s EXP", MODEL_INFO[ri->m].name);
+    else if (ri->m == M_MIX) snprintf(out, n, "M!X %s", mix_edition(ri->rv));
     else if (ri->m == M_ON || ri->m == M_MEETS || ri->m == M_SOME) {   /* the edition from the file name: ON MAGIC, MEETS SWEETS, SOME FAIRY ... */
         static const char *const ED[] = { "magic", "fairy", "wondergarden", "sanrio", "pastel", "sweets", "fantasy" };
         const char *ed = NULL;
@@ -1242,8 +1295,11 @@ static inline uint16_t r02_lcd_mask(uint16_t c, unsigned ex, unsigned ey, int mo
 /* A border pixel (shell, gap, battery, clock, status bars) at panel x, y with the LCD EFFECT on it, in the same
  * 3-pixel cells as the game next to it (owner 2026-12-11: the effect covers the whole screen). Native RGB565 in
  * and out. Only at PERFECT size (the only size with a border); the 1.54 has no pattern on its border. */
+static uint16_t dc_border_px(uint16_t c, int x, int y);
+static bool dc_gap(int x, int y);
 static inline uint16_t lcd_fx_px(uint16_t c, int x, int y)
 {
+    if (s_dmc_active && !s_vlcd_direct) return dc_border_px(c, x, y);
     if (!s_col_lut) return c;
     const uint16_t n = colour_fx_on() ? s_col_lut[c] : c;
 #if !CONFIG_TAMANEST_BOARD_LCD154
@@ -1404,7 +1460,7 @@ static bool s_bat_pct_on;                          /* BATTERY ICON+% (2026-12-18
 #define BAT_PW 64                                 /* with the percentage: the area grows to the left (icon stays put) */
 static void battery_draw(void)                    /* in game, from the display task */
 {
-    if (s_bat_pct == -2 || !battery_shown() || s_size_q > 12) return;
+    if (s_bat_pct == -2 || !battery_shown() || (!s_dmc_active && s_size_q > 12)) return;
     if (s_cls && cls_pad_count()) return;          /* (Yasashii: its top buttons sit in the border) */
     /* Without the percentage: the old 28-pixel area (bolt, icon). With it: 64 pixels, "NN%" in the menu font left of
      * the icon and the charging bolt left of the number, as in the menus. Always the whole wide area while the
@@ -1555,7 +1611,7 @@ extern esp_lcd_panel_io_handle_t bsp_display_get_io(void);
 #define GCLK_VH 8
 static void game_clock_draw(void)
 {
-    if (s_size_q > 12) return;                     /* bigger sizes: no border */
+    if (!s_dmc_active && s_size_q > 12) return;                     /* bigger sizes: no border */
     if (s_cls && cls_pad_count()) return;          /* (Yasashii: its top buttons sit in the border) */
     int m = clock_shown() ? clock_minute() : -1;
     vlcd_rect(0, 0, GCLK_VW, GCLK_VH, 0);         /* s_vlcd is free while a game runs: use its corner */
@@ -1656,8 +1712,17 @@ static int care_happy_max(Emu *e, const CareInfo *c)
  * the game's Param block (t18_game.c; Paramix Studio's T18Emu: hunger +0x05 full at 6, mood +0x11 up to 30, 100 as an
  * adult (stage +0x52 >= 4), Tamapoints +0x20 16 bit). Meets / On before hatching or after the pet left: not known. */
 typedef struct { int hun, hunmax, hap, hapmax; uint32_t pts, ptsmax; } PetNow;
+#include "mix_pet.h"
 static bool pet_now(PetNow *o)
 {
+    if (mix_pet) {
+        if (!mix_pet_valid(s_emu,mix_pet)) return false;
+        o->hun=mix_read_param(s_emu,mix_pet,5,1); o->hunmax=6;
+        o->hap=mix_read_param(s_emu,mix_pet,0x11,1);
+        o->hapmax=mix_read_param(s_emu,mix_pet,0x52,1)>=4?100:30;
+        o->pts=(uint32_t)mix_read_param(s_emu,mix_pet,0x20,2); o->ptsmax=65535;
+        return true;
+    }
     if (s_t18) {
         int st = t18g_param_rd(0x52, 1), fl = t18g_param_rd(0x16, 1);
         if (st < 1 || fl < 0 || (fl & 0x10)) return false;
@@ -1822,6 +1887,7 @@ static void bars_draw(void)                        /* display task */
 
 static void game_present(void);
 static void skin_hi_build(void);
+static volatile uint32_t s_t18_wake_pic0;  /* counter BEFORE the first lit slice */
 static volatile uint32_t s_t18_pic_n;   /* Meets/On: pictures handed to the display */
 /* screen update timing (tearing investigation): updates, total/max send time, panel rows sent */
 static volatile uint32_t s_pr_n, s_pr_us, s_pr_max, s_pr_rows;
@@ -1832,14 +1898,100 @@ static volatile uint32_t s_cpd_n, s_cpd_gmin = ~0u, s_cpd_gmax, s_cpd_sent, s_cp
 static int64_t s_cpd_t;
 #endif
 static uint32_t s_sm_n, s_sm_us, s_sm_blit_us, s_sm_strips, s_sm_px, s_sm_max;
+static WgDisplay wg_disp;
 #if !CONFIG_TAMANEST_BOARD_LCD154
-/* 2.16: the game picture goes out in two strips that take turns - the next strip is built while the panel
+static uint16_t *s_strip2;                         /* second strip, only while a game is shown */
+/* R22. Precompute the scaled image before the first panel write.
+ * A game row produces at most two distinct panel rows (normal and
+ * shaded). Repeated lines reuse the same entry, even at 3.75x. This
+ * storage never goes to SPI, and belongs solely to the display task. */
+typedef struct {
+    uint8_t row[SCR_H];
+    uint16_t pixels[2*GRAM_H][SCR_W];
+} WgLines;
+_Static_assert(2*GRAM_H<=256,"WG row index");
+static WgLines *wg_lines;
+static bool wg_try_lines;
+static bool wg_prepare_lines(void)
+{
+    if (wg_lines) return true;
+    if (!wg_try_lines) return false;
+    wg_try_lines=false;
+    const size_t reserve=s_game_restored ? 1152u*1024u : 44u*65536u+1200u*1024u;
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=sizeof(WgLines)+reserve)
+        wg_lines=heap_caps_malloc(sizeof(WgLines),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    ESP_LOGI(TAG,"WG22 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
+    return wg_lines!=NULL;
+}
+static inline void wg_line(int y,int sy,bool shade,const uint16_t *src,int width)
+{
+    const uint8_t index=(uint8_t)(sy*2+(int)shade);
+    /* The first line of a rectangle need not be the top of a game pixel. */
+    if (!y || wg_lines->row[y-1]!=index)
+        memcpy(wg_lines->pixels[index],src,(size_t)width*2);
+    wg_lines->row[y]=index;
+}
+static void wg_retry_frame(void)
+{
+    /* s_shown was changed before transport. Invalidate it even if the
+     * emulator produces no further changes while the page is static. */
+    s_show_all=true;
+    s_ready_new=true;
+    if (wg_failed(&wg_disp) && s_present_on && !s_vlcd_direct)
+        xSemaphoreGive(s_present_req);
+}
+/* Copy already composed lines into the two internal DMA buffers.
+ * No panel command is issued until the complete rectangle is available. */
+static esp_err_t panel_cmd(uint8_t c);
+static bool wg_send_lines(int x0,int y0,int x1,int y1,int rows,bool dual)
+{
+    const int w=x1-x0;
+    int flip=0;
+    for (int y=y0;y<y1;y+=rows) {
+        const int end=y+rows<y1 ? y+rows : y1;
+        uint16_t *dma=flip?s_strip2:s_strip;
+        uint16_t *dst=dma;
+        for (int yy=y;yy<end;yy++,dst+=w) {
+            int i=yy-y0;
+            uint8_t id=wg_lines->row[i];
+            const uint16_t *src=(yy>y && id==wg_lines->row[i-1]) ? dst-w : wg_lines->pixels[id];
+            memcpy(dst,src,(size_t)w*2);
+        }
+        const int64_t t=esp_timer_get_time();
+        esp_err_t rc=esp_lv_adapter_dummy_draw_blit(s_disp,x0,y,x1,end,dma,!dual);
+        if (rc!=ESP_OK) {
+            if (dual) panel_cmd(0x00);
+            wg_retry_frame();
+            return false;
+        }
+        s_sm_blit_us+=(uint32_t)(esp_timer_get_time()-t);
+        s_sm_strips++; s_sm_px+=(uint32_t)(w*(end-y));
+        if (dual) flip^=1;
+    }
+    return true;
+}
+/* 2.16: the picture goes out in two strips that take turns - the next strip is built while the panel
  * receives the last one. Sends are not waited for: the panel driver itself holds the next send until the last
  * one is out (and wakes at once), while waiting through the display library cost ~0.6 ms per strip (its done
  * signal only woke the task at the next system tick). panel_sync() at the end makes sure the last strip is out
  * before anything else uses the strip buffers. Measured 2026-12-11: ~1.3 ms of every 12 KB strip was overhead. */
-static uint16_t *s_strip2;                         /* second strip, only while a game is shown */
+
+static uint16_t *game_second_strip(void)
+{
+    const uint32_t caps=MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL;
+    /* Peer startup needs one contiguous 16 KiB block. If possible, keep
+     * that block together while using its first 12 KiB for the extra strip.
+     * Always leave room for the 15 KiB menu draw buffer. */
+    if ((s_dmc_active || s_t18 || (s_emu && tc_is_mix(s_emu))) && heap_caps_get_largest_free_block(caps)>=16384u) {
+        uint16_t *p=heap_caps_malloc(16384u,caps);
+        if (p && heap_caps_get_largest_free_block(caps)>=15360u) return p;
+        free(p);
+    }
+    return heap_caps_malloc(STRIP_BYTES,caps);
+}
 #endif   /* (dev) send measurement: game_present time / panel wait */
+/* Release the optional DMA strip between completed blits. */
+static volatile bool peer_strip_request,peer_strip_released;
 static volatile uint32_t s_why[3], s_middraw;
 /* PRESS TRACE (hiccup investigation, 2026-11-20): after a key press in a game, note when the game finished
  * drawing (lcd_done_hook), when frames were sent to the panel and how far the emulator fell behind real
@@ -1863,10 +2015,22 @@ static void display_task(void *arg)
     while (1) {
         xSemaphoreTake(s_present_req, portMAX_DELAY);
         s_presenting = true;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        if (s_present_on && peer_strip_request!=peer_strip_released) {
+            if (peer_strip_request) {
+                free(s_strip2); s_strip2=NULL;
+                peer_strip_released=true;
+            } else {
+                if (!s_strip2) s_strip2=game_second_strip();
+                peer_strip_released=false;
+            }
+        }
+#endif
         /* Rate-limit finished gameplay pictures, not LCD wake/off or forced redraws.
          * Wait only on demand, outside the display power lock; the binary semaphore
          * coalesces pending requests. Leave the UI/keys and guest timing untouched. */
         if (s_present_on && s_ready_new && !s_show_all && !s_lcd_off_shown &&
+            !(s_t18 && wg_disp.active && __atomic_load_n(&wg_disp.pending,__ATOMIC_ACQUIRE)) &&
             (s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on :
              s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) {
             const bool colour = !s_cls;            /* (colour games and Meets/On: 40 a second, Rurounik R19; classics 60) */
@@ -1874,9 +2038,11 @@ static void display_task(void *arg)
             const int64_t period = (1000000LL + hz - 1) / hz;
             int64_t left;
             while (s_present_on && !s_show_all &&
+                   !(s_t18 && wg_disp.active && __atomic_load_n(&wg_disp.pending,__ATOMIC_ACQUIRE)) &&
                    (!colour || (s_t18 ? s_t18_scr_on : s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) &&
                    (left = last_picture + period - esp_timer_get_time()) > 0) {
-                vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
+                if (s_t18 && wg_disp.active) vTaskDelay(1);
+                else vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
             }
         }
         pm_hold(s_pm_disp, true);
@@ -1944,7 +2110,7 @@ static void bezel_rect(int x0, int y0, int x1, int y1)    /* render [x0,x1)x[y0,
         for (int y = ys; y < ye; y++)
             for (int x = x0; x < x1; x++) {
                 uint16_t p = lcd_fx_px(s_shell_pic ? shell_at(x, y) : s_bezel_col, x, y);
-                if (!s_shell_pic && !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4))) p = gap_col(p);   /* in game pixels (a picture: no ring) */
+                if (!s_shell_pic && (s_dmc_active ? dc_gap(x, y) : !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4)))) p = gap_col(p);   /* in game pixels (a picture: no ring) */
                 *o++ = (uint16_t)((p >> 8) | (p << 8));
             }
         esp_lv_adapter_dummy_draw_blit(s_disp, x0, ys, x1, ye, s_strip, true);
@@ -1970,7 +2136,7 @@ static void bezel_draw(void)
 #define PANEL_WAKE_MS 80
 static bool s_panel_asleep;
 static int64_t s_panel_t;                          /* when it went to sleep / was told to wake */
-static void panel_cmd(uint8_t c) { esp_lcd_panel_io_tx_param(bsp_display_get_io(), (int)((0x02u << 24) | ((uint32_t)c << 8)), NULL, 0); }
+static esp_err_t panel_cmd(uint8_t c) { return esp_lcd_panel_io_tx_param(bsp_display_get_io(), (int)((0x02u << 24) | ((uint32_t)c << 8)), NULL, 0); }
 static void panel_sleep(void)
 {
     if (s_panel_asleep) return;
@@ -2054,7 +2220,7 @@ static inline uint16_t border_px(int x, int y)     /* the border at panel x, y a
 {
     if (s_size_q > 12 || !s_bezel_col) return 0;
     uint16_t p = lcd_fx_px(s_shell_pic ? shell_at(x, y) : s_bezel_col, x, y);
-    if (!s_shell_pic && !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4))) p = gap_col(p);
+    if (!s_shell_pic && (s_dmc_active ? dc_gap(x, y) : !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4)))) p = gap_col(p);
     return (uint16_t)((p >> 8) | (p << 8));
 }
 static void pad_border_draw(void)                  /* display task (or before the game's first picture) */
@@ -2084,9 +2250,15 @@ static int pad_hit(int px, int py)                 /* the button under a touch a
 static void game_display_begin(void)
 {
 #if !CONFIG_TAMANEST_BOARD_LCD154
-    if (!s_strip2) s_strip2 = heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);   /* (none: one strip, as before) */
+    if (!s_strip2 && !peer_strip_request) s_strip2 = game_second_strip();   /* (none: one strip, as before) */
 #endif
     esp_lv_adapter_set_dummy_draw(s_disp, true);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    memset(&wg_disp,0,sizeof wg_disp);
+    wg_disp.active=s_t18 && t18g_wonder();
+    wg_try_lines=wg_disp.active;
+    if (wg_disp.active) ESP_LOGI(TAG,"WG22 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
+#endif
     panel_fill_black(0, 0, SCR_W, SCR_H);
     bezel_draw();
     if (s_emu && !s_t18) s_r02_frame_valid = false;
@@ -2105,6 +2277,9 @@ static void game_display_end(void)
     if (s_lcd_off_shown) { low_power(false); s_lcd_off_shown = false; panel_wake_now(); bsp_display_brightness_set(s_brightness); }   /* left while asleep */
     esp_lv_adapter_set_dummy_draw(s_disp, false);     /* LVGL takes over again and redraws the menu */
 #if !CONFIG_TAMANEST_BOARD_LCD154
+    wg_disp.active=false;
+    heap_caps_free(wg_lines); wg_lines=NULL; wg_try_lines=false;
+    peer_strip_released=peer_strip_request=false;
     free(s_strip2); s_strip2 = NULL;                  /* (game_present is not running: s_presenting is clear) */
 #endif
 }
@@ -2148,17 +2323,12 @@ static inline bool r02_lcd_complete(const Lcd *l)
 {
     return l->cmd != 0x2C || (!l->pix_n && l->cx == l->xs && l->cy == l->ys);
 }
-typedef struct {
-    uint64_t writes, quiet_ns, since_ns;
-    bool entered, pending, meta_pending;
-    uint8_t madctl, inv;
-} r02_colour_gate_t;
+#include "colour_window.h"
 static r02_colour_gate_t r02_gate;                 /* (emulator task only) */
 static inline uint64_t guest_ns_at(uint64_t cycles);
 static inline uint64_t r02_colour_deadline(void)
 {
-    if (r02_colour_area >= 2048u) return s_colour_timing_hz ? 50000000ULL : 40000000ULL;
-    return s_colour_timing_hz ? 25000000ULL : 16000000ULL;
+    return colour_deadline_ns(r02_colour_area,s_colour_timing_hz!=0);
 }
 static void r02_colour_step(r02_colour_gate_t *g, Emu *e, uint64_t ns)
 {
@@ -2168,22 +2338,10 @@ static void r02_colour_step(r02_colour_gate_t *g, Emu *e, uint64_t ns)
     }
     const Lcd *l=&e->lcd;
     const bool complete=r02_lcd_complete(l);
-    const bool meta=!g->entered || g->madctl!=l->madctl || g->inv!=l->inverted;
-    if (!g->entered || ns<g->quiet_ns) {
-        g->entered=true; g->pending=true; g->meta_pending=true; g->writes=e->lcd_writes;
-        g->quiet_ns=g->since_ns=ns; g->madctl=l->madctl; g->inv=l->inverted;
-    } else if (g->writes!=e->lcd_writes || !complete || meta || r02_colour_area) {
-        if (!g->pending) g->since_ns=ns;
-        if (g->writes!=e->lcd_writes || !complete || meta) g->quiet_ns=ns;
-        g->writes=e->lcd_writes; g->pending=true;
-        if (meta) { g->meta_pending=true; g->madctl=l->madctl; g->inv=l->inverted; }
-    }
-    if (!g->pending || !complete) return;
-    const uint64_t settle=r02_colour_area>=2048u?12000000ULL:6000000ULL;
-    if (ns-g->quiet_ns<settle && ns-g->since_ns<r02_colour_deadline()) return;
+    if (!colour_window_ready(g,ns,e->lcd_writes,complete,r02_colour_area,
+                             s_colour_timing_hz!=0,l->madctl,l->inverted)) return;
     xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
-    const bool different=memcmp(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t))!=0;
-    if (different) memcpy(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
+    const bool different=colour_publish(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
     const bool first=!s_r02_frame_valid;
     s_r02_frame_madctl=l->madctl; s_r02_frame_inv=l->inverted;
     s_r02_frame_valid=true;
@@ -2304,7 +2462,7 @@ static void game_present(void)
         if (s_t18) {
             static int64_t on_since; static uint32_t pic0;
             int64_t tnow = esp_timer_get_time();
-            if (!on_since || tnow - on_since > 10000000) { on_since = tnow; pic0 = s_t18_pic_n; }
+            if (!on_since || tnow - on_since > 10000000) { on_since = tnow; pic0 = s_t18_wake_pic0; }
             bool pic = false;
             if (s_t18_pic_n != pic0) {
                 xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
@@ -2361,6 +2519,18 @@ static void game_present(void)
     /* 1. what changed since the last frame (in the finished picture) */
     if (!r02_committed) xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
     s_ready_new = false;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    const bool wonder=s_t18 && wg_disp.active;
+    const bool first_visible=wonder && wg_first_visible(&wg_disp,(const uint16_t *)s_ready,GRAM_W*GRAM_H);
+    const bool dual=s_strip2 && !(wonder && wg_disp.retry);
+    /* Keep the proven startup/wake, recovery, and Bluetooth loan paths. */
+    const bool wg_can_stage=wonder && !s_show_all && !wg_disp.retry && !peer_strip_request &&
+        __atomic_load_n(&wg_disp.first,__ATOMIC_ACQUIRE);
+    if (wonder) {
+        __atomic_store_n(&wg_disp.pending,0,__ATOMIC_RELEASE);
+        if (first_visible || wg_disp.retry) s_show_all=true;
+    }
+#endif
     int x0 = GRAM_W, x1 = -1, y0 = GRAM_H, y1 = -1;
     for (int y = 0; y < GRAM_H; y++) {
         if (!s_show_all && memcmp(s_ready[y], s_shown[y], sizeof s_shown[y]) == 0) continue;
@@ -2381,6 +2551,14 @@ static void game_present(void)
         y1 = y1 + 2 < GRAM_H ? y1 + 2 : GRAM_H - 1;
     }
 
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    WgTicket wg_ticket={0};
+    uint32_t wg_begin=0;
+    if (wonder) {
+        wg_ticket=wg_disp.ticket; wg_disp.ticket.token=0;
+        wg_begin=(uint32_t)esp_timer_get_time();
+    }
+#endif
     /* Snapshot the changed rectangle first and send exactly that. */
     for (int y = y0; y <= y1; y++) memcpy(&s_shown[y][x0], &s_ready[y][x0], (size_t)(x1 - x0 + 1) * 2);
     xSemaphoreGive(s_ready_mtx);
@@ -2400,8 +2578,12 @@ static void game_present(void)
     if (X1 <= X0 || Y1 <= Y0) return; /* change entirely outside the LCD52 crop */
     int w = X1 - X0, rows = (STRIP_BYTES / (w * 2)) & ~1;
 
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    const bool stage=wg_can_stage && !s_cls && !filter4x && w*(Y1-Y0)>=24576 && wg_prepare_lines();
+    if (stage) rows=Y1-Y0;
+#endif
     s_pr_rows += (uint32_t)(Y1 - Y0);
-    /* 3. send it in strips. Each game row is converted once into two ready-made panel lines (colour order,
+    /* 3. Scale the frozen picture into the internal DMA strips. Each game row is converted once into two ready-made panel lines (colour order,
      * inversion, COLOUR / LCD SHADER tables, scaled, byte-swapped): the normal line (last panel pixel of each
      * game pixel darker with the LCD shader) and the grid line (all darker). Panel rows are copies. */
     static uint16_t lineN[SCR_W], lineG[SCR_W];
@@ -2583,6 +2765,12 @@ static void game_present(void)
                         lineN[p] = __builtin_bswap16(n); lineG[p] = __builtin_bswap16(g);
                     }
                 }
+#if !CONFIG_TAMANEST_BOARD_LCD154
+                if (stage) {
+                    wg_line(yy-Y0,sy,dimy,(dimy ? lineG : lineN)+lx0,w);
+                    continue;
+                }
+#endif
                 memcpy(o, (dimy ? lineG : lineN) + lx0, (size_t)w * 2);
                 o += w;
                 continue;
@@ -2606,6 +2794,13 @@ static void game_present(void)
                     lineG[p] = out_g;
                 }
             }
+#if !CONFIG_TAMANEST_BOARD_LCD154
+            if (stage) {
+                const bool shade=grid && s_edge[py];
+                wg_line(yy-Y0,sy,shade,(shade ? lineG : lineN)+lx0,w);
+                continue;
+            }
+#endif
             memcpy(o, ((grid && s_edge[py]) ? lineG : lineN) + lx0, (size_t)w * 2);
             o += w;
         }
@@ -2613,8 +2808,23 @@ static void game_present(void)
 #if CONFIG_TAMANEST_BOARD_LCD154
         bsp_r02_frame_stage(X0, Y, X1, Ye, sb);        /* (Rurounik R02: staged, sent as one batch at the end) */
 #else
-        if (s_strip2) { esp_lv_adapter_dummy_draw_blit(s_disp, X0, Y, X1, Ye, sb, false); flip ^= 1; }
-        else esp_lv_adapter_dummy_draw_blit(s_disp, X0, Y, X1, Ye, sb, true);
+        if (stage) {
+            const int lines=(STRIP_BYTES/(w*2))&~1;
+            if (!wg_send_lines(X0,Y0,X1,Y1,lines,dual)) return;
+            __atomic_store_n(&wg_disp.compose_us,(uint32_t)tb-wg_begin,__ATOMIC_RELAXED);
+            __atomic_store_n(&wg_disp.send_us,(uint32_t)(esp_timer_get_time()-tb),__ATOMIC_RELAXED);
+            __atomic_add_fetch(&wg_disp.staged,1u,__ATOMIC_RELAXED);
+            break;
+        }
+        /* R19 transport. Only the two existing internal buffers enter
+         * the panel driver. A retry uses one buffer and waits per strip. */
+        esp_err_t rc=esp_lv_adapter_dummy_draw_blit(s_disp,X0,Y,X1,Ye,sb,!dual);
+        if (wonder && rc!=ESP_OK) {
+            if (dual) panel_cmd(0x00);
+            wg_retry_frame();
+            return;
+        }
+        if (dual) flip^=1;
 #endif
 #if TL_DEVLOG
         if (s_cls) s_cpd_xfer += (uint32_t)(esp_timer_get_time() - tb);
@@ -2633,7 +2843,13 @@ static void game_present(void)
         ESP_LOGW(TAG, "LCD transfer failed: redraw pending");
     }
 #else
-    if (s_strip2) { const int64_t tb = esp_timer_get_time(); panel_cmd(0x00); s_sm_blit_us += (uint32_t)(esp_timer_get_time() - tb); }   /* NOP: returns once the last strip is out */
+    if (dual) {
+        const int64_t tb=esp_timer_get_time();
+        const esp_err_t rc=panel_cmd(0x00);
+        s_sm_blit_us+=(uint32_t)(esp_timer_get_time()-tb);
+        if (wonder && rc!=ESP_OK) { wg_retry_frame(); return; }
+    }
+    if (wonder) wg_completed(&wg_disp,wg_ticket,first_visible,wg_begin,(uint32_t)esp_timer_get_time());
 #endif
 }
 
@@ -2904,14 +3120,20 @@ static uint8_t keys_poll(void)
  * though the emulator runs in bursts. If the emulator runs slower than real time, the sound plays
  * slowed down (but complete and at the right pitch). */
 #define AUDIO_RATE        32000        /* (2026-12-03: 16000 -> 32000: the On's buzzer has strong sound up to ~8.5 kHz) */
-#define AUDIO_CHUNK       256          /* samples per write, 16 ms */
+#define AUDIO_CHUNK       256          /* samples per write, 8 ms */
 #define AUDIO_LATENCY_MS  50
-#define AUDIO_LATENCY_T18_MS 160        /* Meets/On: a bigger buffer for the emulator's short hiccups (2026-12-03) */
-#define T18_NOTE_LOOK_MS 160            /* Meets/On: a sound starts once the emulator is this far past its start (no stretching) */
-/* (2026-12-06, owner: 4U / iD sounds stretched like the On's were) the colour games use the same playback rules: a sound
- * group starts once the emulator is this far past it, then plays at real speed; catching up skips only silences */
+#define AUDIO_LATENCY_T18_MS 32  /* R16: short, completed chimes */
+#define T18_NOTE_LOOK_MS     96  /* reserve while the first note is unfinished */
+static volatile uint32_t t18_audio_starved, t18_audio_full;
 #define COLOUR_NOTE_LOOK_MS 100
 #define COLOUR_LATENCY_MS   100
+#define MIX_LATENCY_MS       48   /* taps and short beeps */
+#define MIX_LOOK_MS          96   /* reserve for an unfinished first note */
+static volatile uint32_t mix_audio_starved, mix_audio_full;
+static volatile bool mix_fast = true;
+static volatile bool s_mix_audio;
+static volatile bool s_mix_link_audio; /* set only during the M!X UART session */
+static volatile bool s_wg_hybrid; /* Wonder only. The menus and BLE still belong to T18 */
 /* (2026-12-06, owner: P1 presses not snappy) classics run in steady 2 ms steps and never fall behind: a short delay */
 #define CLASSIC_NOTE_LOOK_MS 20
 #define CLASSIC_LATENCY_MS   20
@@ -2921,7 +3143,24 @@ static uint64_t s_t18_grp_end;   /* guest ns where the last sound ended (a group
 #define TONE_Q            256          /* events in the queue (power of two) */
 
 typedef struct { uint64_t ns; uint32_t hz; } ToneEvt;   /* at guest time ns the tone became hz */
+#include "mix_tap.h"
 static EXT_RAM_BSS_ATTR ToneEvt s_tone_q[TONE_Q];
+/* Metadata follows the same producer/consumer protocol as the tone queue.
+ * Only the emulator task reads the cartridge. The audio task copies the
+ * validated cue before releasing its slot. */
+typedef struct { uint16_t pitch[4]; } WgNotes;
+static EXT_RAM_BSS_ATTR WgNotes s_wg_notes[TONE_Q];
+static bool (*wg_score_read)(uint32_t,uint16_t *);
+static volatile uint32_t wg_cues,wg_interrupted;
+static uint32_t wg_attacked, wg_released;
+static bool wg_armed;
+/* Commit only the cue from this key edge. The DAC can consume its
+ * first note on the first block after publication. No wait on video. */
+static void wg_release_score(void)
+{
+    if (wg_armed) __atomic_store_n(&wg_released,wg_attacked,__ATOMIC_RELEASE);
+    wg_armed=false;
+}
 static volatile uint32_t s_tone_head, s_tone_tail;   /* head: written by emulator, tail: by audio */
 static uint32_t s_tone_last;                         /* emulator side: last tone pushed */
 static volatile uint64_t s_pub_cycles;               /* guest time in ns reached by the emulator, published for audio */
@@ -2968,13 +3207,48 @@ static void tone_push(uint64_t ns, uint32_t hz)
     s_tone_changes++;
     if (s_pet_asleep && s_audio_task_h) xTaskNotifyGive(s_audio_task_h);
     uint32_t h = s_tone_head;
-    if (h - s_tone_tail >= TONE_Q) return;
+    if (h - s_tone_tail >= TONE_Q) { if (s_mix_audio) mix_audio_full++; else if (s_t18) t18_audio_full++; return; }
+    if (s_wg_hybrid) {
+        WgNotes *notes=&s_wg_notes[h & (TONE_Q-1)];
+        notes->pitch[0]=0;
+        if (hz && !s_tone_last && wg_score_read && wg_score_read(hz,notes->pitch)) {
+            wg_cues++;
+            wg_attacked=h+1u; wg_armed=true;
+        }
+    }
     s_tone_q[h & (TONE_Q - 1)] = (ToneEvt){ ns, hz };
-    s_tone_head = h + 1;
+    __atomic_store_n(&s_tone_head,h+1,__ATOMIC_RELEASE);
     s_tone_last = hz;
     s_tone_hz = hz;
 }
 
+/* On M!X, pitch writes are split and the melody IRQ may restore a
+ * previous pitch for less than a period before switching off. Confirm
+ * a change for 1 ms of guest time, retaining its original timestamp.
+ * A real rest always closes the note immediately. */
+/* Each producer owns its pending pitch. Keep the start timestamp across
+ * register updates. Silence cuts the previous note without a debounce. */
+typedef struct { uint64_t since; uint32_t pitch; } StableNote;
+static inline void stable_sample(StableNote *n,uint64_t ns,uint32_t hz)
+{
+    if (!hz || hz==s_tone_last) {
+        n->pitch=0;
+        if (!hz && s_tone_last) tone_push(ns,0);
+    } else if (n->pitch!=hz) {
+        n->pitch=hz;
+        n->since=ns;
+    } else if (ns-n->since>=1000000ULL) {
+        tone_push(n->since,hz);
+    }
+}
+
+/* Advance exclusively by time actually executed by the emulated CPU.
+ * Never count a BLE hold, host catch-up discard or panel stall as a note. */
+static inline void mix_sound_step(StableNote *note,uint64_t *ns,uint64_t elapsed,uint32_t hz)
+{
+    *ns+=elapsed;
+    stable_sample(note,*ns,hz);
+}
 static void tone_reset(void)
 {
     s_tone_tail = s_tone_head;
@@ -3078,7 +3352,14 @@ static void audio_task(void *arg)
     int16_t *pcm = malloc(AUDIO_CHUNK * sizeof(int16_t));
     uint64_t aclk = 0;          /* audio's position on the guest clock (ns) */
     bool started = false;
+    static DmcPiezo dc_osc;
     uint32_t hz = 0;            /* tone being played */
+    static MixTap tap;
+    WgNotes score={{0}};
+    uint64_t score_at=0;
+    enum { WG_UNIT=AUDIO_RATE*8/1000, WG_BEAT=5*WG_UNIT, WG_LENGTH=4*WG_BEAT };
+    unsigned score_pos=WG_LENGTH;
+    bool score_events=false;
     uint32_t phase = 0;         /* square wave phase, 16.16 fixed point of half periods */
     int64_t last_sound = esp_timer_get_time();   /* when a sample was last not silent */
 
@@ -3151,6 +3432,7 @@ static void audio_task(void *arg)
 #endif
         if (!s_spk_dev || !s_emu_running || !ghz) {
             started = false; hz = 0;
+            if(dc_osc.voice) dc_osc=(DmcPiezo){0};
             if (!s_audio_open) audio_power(true);         /* menus: speaker stays on, so menu beeps are never cut */
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
@@ -3169,8 +3451,16 @@ static void audio_task(void *arg)
         short_classic=short_classic||(s_vintage_active&&
             (!strcmp(s_game_file,"classic/connectionv3")||!strcmp(s_game_file,"classic/uratama")));
 #endif
-        const uint32_t lat_ms = s_t18 ? AUDIO_LATENCY_T18_MS : short_classic ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
-        const uint64_t look = (uint64_t)(s_t18 ? T18_NOTE_LOOK_MS : short_classic ? CLASSIC_NOTE_LOOK_MS : COLOUR_NOTE_LOOK_MS) * 1000000ULL;
+        const bool wg_audio = s_t18 && s_wg_hybrid;
+        if (!wg_audio || !started) { score_pos=WG_LENGTH; score_events=false; }
+        const bool mix_guest=s_mix_audio;
+        const bool link_audio=mix_guest && s_mix_link_audio;
+        if (!started || !mix_guest) tap=(MixTap){0};
+        else if (!link_audio) tap.match=tap.play=0;
+        const bool mix_audio = mix_guest || wg_audio;
+        const bool fast_audio = mix_audio || s_t18 || s_dmc_active;
+        const uint32_t lat_ms = mix_audio ? MIX_LATENCY_MS : (s_t18 || s_dmc_active) ? AUDIO_LATENCY_T18_MS : short_classic ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
+        const uint64_t look = (uint64_t)(mix_audio ? MIX_LOOK_MS : s_dmc_active ? AUDIO_LATENCY_T18_MS : s_t18 ? T18_NOTE_LOOK_MS : short_classic ? CLASSIC_NOTE_LOOK_MS : COLOUR_NOTE_LOOK_MS) * 1000000ULL;
         uint64_t lat = (uint64_t)lat_ms * 1000000ULL;
         uint64_t chunk = (uint64_t)AUDIO_CHUNK * 1000000000ULL / AUDIO_RATE;   /* guest ns per chunk at real speed */
         if (emu < lat) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
@@ -3189,7 +3479,7 @@ static void audio_task(void *arg)
              * speed for their real length. Behind: wait (silence) rather than run ahead of the emulator; lagging:
              * catch up only by skipping silence (never inside a tone, never past a queued sound). */
             adv = avail < chunk ? avail : chunk;
-            bool ingroup = hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS;
+            bool ingroup = score_pos<WG_LENGTH || hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS;
             if (avail > 2 * chunk && !ingroup) {
                 /* (2026-12-03 v2: only a silence longer than 100 ms - melodies have ~7 ms gaps between notes, skipping
                  * them ran the notes together; the time is made up in the pause after the melody) */
@@ -3224,25 +3514,56 @@ static void audio_task(void *arg)
             uint64_t back = (uint64_t)(AUDIO_WAKE_MS > lat_ms ? AUDIO_WAKE_MS - lat_ms + 20 : 20) * 1000000ULL;
             aclk = aclk > back ? aclk - back : 0;
         }
-        if (s_tone_tail != s_tone_head && !(hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS)) {
+        /* Publish the tone and its optional score together. Observe one
+         * producer boundary per DAC block, including during a note. */
+        const uint32_t wg_head=wg_audio ? __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE) : 0;
+        if (wg_audio && !hz && score_pos>=WG_LENGTH && s_tone_tail!=wg_head &&
+            __atomic_load_n(&wg_released,__ATOMIC_ACQUIRE)==s_tone_tail+1u &&
+            s_wg_notes[s_tone_tail & (TONE_Q-1)].pitch[0]) {
+            /* Only skip silence leading into a confirmed four-note cue.
+             * Do not run ahead of the ARM timer or shorten another note. */
+            uint64_t cue=s_tone_q[s_tone_tail & (TONE_Q-1)].ns;
+            if (aclk<=cue && emu>=cue+chunk) { aclk=cue; adv=chunk; }
+        }
+        if (!tap.match && !tap.play && score_pos>=WG_LENGTH && s_tone_tail != (wg_audio ? wg_head : s_tone_head) && !(hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS)) {
             /* 2026-12-03 v3 (owner: the room-switch sound still stretched): a sound starts only once the emulator has run
              * T18_NOTE_LOOK past its start, so its end is already known and it plays for exactly its real length. Behind:
              * the sound waits (silence before it) instead of being held on while the emulator catches up. */
             uint64_t ne = s_tone_q[s_tone_tail & (TONE_Q - 1)].ns;
-            if (ne < aclk + adv && emu < ne + look) {
+            /* M!X and ON/Meets can play a complete beep immediately. For an unfinished
+             * first note, build a cushion against a long draw or flash write. */
+            bool complete_note = fast_audio &&
+                __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE)-s_tone_tail>=2;
+            if (wg_audio && s_wg_notes[s_tone_tail & (TONE_Q-1)].pitch[0]) complete_note=true;
+            if (ne < aclk + adv && emu < ne + look && !complete_note) {
                 static int16_t zeros[AUDIO_CHUNK];
                 if (s_audio_open) esp_codec_dev_write(s_spk_dev, zeros, sizeof zeros); else vTaskDelay(pdMS_TO_TICKS(8));
                 s_t18_note_waits++;
                 continue;
             }
         }
+        /* The ON source can publish 2 ms at a time to the M!X clock.
+         * A DAC block always costs 8 ms. Never map a partial guest block
+         * to all 256 samples. Keep the unplayed data for the next write. */
+        if ((wg_audio || link_audio || s_dmc_active) && adv<chunk) {
+            const bool active=score_pos<WG_LENGTH || hz || aclk<s_t18_grp_end+T18_GROUP_GAP_NS;
+            const uint64_t limit=active ? emu : target;
+            adv=(limit>=aclk+chunk) ? chunk : 0;
+        }
+        if (hz && adv < chunk) {
+            if (mix_audio && !wg_audio) mix_audio_starved++;
+            else if (s_t18) t18_audio_starved++;
+        }
+        /* R12 deliberately pauses guest time during a transfer. Do not
+         * sustain the last buzzer forever if that pause drains the buffer. */
+        const bool block_hold = !adv && (link_audio || s_dmc_active || (s_t18 && (wg_audio || emu <= aclk)));
         uint32_t inc = 0;
         bool loud = false;
         /* Meets / On (2026-12-03): the real piezo buzzer's sound (piezo_set: harmonics weighted like the owner's recording of
          * a real Tamagotchi On; the same notes and timing as the plain square wave) */
-        static uint32_t pz_hz, pz_n, pz_inc[8], pz_ph[8], pz_env; static int32_t pz_amp[8];
+        static uint32_t pz_hz, pz_n, pz_inc[8], pz_ph[8], pz_env; static bool pz_soft; static int32_t pz_amp[8];
         static int16_t *pz_sin;                                            /* 1024 entries (PSRAM) */
-        if (!pz_sin && (pz_sin = heap_caps_malloc(1024 * 2, MALLOC_CAP_SPIRAM)))
+        if (!s_dmc_active && !pz_sin && (pz_sin = heap_caps_malloc(1024 * 2, MALLOC_CAP_SPIRAM)))
             for (int k = 0; k < 1024; k++) pz_sin[k] = (int16_t)(32767.0 * sin(2.0 * M_PI * k / 1024.0));
 #if TN_OUR_CLASSICS
         const uint8_t *d48block=s_vintage_active?d48_begin():NULL;
@@ -3252,11 +3573,46 @@ static void audio_task(void *arg)
 #endif
         for (int i = 0; i < AUDIO_CHUNK; i++) {
             uint64_t c = aclk + adv * (uint64_t)i / AUDIO_CHUNK;
-            while (s_tone_tail != s_tone_head) {
+            while (wg_audio ? (!block_hold && (int32_t)(wg_head-s_tone_tail)>0) : (!(s_dmc_active && block_hold) && s_tone_tail!=s_tone_head)) {
                 ToneEvt *ev = &s_tone_q[s_tone_tail & (TONE_Q - 1)];
                 if (ev->ns > c) break;
                 hz = ev->hz;
+                if (mix_guest) {
+                    if (!link_audio) mix_tap_learn(&tap,ev->ns,hz);
+                    else if (mix_tap_event(&tap,s_tone_q,s_tone_tail,
+                                           __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE))) hz=0;
+                }
+                if (wg_audio && hz) {
+                    const WgNotes *next=&s_wg_notes[s_tone_tail & (TONE_Q-1)];
+                    if (next->pitch[0]) {
+                        score=*next; score_pos=0; score_at=ev->ns; score_events=true;
+                        hz=0;
+                    } else if (score_events) {
+                        /* Consume the matching Timer E changes once. A different
+                         * attack supersedes the score at its real timestamp. */
+                        uint64_t dt=ev->ns-score_at;
+                        unsigned k=(unsigned)((dt+20000000ULL)/40000000ULL);
+                        if (dt<156000000ULL && k<4 && score.pitch[k]==hz &&
+                            dt+6000000ULL>=k*40000000ULL && dt<=k*40000000ULL+6000000ULL)
+                            hz=0;
+                        else {
+                            if(score_pos<WG_LENGTH) wg_interrupted++;
+                            score_pos=WG_LENGTH; score_events=false;
+                        }
+                    }
+                }
                 s_tone_tail++;
+            }
+            /* A confirmed ROM score can finish on the DAC clock while
+             * the ARM producer works on the next frame. No synthetic
+             * button beep, and no access to game memory on this task. */
+            const bool in_score=score_pos<WG_LENGTH;
+            const bool confirm=link_audio && tap.play;
+            const bool audio_hold=block_hold && !in_score && !confirm;
+            uint32_t voice=confirm ? mix_tap_sample(&tap) : hz;
+            if (in_score) {
+                voice=score_pos%WG_BEAT<4*WG_UNIT ? score.pitch[score_pos/WG_BEAT] : 0;
+                score_pos++;
             }
             /* S56_PIEZO. Guest-tagged samples precede both Classic mixers. */
             if (santa_block && (s56_is_code(hz) || (hz == 0 && s56_dac.env))) {
@@ -3288,49 +3644,64 @@ static void audio_task(void *arg)
                 if (pcm[i]) loud=true;
             } else
 #endif
-            if (s_audio_mode && s_audio_mode != AU_PIEZO) {                 /* FILTERED / ENHANCED (classic_audio.h) */
+            if (s_dmc_active && s_audio_mode == AU_PIEZO) {
+                pcm[i]=dc_piezo_sample(&dc_osc,audio_hold ? 0 : voice,AUDIO_RATE,BUZZER_AMPLITUDE*s_sound/100);
+                if(pcm[i])loud=true;
+            } else if (s_audio_mode && s_audio_mode != AU_PIEZO) {                 /* FILTERED / ENHANCED (classic_audio.h) */
                 static cl_audio cla;
-                const uint32_t th = hz > 40 && hz < 8000 ? hz : 0;            /* (0: the note fades out over its edge) */
+                const uint32_t pitch=s_dmc_active ? voice & 65535u : voice;
+                const uint32_t th = !audio_hold && pitch > 40 && pitch < (s_dmc_active ? 12001u : 8000u) ? pitch : 0;            /* (0: the note fades out over its edge) */
                 int amp = BUZZER_AMPLITUDE * s_sound / 100;
-                pcm[i] = s_audio_mode == CL_AUDIO_ENHANCED ? dt_audio_sample(&cla, th, AUDIO_RATE, amp) : cl_audio_sample(&cla, th, AUDIO_RATE, amp);
+                if (s_dmc_active && (voice & DMC_TONE_SOFT)) amp /= 2;
+                pcm[i] = (s_audio_mode == CL_AUDIO_ENHANCED || (s_dmc_active && th>7000u)) ? dt_audio_sample(&cla, th, AUDIO_RATE, amp) : cl_audio_sample(&cla, th, AUDIO_RATE, amp);
                 if (amp && th) loud = true;
-            } else if (pz_sin && ((hz > 40 && hz < 8000 && s_t18) ||
-                                  (s_emu && s_audio_mode == AU_PIEZO && ((hz > 40 && hz < 8000) || pz_env)))) {   /* (PIEZO: colour games too) */
-                /* colour games (2026-12-15, owner heard crackles): their sounds stop and change pitch quickly - a cut to
-                 * silence mid-wave clicked, and working out a new tone's harmonics for every pitch step cost time. Colour
-                 * PIEZO fades in / out over 1 ms (from the last tone) and remembers the last 8 tones' harmonics. */
-                const bool cpz = !s_t18, on = hz > 40 && hz < 8000;
-                if (cpz) { pz_env = on ? (pz_env + 8 > 256 ? 256 : pz_env + 8) : (pz_env > 8 ? pz_env - 8 : 0); }
-                if (on && hz != pz_hz) {                                    /* a new tone: its harmonics */
+            } else if (pz_sin && (s_t18 || (s_emu && s_audio_mode == AU_PIEZO)) &&
+                       ((voice > 40 && voice < 8000) || pz_env)) {
+                const bool on = !audio_hold && voice > 40 && voice < 8000;
+                /* 32 samples at 32 kHz on both edges, including the tail. */
+                pz_env = on ? (pz_env + 8 > 256 ? 256 : pz_env + 8) : (pz_env > 8 ? pz_env - 8 : 0);
+                if (on && (voice != pz_hz || pz_soft != fast_audio)) {
+                    pz_soft = fast_audio;
+                    uint32_t cache_key = voice | (fast_audio ? 0x10000u : 0u);
                     float a[8]; int kk[8];
                     static uint32_t ch_hz[8], ch_n[8], ch_inc[8][8]; static int32_t ch_amp[8][8]; static unsigned ch_i;
                     int hit = -1;
-                    for (int c = 0; c < 8; c++) if (ch_hz[c] == hz) hit = c;
+                    for (int c = 0; c < 8; c++) if (ch_hz[c] == cache_key) hit = c;
                     if (hit >= 0) {
-                        pz_n = ch_n[hit]; pz_hz = hz;
+                        pz_n = ch_n[hit]; pz_hz = voice;
                         memcpy(pz_amp, ch_amp[hit], sizeof pz_amp); memcpy(pz_inc, ch_inc[hit], sizeof pz_inc);
                         goto pz_ready;
                     }
-                    pz_n = (uint32_t)piezo_harmonics((float)hz, AUDIO_RATE, a, kk, 8); pz_hz = hz;
+                    pz_n = (uint32_t)piezo_harmonics((float)voice, AUDIO_RATE, a, kk, 8); pz_hz = voice;
                     /* (2026-12-03: +8 dB - the buzzer shape keeps much less energy than the old square wave, the owner found it too
                      * quiet; a tone whose peak would pass 3.2x the square's level is scaled down as a whole, never clipped) */
+                    /* The M!X recording had prominent 7-8.5 kHz overtones.
+                     * Attenuate that resonance on the fast audio path, retaining pitch. */
+                    if (fast_audio) for (uint32_t h=0;h<pz_n;h++) {
+                        unsigned f=voice*(unsigned)kk[h];
+                        if (f>6000u && kk[h]>1) a[h]*=f>=8000u?0.32f:1.0f-0.00034f*(float)(f-6000u);
+                    }
                     float pk = 0; for (uint32_t h = 0; h < pz_n; h++) pk += a[h];
                     float g = 2.5f; if (pk * g > 3.2f) g = 3.2f / pk;
-                    for (uint32_t h = 0; h < pz_n; h++) { pz_amp[h] = (int32_t)(a[h] * g * 65536.0f); pz_inc[h] = (uint32_t)((uint64_t)hz * (uint64_t)kk[h] * 4294967296ULL / AUDIO_RATE); }
-                    ch_i = (ch_i + 1) & 7; ch_hz[ch_i] = hz; ch_n[ch_i] = pz_n;
+                    for (uint32_t h = 0; h < pz_n; h++) { pz_amp[h] = (int32_t)(a[h] * g * 65536.0f); pz_inc[h] = (uint32_t)((uint64_t)voice * (uint64_t)kk[h] * 4294967296ULL / AUDIO_RATE); }
+                    ch_i = (ch_i + 1) & 7; ch_hz[ch_i] = cache_key; ch_n[ch_i] = pz_n;
                     memcpy(ch_amp[ch_i], pz_amp, sizeof pz_amp); memcpy(ch_inc[ch_i], pz_inc, sizeof pz_inc);
                 }
             pz_ready:;
                 int32_t v = 0;
                 for (uint32_t h = 0; h < pz_n; h++) { pz_ph[h] += pz_inc[h]; v += (int32_t)(((int64_t)pz_amp[h] * pz_sin[pz_ph[h] >> 22]) >> 16); }   /* (64-bit: a loud single tone overflowed 32 bits) */
-                if (cpz) v = (int32_t)((int64_t)v * pz_env / 256);
+                v = (int32_t)((int64_t)v * pz_env / 256);
                 int amp = BUZZER_AMPLITUDE * s_sound / 100;
                 int32_t o = (int32_t)((int64_t)v * amp / 32767);
                 pcm[i] = (int16_t)(o > 32767 ? 32767 : o < -32767 ? -32767 : o); if (amp) loud = true;
-            } else if (hz > 40 && hz < 8000) {
-                inc = (uint32_t)(((uint64_t)hz * 2 << 16) / AUDIO_RATE);   /* half periods per sample, 16.16 */
+            } else if (!audio_hold && (s_dmc_active ? ((voice & 65535u)>40 && (voice & 65535u)<=12000) : (voice>40 && voice<8000))) {
+                const uint32_t pitch=s_dmc_active ? voice & 65535u : voice;
+                inc = (uint32_t)(((uint64_t)pitch * 2 << 16) / AUDIO_RATE);   /* half periods per sample, 16.16 */
                 phase += inc;
-                { int amp = BUZZER_AMPLITUDE * s_sound / 100; pcm[i] = (int16_t)(((phase >> 16) & 1) ? amp : -amp); if (amp) loud = true; }
+                int amp = BUZZER_AMPLITUDE * s_sound / 100;
+                if (s_dmc_active && (voice & DMC_TONE_SOFT)) amp /= 2;
+                pcm[i] = (int16_t)(((phase >> 16) & 1) ? amp : -amp);
+                if (amp) loud = true;
             } else {
                 pcm[i] = 0;
             }
@@ -3344,7 +3715,9 @@ static void audio_task(void *arg)
         if (loud) { last_sound = tnow; audio_power(true); }
         /* classics with their screen on keep the speaker on: their beeps answer button presses, and waking the speaker
          * first held every beep back by AUDIO_WAKE_MS (2026-12-06). They keep the board awake anyway. */
-        const bool cls_awake = s_vintage_active && s_emu_running && !s_pet_asleep;
+        /* Avoid the codec's 150 ms wake-up on each note during play.
+         * The ordinary silence timeout still applies when the pet sleeps. */
+        const bool cls_awake = (s_vintage_active || (fast_audio && s_sound>0)) && s_emu_running && !s_pet_asleep;
         if (cls_awake && !s_audio_open) { audio_power(true); last_sound = tnow; }
         if (s_audio_open && tnow - last_sound > AUDIO_OFF_AFTER_MS * 1000LL && !cls_awake) audio_power(false);
         if (s_audio_open) esp_codec_dev_write(s_spk_dev, pcm, AUDIO_CHUNK * sizeof(int16_t));   /* paces this loop */
@@ -4342,7 +4715,9 @@ static int pg_evict(Emu *e)                       /* tc_ovl_evict: overlay slots
     if (!s_pg_on) return 0;
     for (int i = 0; i < e->ovl.n; i++) {
         uint32_t base = e->ovl.base[i];
-        if (base == 0xFFFFFFFFu || base - e->par_base < 0x10000u) continue;   /* keep parameter sectors */
+        /* M!X erases all eight top sectors on first boot. Allow them to
+         * move into the page store too or every subsequent write is lost. */
+        if (base == 0xFFFFFFFFu || (!tc_is_mix(e) && base - e->par_base < 0x10000u)) continue;
         uint32_t b = (base >> 16) & 127u, part = (base >> 13) & 7u;
         if (!pg_block(e, b)) {                    /* block becomes paged: its other parts stay the ROM's (no copy) */
             e->pg_blk[b >> 5] |= 1u << (b & 31u);
@@ -4663,9 +5038,11 @@ static void snap_restore(Emu *e, const uint8_t *snap)
     memcpy(e->rom_src, rom_src, sizeof rom_src);
     memcpy(e->ovl.mem, ovl_mem, sizeof ovl_mem);
     e->lcd.gram = gram;
+    if (tc_is_mix(e)) e->lcd.madctl &= (uint8_t)~8u; /* R13 snapshots retain the panel bit */
     e->fw_ptr = NULL; e->fw_len = 0; e->fw_lo = 0xFFFFFFFFu;
     /* sanity (2026-11-23, release safety): a damaged save must not point the emulator outside its memory */
-    if (e->ovl.n > OVL_SLOTS) e->ovl.n = OVL_SLOTS;
+    const int limit = tc_is_mix(e) ? MIX_SLOTS : OVL_SLOTS;
+    if (e->ovl.n > limit) e->ovl.n = limit;
     for (int i = 0; i < OVL_SLOTS; i++)
         if (e->ovl.base[i] != 0xFFFFFFFFu && (e->ovl.base[i] >= e->dev.rom_size || (e->ovl.base[i] & (OVL_SIZE - 1)))) e->ovl.base[i] = 0xFFFFFFFFu;
     for (int k = 0; k < 1024; k++) if (e->pg_map[k] >= PG_PAGES && e->pg_map[k] < 0xFE) e->pg_map[k] = 0xFF;
@@ -4879,6 +5256,7 @@ static bool rom_image_file(const char *path)
 static void sd_organise(void)
 {
     /* every folder a player uses exists from the first start (owner 2026-11-23); logs/ only in developer builds */
+    mkdir("/sdcard/bios", 0777);
     mkdir("/sdcard/roms", 0777); mkdir("/sdcard/saves", 0777); mkdir(SAVE_BACKUP_DIR, 0777); mkdir("/sdcard/update", 0777); mkdir("/sdcard/dlc", 0777);
     mkdir("/sdcard/exports", 0777); mkdir("/sdcard/screenshots", 0777); mkdir("/sdcard/skins", 0777); mkdir(SHELLS_DIR, 0777);
 #if TL_DEVLOG
@@ -5303,6 +5681,7 @@ static bool date_plausible(const uint8_t *d)
 static uint8_t *s_dc_p; static int s_dc_min;      /* date copy candidate, waiting for the game's next minute */
 static uint8_t *find_game_date(Emu *e)
 {
+    if (tc_is_mix(e)) return NULL; /* RTC only. Never guess a game RAM date. */
     if (s_hexa) return NULL;                       /* not understood yet (see s_hexa) */
     if (s_date_plus) { uint8_t *d = e->dstram + 0x16f + s_pet_shift; return date_plausible(d) ? d : NULL; }
     {   /* 4U+ (2026-11-22, owner's snapshots: minute counted up 24..31 over 6 min): A0RAM 0x121f, no marker */
@@ -5464,6 +5843,8 @@ static void color_grow_stop(void)
 }
 
 
+static void ezgrow_step(uint32_t us, int mask);
+static void ezgrow_stop(void);
 static void emu_task(void *arg)
 {
     while (s_emu_hold && s_emu_running) vTaskDelay(1);   /* (game_start: until the screen is ready) */
@@ -5481,11 +5862,63 @@ static void emu_task(void *arg)
     r02_colour_area=0;
     s_r02_frame_valid=false;
     bool r02_screen=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
+    const bool mix=tc_is_mix(s_emu);
+    uint32_t mix_wait0=s_t18_note_waits,mix_starve0=mix_audio_starved;
+    uint64_t mix_ns=0,mix_key_until=0,mix_boost_end=0;
+    StableNote mix_note={0};
+    uint8_t mix_keys=0;
+    uint32_t mix_windows=0;
+    bool mix_guard=false;
+    uint32_t mix_direct_begin=0, mix_peak_lag=0;
+    int64_t mix_poll=0,mix_loan_deadline=0;
+    bool mix_loan_pending=false;
+    if (mix) {
+        tc_mix_reply_pending=false;
+        tc_mix_tx=mix_now_tx;
+        tc_mix_rx=mix_now_rx;
+    }
+    if (mix) { kq_reset(); s_btn_hide=s_pulse_keys=0; }
+
 
     while (s_emu_running) {
         int64_t now = esp_timer_get_time();
+        if (mix && (tc_mix_ir_enabled(s_emu) || mix_guard)) {
+            bool uart=tc_mix_ir_enabled(s_emu);
+            if (!mix_guard && uart) {
+                mix_guard=true;
+                mix_direct_begin=tc_hle.mix_direct;
+                mix_peak_lag=0;
+                s_mix_link_audio=true;
+                if (s_pm_peer) esp_pm_lock_acquire(s_pm_peer);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+                peer_strip_request=true;
+                xSemaphoreGive(s_present_req);
+                mix_loan_deadline=now+100000;
+                mix_loan_pending=true;
+#endif
+            }
+            /* Request the DMA loan between blits. While waiting, continue
+             * to advance the guest, input and sound without a blocking loop. */
+            if (mix_loan_pending && (peer_strip_released || !s_present_on || now>=mix_loan_deadline || !uart)) {
+                mix_loan_pending=false;
+                ESP_LOGI(TAG,"MIX R24 | UART open | DMA loan %d",peer_strip_released);
+            }
+            mix_now_service(uart,!mix_loan_pending,now);
+            tc_mix_reply_pending=uart && mix_now_reply_pending();
+            mix_poll=now+1500;
+            if (!uart && !mix_now_busy() && mix_guard) {
+                mix_now_shutdown();
+                mix_guard=false;
+                s_mix_link_audio=false;
+                if (s_pm_peer) esp_pm_lock_release(s_pm_peer);
+                peer_strip_request=false;
+                xSemaphoreGive(s_present_req);
+                ESP_LOGI(TAG,"MIX R24 | UART closed | direct pixels %lu | peak lag %lu us",
+                         (unsigned long)(tc_hle.mix_direct-mix_direct_begin),(unsigned long)mix_peak_lag);
+            }
+        }
         if (s_emu->dev.nfc_pn512) tn4u_ble_service(s_emu, now);   /* (4U NFC: Bluetooth link, BUMP) */
-        owed += (now - last) * 1000 * s_time_warp;
+        owed += (now - last) * 1000 * (mix_guard ? 1 : s_time_warp);
         if (s_tr_t0 && owed / 1000 > s_tr_behind_max) { s_tr_behind_max = (int32_t)(owed / 1000); s_tr_behind_at = (int32_t)((now - s_tr_t0) / 1000); }
 #if TL_DEVLOG
         if (owed / 1000 > s_dg_behind_max) s_dg_behind_max = owed / 1000;
@@ -5498,8 +5931,14 @@ static void emu_task(void *arg)
          * flat out showed as fast-forward (the walk to a 4U BUMP visit, the moments after a 4U card was saved).
          * Beyond 250 ms (100 ms during a 4U BUMP) the rest is dropped, but the game's clock still moves on (its
          * seconds come from guest milliseconds). While the pet sleeps (screen off) the naps' lag is caught up as before. */
-        const int64_t lag_max = (s_emu->dev.nfc_pn512 && tn4u_ble_busy()) ? 100000000LL : 250000000LL;
-        if (owed > lag_max && !s_pet_asleep && s_emu->lcd.disp_on && s_emu->lcd.sleep_out) {
+        /* Do not replay a long rendering backlog into a live M!X UART.
+         * A burst would spend the ROM's reply deadline while the other
+         * peer is still drawing. Retain RTC time as for ordinary lag. */
+        const bool mix_uart_live=mix_guard && tc_mix_ir_enabled(s_emu);
+        const int64_t lag_max = mix_uart_live ? MIX_LINK_LAG_NS :
+            (s_emu->dev.nfc_pn512 && tn4u_ble_busy()) ? 100000000LL : 250000000LL;
+        if (mix_uart_live && owed>(int64_t)mix_peak_lag*1000) mix_peak_lag=(uint32_t)(owed/1000);
+        if (owed > lag_max && (mix_uart_live || (!s_pet_asleep && s_emu->lcd.disp_on && s_emu->lcd.sleep_out))) {
             gns += (uint64_t)(owed - lag_max); owed = lag_max;
             while (gns >= next_ms) { periph_rtc_ms(s_emu); next_ms += 1000000; }
         }
@@ -5512,7 +5951,25 @@ static void emu_task(void *arg)
                  * tap looked up to 0.5 s longer to the game, long enough to count as a game press after waking
                  * it (the real toy only wakes). While awake (or when the game is really behind) at once. */
                 s_btn_hide &= s_btn_mask;                   /* a hidden wake key is forgotten once released */
-                const uint8_t want = s_btn_mask & (uint8_t)~s_btn_hide;
+                uint8_t want = s_btn_mask & (uint8_t)~s_btn_hide;
+                if (mix) {
+                    const bool active=s_emu->lcd.disp_on && s_emu->lcd.sleep_out && !s_vlcd_direct && !s_pulse_keys && !s_btn_hide;
+                    if (!active) {
+                        kq_reset(); mix_keys=want; mix_key_until=0; mix_boost_end=0;
+                    } else {
+                        const uint8_t before=mix_keys;
+                        mix_key_step(mix_ns,&mix_keys,&mix_key_until);
+                        if ((mix_keys&~before) && mix_fast && !mix_guard) {
+                            mix_boost_end=mix_ns+300000000ULL;
+                            mix_windows=g_lcd_wdone;
+                        }
+                        want=mix_keys; /* Radio discovery never owns a button. */
+                    }
+                    /* Boost only native drawing work on menu entry. Stop
+                     * at the first complete window, before a peer transfer. */
+                    tc_mix_boost=mix_fast && mix_ns<mix_boost_end && g_lcd_wdone==mix_windows &&
+                                 !tc_mix_ir_enabled(s_emu) && !mix_guard && !s_emu->flash_busy;
+                }
                 if (want != s_emu->btn_mask && (!s_pet_asleep || owed < 3000000LL || now - s_btn_defer_t > 300000)) {
                     uint8_t newly = want & (uint8_t)~s_emu->btn_mask;
                     periph_buttons(s_emu, want);
@@ -5590,7 +6047,12 @@ static void emu_task(void *arg)
                     s_btn_hide |= s_pulse_keys; s_pulse_keys = 0;
                     periph_buttons(s_emu, s_btn_mask & (uint8_t)~s_btn_hide);
                 }
-                publish_cycles(gns);
+                if (mix) {
+                    /* gns also advances across dropped wall time. A note
+                     * must never acquire that missing time as extra length. */
+                    mix_sound_step(&mix_note,&mix_ns,ns,periph_tone_hz(s_emu));
+                }
+                publish_cycles(mix?mix_ns:gns);
                 r02_colour_step(&r02_gate,s_emu,gns);
                 const bool lit=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
                 if (lit != r02_screen) {
@@ -5598,6 +6060,8 @@ static void emu_task(void *arg)
                     if (s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
                 }
 
+                if (mix && ((tc_mix_ir_enabled(s_emu) && !mix_guard) ||
+                            (mix_guard && esp_timer_get_time()>=mix_poll))) break;
                 if (esp_timer_get_time() - now > 20000) break;   /* yield at least every 20 ms */
             }
             st_busy += esp_timer_get_time() - now;
@@ -5628,7 +6092,8 @@ static void emu_task(void *arg)
             }
         }
 
-        if (color_grow_state() != CG_IDLE) color_grow_step();   /* (EZGROW) */
+        if (mix_pet) ezgrow_step(0,s_btn_mask);
+        else if (color_grow_state() != CG_IDLE) color_grow_step();   /* (EZGROW) */
         if (s_snap_req) { color_grow_before_snapshot(); snap_capture(); s_snap_req = false; s_snap_done = true; }
         {   static int64_t pet_t, key_t; int64_t tn = esp_timer_get_time();
             if (s_btn_mask) key_t = tn;
@@ -5673,6 +6138,15 @@ static void emu_task(void *arg)
         now = esp_timer_get_time();
         if (now - st_t0 >= 3000000) {
             double wall_s = (double)(now - st_t0) / 1e6;
+            if (tc_is_mix(s_emu)) {
+                uint32_t waits = s_t18_note_waits;
+                ESP_LOGI(TAG,"MIX R24 | CPU x%.2f | native pixels %lu | fallback %lu | audio waits %lu starved %lu full %lu | RGB %s",
+                         (double)(s_emu->cycles-st_c0)/(wall_s*s_emu->dev.osc3_hz),
+                         (unsigned long)tc_hle.done,(unsigned long)tc_hle.bail,
+                         (unsigned long)(waits-mix_wait0),(unsigned long)(mix_audio_starved-mix_starve0),
+                         (unsigned long)mix_audio_full,(s_emu->lcd.madctl&8)?"swap":"direct");
+                mix_wait0 = waits; mix_starve0=mix_audio_starved;
+            }
             ESP_LOGI(TAG, "realtime x%.2f | ESP busy %.0f%% | guest clock %.3f MHz | %.2f M cycles/s | idle skip %.0f%% (busy-loop skips %lu)",
                      (double)(gns - st_g0) / 1e9 / wall_s, 100.0 * (double)st_busy / (double)(now - st_t0),
                      guest_mclk(s_emu) / 1e6, (double)(s_emu->cycles - st_c0) / 1e6 / wall_s,
@@ -5857,7 +6331,7 @@ static void emu_task(void *arg)
         /* Caught up: sleep a tick. Still behind: keep going, only yielding briefly now and then so the
          * idle task (watchdog) gets to run. */
         static int64_t last_nap;
-        if (s_pet_asleep && s_emu->halted && owed < 2000000LL && (s_btn_mask & (uint8_t)~s_btn_hide) == s_emu->btn_mask && !s_pulse_keys &&
+        if (!mix_guard && s_pet_asleep && s_emu->halted && owed < 2000000LL && (s_btn_mask & (uint8_t)~s_btn_hide) == s_emu->btn_mask && !s_pulse_keys &&
             (!s_emu->dev.nfc_pn512 || !tn4u_ble_busy())) {
             /* the pet sleeps: nap until the game's next timer event or clock second (light sleep in between);
              * a key press wakes us early (ui task notifies) */
@@ -5877,6 +6351,15 @@ static void emu_task(void *arg)
         } else if (owed < 2000000LL || now - last_nap > 50000) { last_nap = now; pm_hold(s_pm_emu, false); vTaskDelay(1); }
     }
 
+    if (mix) {
+        tc_mix_boost=false;
+        tc_mix_reply_pending=false;
+        tc_mix_tx=NULL; tc_mix_rx=NULL;
+        s_mix_link_audio=false; mix_now_shutdown();
+        if (mix_guard && s_pm_peer) esp_pm_lock_release(s_pm_peer);
+        peer_strip_request=false;
+    }
+    if (mix_pet) ezgrow_stop();
     color_grow_stop();                            /* (EZGROW: an unused minute is put back) */
     s_tone_hz = 0;
     pm_hold(s_pm_emu, false);
@@ -5970,17 +6453,39 @@ static const uint16_t EG_AGE[4] = { 0, 60, 1500, 2940 };
 static int ezgrow_state(void) { return __atomic_load_n(&eg_state, __ATOMIC_ACQUIRE); }
 static void ezgrow_set_state(int st) { __atomic_store_n(&eg_state, st, __ATOMIC_RELEASE); }
 static int ezgrow_why;                             /* why the last request was refused: 2 not at home, 3 busy, 4 unknown, 5 asleep, 6 already waiting */
+/* Use the same next-stage transaction for both processors. Each guest
+ * still decides when to evolve, the new character and the animation. */
+static int eg_read(uint32_t off,int n)
+{
+    return mix_pet ? mix_read_param(s_emu,mix_pet,off,n) : t18g_param_rd(off,n);
+}
+static void eg_write(uint32_t off,uint32_t value,int n)
+{
+    if (mix_pet) mix_write_param(s_emu,mix_pet,off,value,n);
+    else t18g_param_wr(off,value,n);
+}
 static bool ezgrow_eligible(int stage)
 {
     ezgrow_why = 3;
+    if (mix_pet) {
+        if (stage<1 || stage>3 || s_time_warp!=1 || mix_now_busy()) return false;
+        if (!mix_at_home(s_emu,mix_pet) || eg_read(0x52,1)!=stage) { ezgrow_why=2; return false; }
+        if (s_emu->a0ram[mix_pet->sleep]==4) { ezgrow_why=5; return false; }
+        if ((eg_read(0x0c,1)&0x80) || (uint32_t)eg_read(0x1c,4)>=EG_AGE[stage]) {
+            ezgrow_why=6; return false;
+        }
+        ezgrow_why=0;
+        return true;
+    }
     if (!s_t18 || stage < 1 || stage > 3 || !t18g_param_addr()) return false;
     if (!t18g_age_sec_off()) { ezgrow_why = 4; return false; }
-    const int st = t18g_param_rd(0x52, 1), fl = t18g_param_rd(0x16, 1), age = t18g_param_rd(0x1C, 4);
+    const int st = eg_read(0x52, 1), fl = eg_read(0x16, 1), age = eg_read(0x1C, 4);
     if (st != stage || fl < 0 || (fl & 0x10) || age < 0 || age > 525600) return false;
     const uint32_t hb = t18g_home_byte();
     if (!hb || t18g_ram_rd(hb) != 1 || t18g_away() != 0 || !t18g_screen_on()) { ezgrow_why = 2; return false; }
-    if (t18ble_on() || t18g_ble_discoverable() || s_time_warp != 1) return false;
-    if (t18g_param_rd(0x0C, 1) & 0x80) { ezgrow_why = 6; return false; }   /* (the game already has an evolution waiting) */
+    if (t18link_on() || t18g_ble_discoverable() || s_time_warp != 1) return false;
+    /* A native evolution already due must never move the age backwards. */
+    if ((eg_read(0x0C, 1) & 0x80) || age >= EG_AGE[stage]) { ezgrow_why = 6; return false; }
     const int ss = t18g_sleep_state();             /* (the game's own sleep check: the same one that holds evolutions) */
     if (ss == 3) { ezgrow_why = 5; return false; }
     if (ss < 0) { ezgrow_why = 4; return false; }
@@ -5990,15 +6495,15 @@ static bool ezgrow_eligible(int stage)
 static void ezgrow_undo(void)                      /* no evolution came: the age back to where it was (+ the minutes since) */
 {
     if (!eg_pending && !eg_ticked_at) return;
-    if (t18g_param_rd(0x0C, 1) & 0x80) {           /* the game has the evolution waiting: never take it away */
+    if (eg_read(0x0C, 1) & 0x80) {           /* the game has the evolution waiting: never take it away */
         ESP_LOGI(TAG, "EZGROW: the game has the evolution waiting - age kept");
         eg_pending = false; eg_ticked_at = 0; return;
     }
-    const uint32_t age = (uint32_t)t18g_param_rd(0x1C, 4);
-    if (t18g_param_rd(0x52, 1) == eg_from && age >= EG_AGE[eg_from] - 1u && age <= EG_AGE[eg_from] + 3u) {
+    const uint32_t age = (uint32_t)eg_read(0x1C, 4);
+    if (eg_read(0x52, 1) == eg_from && age >= EG_AGE[eg_from] - 1u && age <= EG_AGE[eg_from] + 3u) {
         const uint32_t back = eg_age_before + (age >= EG_AGE[eg_from] ? age - (EG_AGE[eg_from] - 1u) : 0);
-        t18g_param_wr(0x1C, back, 4);
-        if (eg_pending) t18g_param_wr(eg_off, eg_sec_before, 1);
+        eg_write(0x1C, back, 4);
+        if (eg_pending) eg_write(eg_off, eg_sec_before, 1);
         ESP_LOGI(TAG, "EZGROW: age put back to %lu", (unsigned long)back);
     }
     eg_pending = false; eg_ticked_at = 0;
@@ -6007,7 +6512,7 @@ static void ezgrow_end(bool ok, const char *reason)
 {
     if (!ok) ezgrow_undo();
     eg_pending = false; eg_ticked_at = 0;
-    ESP_LOGI(TAG, "EZGROW: %s (%d -> %d, current %d)", reason, eg_from, eg_target, t18g_param_rd(0x52, 1));
+    ESP_LOGI(TAG, "EZGROW: %s (%d -> %d, current %d)", reason, eg_from, eg_target, eg_read(0x52, 1));
     eg_settle_until = esp_timer_get_time() + (ok ? 18000000LL : 3000000LL);
     ezgrow_set_state(EG_SETTLE);                   /* let the game's own animation finish before another request */
 }
@@ -6015,15 +6520,15 @@ static void ezgrow_arm_job(void *arg)
 {
     int stage = (int)(uintptr_t)arg;
     if (ezgrow_state() != EG_IDLE || !ezgrow_eligible(stage)) return;
-    eg_from = stage; eg_target = stage + 1; eg_off = t18g_age_sec_off();
-    eg_sec_seen = 0; eg_sec_last = t18g_param_rd(eg_off, 1);
+    eg_from = stage; eg_target = stage + 1; eg_off = mix_pet ? (uint32_t)(mix_pet->seconds-mix_pet->param) : t18g_age_sec_off();
+    eg_sec_seen = 0; eg_sec_last = eg_read(eg_off, 1);
     eg_pending = false; eg_ticked_at = 0;
     eg_armed_at = esp_timer_get_time();
     ezgrow_set_state(EG_ARMED);
     ESP_LOGI(TAG, "EZGROW: armed %d -> %d (age %d, threshold %u, seconds at Param+0x%lx)", eg_from, eg_target,
-             t18g_param_rd(0x1C, 4), EG_AGE[stage], (unsigned long)eg_off);
+             eg_read(0x1C, 4), EG_AGE[stage], (unsigned long)eg_off);
 }
-/* Called only between T18 chunks. No work on ordinary frames when idle. */
+/* Called between T18 or M!X chunks. No work on ordinary frames when idle. */
 static void ezgrow_step(uint32_t us, int mask)
 {
     (void)us;
@@ -6034,29 +6539,29 @@ static void ezgrow_step(uint32_t us, int mask)
     if (state == EG_ARMED) {
         if (now - eg_armed_at > 6000000LL) { ezgrow_end(false, "the age's seconds counter was not seen counting (not supported)"); return; }
         if (s_vlcd_direct || !s_present_on || mask) return;          /* (the quick menu is still closing) */
-        const int sc = t18g_param_rd(eg_off, 1);
+        const int sc = eg_read(eg_off, 1);
         if (sc < 0 || sc > 59) return;
         if (sc != eg_sec_last) { if (sc == (eg_sec_last + 1) % 60) eg_sec_seen++; else eg_sec_seen = 0; eg_sec_last = sc; }
         if (eg_sec_seen < 2) return;                                 /* counting once a second */
         if (!ezgrow_eligible(eg_from)) { ezgrow_end(false, "the pet is not at home"); return; }
-        eg_age_before = (uint32_t)t18g_param_rd(0x1C, 4); eg_sec_before = (uint32_t)sc;
+        eg_age_before = (uint32_t)eg_read(0x1C, 4); eg_sec_before = (uint32_t)sc;
         /* two writes: the age one minute short of the next step, its seconds counter at 59. Never the stage, the
          * character, sex, care, genes, generation, the clock or the flash. */
-        t18g_param_wr(0x1C, EG_AGE[eg_from] - 1u, 4);
-        t18g_param_wr(eg_off, 59, 1);
+        eg_write(0x1C, EG_AGE[eg_from] - 1u, 4);
+        eg_write(eg_off, 59, 1);
         eg_pending = true; eg_fired_at = now; eg_ticked_at = 0;
         ESP_LOGI(TAG, "EZGROW: age %lu -> %u, seconds %d -> 59", (unsigned long)eg_age_before, EG_AGE[eg_from] - 1u, sc);
         ezgrow_set_state(EG_WAIT);
         return;
     }
-    const int stage = t18g_param_rd(0x52, 1), fl = t18g_param_rd(0x16, 1);
+    const int stage = eg_read(0x52, 1), fl = eg_read(0x16, 1);
     if (stage == eg_target) { ezgrow_end(true, "native stage reached"); return; }
     if (stage == 0) return;                                          /* (a scene is loading: Param is cleared for a moment) */
     if (stage != eg_from || fl < 0 || (fl & 0x10)) { ezgrow_end(false, "unexpected pet state"); return; }
-    if (eg_pending && (uint32_t)t18g_param_rd(0x1C, 4) >= EG_AGE[eg_from]) { eg_pending = false; eg_ticked_at = now; }   /* the game ticked the age */
+    if (eg_pending && (uint32_t)eg_read(0x1C, 4) >= EG_AGE[eg_from]) { eg_pending = false; eg_ticked_at = now; }   /* the game ticked the age */
     if (eg_pending && now - eg_fired_at > 3000000LL) { ezgrow_end(false, "the age did not tick (not supported)"); return; }
     if (eg_ticked_at && now - eg_ticked_at > 60000000LL) {
-        const bool waits = (t18g_param_rd(0x0C, 1) & 0x80) != 0;
+        const bool waits = (eg_read(0x0C, 1) & 0x80) != 0;
         eg_last_fail = waits ? 2 : 1;
         ezgrow_end(false, waits ? "no evolution within 60 s - the game has it waiting (it starts when it can)" : "no evolution within 60 s - nothing waiting");
         return;
@@ -6072,7 +6577,7 @@ static void ezgrow_stop(void)
 
 #define T18_NAP_MS 500                       /* screen off: longest nap between bursts of game time */
 static uint32_t s_t18_busy;                       /* (1/256) how much of real time the last Meets/On steps took on the board */
-#define FAST_FILL_Q 4   /* FAST MENUS: the picture fill counted at 4/16 of its game time while boosted (2026-12-16) */
+#define FAST_FILL_Q T18G_MENU_Q
 /* Saving (2026-12-16 v2, owner: the animation after the parents leave looked sped up): while the game writes its flash,
  * each write call of its flash driver counts at t18_fp_q/16 of its game time (4 = 4x quicker), instead of the whole game
  * CPU at 4x. Only the writing gets quicker; the pet, timers and sounds keep their speed. The ESP sets the limit: more
@@ -6080,18 +6585,52 @@ static uint32_t s_t18_busy;                       /* (1/256) how much of real ti
 #define SAVE_FP_Q 4
 static inline int fpq_idx(uint32_t q) { return q >= 16u ? 0 : q >= 8u ? 1 : q >= 4u ? 2 : 3; }
 static inline uint32_t fpq_of(int i) { return i == 1 ? 8u : i == 2 ? 4u : i == 3 ? 1u : 16u; }
+/* Only the display task touches the live second DMA strip, after its last
+ * blit. The first strip remains available throughout discovery. A timeout
+ * falls through to the existing translator fallback. */
+bool t18_peer_dma_ready(void)
+{
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    if (s_present_on && s_present_req && !s_vlcd_direct) {
+        if (!peer_strip_request) {
+            peer_strip_request=true;
+            xSemaphoreGive(s_present_req);
+        }
+        return peer_strip_released;
+    }
+#endif
+    return true;
+}
+static void t18_peer_strip(bool loan)
+{
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    if (peer_strip_request == loan || (loan && (!s_present_on || s_vlcd_direct))) return;
+    peer_strip_request = loan;
+    if (!s_present_on || !s_present_req) return;
+    xSemaphoreGive(s_present_req);
+    const int64_t deadline = esp_timer_get_time() + 35000;
+    while (peer_strip_released != loan && s_present_on && s_emu_running &&
+           esp_timer_get_time() < deadline) vTaskDelay(1);
+    ESP_LOGI(TAG,"ON/Meets R22 | DMA loan %d, acknowledged %d", loan, peer_strip_released == loan);
+#else
+    (void)loan;
+#endif
+}
 static void t18_emu_task(void *arg)
 {
     int64_t last = esp_timer_get_time(), owed = 0, st_t0 = last, st_busy = 0, clk_pend = 0, last_nap = 0, adapt_t = last;
     uint64_t gns = 0, st_g0 = 0;
+    StableNote t18_note = {0};
+    uint64_t wg_sound_ns=0;
+    uint32_t starve0 = t18_audio_starved, full0 = t18_audio_full, waits0 = s_t18_note_waits;
     int cpu_k = 4, cpu_ok = 0, k_min = 4, k_max = 4;   /* CPU adapt: the game's CPU at 4/cpu_k of its clock */
     int64_t ad_busy = 0;                                 /* ESP time spent emulating since the last adapt check */
-    /* FAST MENUS (2026-12-02 v2): a button press starts a boost (the game's CPU faster than the toy); it ends as soon as
-     * the game waits again (its new page is drawn) or after 0.6 s. Menu pages keep the CPU 100% busy ~0.3 s after a
-     * press; play and games wait for their frame timer, so the boost ends at once there. */
+    /* Charge only native picture fills at the faster rate. Keep a separate
+     * window for the original home shortcut after the fill has completed. */
+    uint64_t boost_end = 0, home_end = 0;
     uint8_t gmask = 0; uint64_t gm_until = 0;   /* the buttons as the game sees them (BUTTON QUEUE) */
     bool key_hold = false;                       /* after a nap: queued keys wait until the catch-up is nearly done */
-    int64_t boost_t0 = 0, owed_prev = 0, boost_us = 0, behind_t0 = 0, boost_lag = 0; int home_shorts = 0; int prev_mask = 0, boosts = 0; uint32_t idle_avg = 0;
+    int64_t boost_t0 = 0, owed_prev = 0, boost_us = 0, behind_t0 = 0, boost_lag = 0; int home_shorts = 0, boosts = 0; uint32_t idle_avg = 0;
     /* Saving boost (2026-12-05, owner: "can PLEASE WAIT be faster than the original?"; always on, no setting): while the game writes its
      * flash (its first-start setup, hatching, items) the game's CPU runs up to 4x faster, as long as the ESP keeps up
      * (the same 12 ms back-off as the menu boost). Ends 150 ms after the last write. */
@@ -6103,33 +6642,20 @@ static void t18_emu_task(void *arg)
     bool peer_lock=false;
     while (s_emu_running) {
         int64_t now = esp_timer_get_time();
-        owed += (now - last) * 1000 * (t18ble_peer_active() ? 1 : s_time_warp);
+        owed += (now - last) * 1000 * (t18link_peer_active() ? 1 : s_time_warp);
         last = now;
-        if (owed > 2000000000LL) owed = 2000000000LL;          /* more than 2 s behind: give up the rest */
+        if (peer_lock && owed>MIX_LINK_LAG_NS) owed=MIX_LINK_LAG_NS;
+        else if (owed > 2000000000LL) owed = 2000000000LL;
         /* boosted (FAST MENUS) and 12 ms behind: a step back at once, not at the next 50 ms check */
         if (boost_t0 && owed > boost_lag) boost_lag = owed;
         if (cpu_k < 4 && owed > 12000000LL) { cpu_k++; t18g_set_cpu_k(cpu_k); cpu_ok = 0; }
-        {   int m = gmask;
-            /* (2026-12-16, owner: the walk to the store / park ran fast at first, park presses too) menus only: no boost while
-             * the pet is out (outing, hotel, connection: t18g_away), and a running boost ends when the game goes out - an
-             * outing's walk is drawn non-stop, so it never "waited" and ran at the boosted speed for up to 1 s */
-            if ((m & ~prev_mask) && s_fast_menus && s_t18_scr_on && !t18ble_peer_active() && t18g_away() != 1) {
-                if (!boost_t0) boosts++;
-                boost_t0 = now; idle_avg = 0;
-                /* (2026-12-16 v3: a menu step's ~0.27 s of game time is almost all the picture fill, which runs natively: the
-                 * fill is counted at a quarter of its game time while boosted - the same steps as a 4x CPU (each press taken
-                 * every 0.13 s, like the owner's reference video) at almost no cost to the ESP; the game's timers, the pet's
-                 * animation and sounds are untouched. A 2x / 4x CPU boost cost too much: the ESP is ~85% busy at 1x here.) */
-                { extern uint32_t t18_hle_q; t18_hle_q = FAST_FILL_Q; }
-            }
-            prev_mask = m; }
         if (owed > 0) {
             pm_hold(s_pm_emu, true);
             while (owed > 0 && s_emu_running) {
                 uint32_t us = (uint32_t)(owed / 1000);
                 if (us == 0) break;
                 if (us > 2000) us = 2000;                       /* 2 ms steps: buttons and tones at the right time */
-                const int mode=s_draw_mode, rate=s_colour_timing_hz ? s_colour_timing_hz : 60;
+                const int mode=s_draw_mode, rate=s_colour_timing_hz;
                 if (mode!=r02_mode || rate!=r02_rate) {
                     t18g_set_native_rate((unsigned)rate); t18g_set_draw_mode(mode);
                     r02_mode=mode; r02_rate=rate;
@@ -6137,44 +6663,43 @@ static void t18_emu_task(void *arg)
                 uint64_t idle0 = t18g_idle_ticks();
                 int64_t s0_ = esp_timer_get_time();
                 if (dg_last && s0_ - dg_last > dg_gap) dg_gap = s0_ - dg_last;   /* (2026-12-03 diagnostics) */
-                t18ble_service();                          /* phone BLE or automatic native UART bridge */
-                if (peer_lock != t18ble_peer_active()) {
-                    peer_lock=t18ble_peer_active();
+                t18link_service();                          /* phone BLE or automatic native UART bridge */
+                if (peer_strip_request && !t18link_on()) t18_peer_strip(false);
+                if (peer_lock != t18link_peer_active()) {
+                    peer_lock=t18link_peer_active();
                     /* R11: both peers use the native CPU/timer ratio, not independent adaptive dividers. */
                     cpu_k=4; t18g_set_cpu_k(4); cpu_ok=0;
                     behind_t0=0; owed_prev=0;
-                    if(peer_lock) { boost_t0=0; sv_on=false; extern uint32_t t18_hle_q,t18_fp_q; t18_hle_q=16; t18_fp_q=16; }
-                    ESP_LOGI(TAG,"NestIR: R12 native CPU guard %s",peer_lock?"on":"off");
+                    if(peer_lock) { key_hold=false; if (owed>MIX_LINK_LAG_NS) owed=MIX_LINK_LAG_NS; home_end=0; boost_t0=0; sv_on=false; extern uint32_t t18_hle_q,t18_fp_q; t18_hle_q=16; t18_fp_q=16; }
+                    ESP_LOGI(TAG,"NestNOW R26 native CPU guard %s",peer_lock?"on":"off");
                     if(s_pm_peer) { if(peer_lock) esp_pm_lock_acquire(s_pm_peer); else esp_pm_lock_release(s_pm_peer); }
-                    ESP_LOGI(TAG,"NestIR: R12 peer power guard %s",peer_lock?"on":"off");
+                    ESP_LOGI(TAG,"NestNOW R26 peer power guard %s",peer_lock?"on":"off");
                 }
-                t18ble_peer_slice();                       /* latch virtual UART queues for this ARM slice */
                 /* R09: preserve guest flash timing during peer exchange. The R08
                  * 1/16 charge increases host work per guest millisecond and
                  * changes the relative timing of the two native protocols. */
-                { bool ready=t18ble_peer_active();
+                { bool ready=t18link_peer_active();
                   if(ready!=peer_flash){
                       peer_flash=ready;
                       extern uint32_t t18_fp_q;
                       t18_fp_q=ready?16u:sv_on?SAVE_FP_Q:16;
-                      ESP_LOGI(TAG,"NestIR: R12 native flash timing %s",ready?"native":"restored");
+                      ESP_LOGI(TAG,"NestNOW R26 native flash timing %s",ready?"native":"restored");
                   }
                 }
-                {   static int rm = -1, rk = -1; if (!gns) rm = rk = -1;
-                    extern uint32_t t18_hle_q, t18_fp_q; const int kq = cpu_k | (t18_hle_q != 16 ? 0x80 : 0) | (fpq_idx(t18_fp_q) << 5);   /* (0x80: fill at FAST_FILL_Q; bits 5-6: t18_fp_q) */
-                    if (s_t18rec && s_t18rec_n < T18REC_MAX && (gmask != rm || kq != rk)) {
-                        rm = gmask; rk = kq; s_t18rec[s_t18rec_n].us = gns / 1000u; s_t18rec[s_t18rec_n].mask = (uint8_t)rm; s_t18rec[s_t18rec_n].k = (uint8_t)rk; s_t18rec_n++; } }
                 s_t18rec_gns = gns;
-                if (t18ble_peer_waiting()) {
-                    /* Protect discovery and bounded data turns. BLE service
+                if (t18link_peer_waiting()) {
+                    /* Protect only numbered data turns. ESP-NOW service
                      * continues. No catch-up burst afterwards;
                      * the host, UI and snapshots still run, and the hold is bounded. */
                     owed = 0;
-                    if (boost_t0) { boost_t0=0; extern uint32_t t18_hle_q; t18_hle_q=16; }
+                    { boost_t0=0; extern uint32_t t18_hle_q; t18_hle_q=16; }
                     break;
                 }
                 if (key_hold && owed < 4000000LL) key_hold = false;
-                if (gns >= gm_until && !key_hold) {        /* the next queued button change, after the last one's minimum length */
+                uint8_t previous_mask = gmask;
+                if (s_wg_hybrid && s_t18_scr_on && !key_hold && !s_vlcd_direct && !t18link_on())
+                    mix_key_step(gns,&gmask,&gm_until);
+                else if (gns >= gm_until && !key_hold) {        /* the next queued button change, after the last one's minimum length */
                     if (s_kq_over) { s_kq_over = 0; s_kq_tail = s_kq_head; gmask = s_kq_last; gm_until = gns + KQ_PRESS_NS; }
                     else if (s_kq_tail != s_kq_head) {
                         uint8_t nm = s_kq[s_kq_tail % KQ_N]; s_kq_tail = s_kq_tail + 1;
@@ -6182,9 +6707,48 @@ static void t18_emu_task(void *arg)
                         gm_until = gns + (pressed ? KQ_PRESS_NS : KQ_RELEASE_NS);
                     }
                 }
+                if (s_wg_hybrid && (gmask & ~previous_mask))
+                    wg_disp.key_us=(!previous_mask && gmask==2 && s_t18_scr_on && !s_vlcd_direct) ? (uint32_t)s0_ : 0;
+                /* React to the edge actually consumed, even inside a catch-up
+                 * burst. A held button cannot renew the 300 ms window. */
+                extern uint32_t t18_hle_q;
+                if (s_wg_hybrid) {
+                    if (gmask & ~previous_mask) wg_armed=false;
+                    t18g_wg_input(s_fast_menus && s_t18_scr_on && !t18link_on() &&
+                                  !s_vlcd_direct && !s_t18rec && ezgrow_state()==EG_IDLE,
+                                  previous_mask,gmask);
+                }
+                if (!s_fast_menus || !s_t18_scr_on || t18link_on() || s_vlcd_direct) {
+                    home_end = 0;
+                    t18_hle_q = 16; boost_t0 = 0;
+                } else if ((gmask & ~previous_mask) && t18g_away() != 1) {
+                    if (!boost_t0) boosts++;
+                    boost_t0 = s0_; idle_avg = 0;
+                    boost_end = gns + 300000000ULL;
+                    home_end = gns + 1000000000ULL;
+                    t18_hle_q = FAST_FILL_Q;
+                } else if (!boost_t0 && home_end && gns < home_end + 500000000ULL) {
+                    /* Cover at most three 500 ms room ticks after the key.
+                     * For a known pet in its room, shorten only the picture
+                     * work. No change to CPU divider, animation timers or RTC.
+                     * Stay at normal charge while catching up, recording,
+                     * away, in a radio session or during an EZGROW operation. */
+                    const uint32_t hb = t18g_home_byte();
+                    const int stage = hb ? t18g_param_rd(0x52, 1) : 0;
+                    const bool in_room = !s_t18rec && owed <= 12000000LL &&
+                        ezgrow_state() == EG_IDLE && stage >= 1 && stage <= 4 &&
+                        t18g_ram_rd(hb) == 1 && t18g_away() == 0;
+                    t18_hle_q = in_room ? T18G_ROOM_Q : 16u;
+                } else if (!boost_t0) {
+                    t18_hle_q = 16;
+                }
+                {   static int rm = -1, rk = -1; if (!gns) rm = rk = -1;
+                    extern uint32_t t18_fp_q; const int kq = cpu_k | (t18_hle_q != 16 ? 0x80 : 0) | (fpq_idx(t18_fp_q) << 5);   /* (0x80: fill at FAST_FILL_Q; bits 5-6: t18_fp_q) */
+                    if (s_t18rec && s_t18rec_n < T18REC_MAX && (gmask != rm || kq != rk)) {
+                        rm = gmask; rk = kq; s_t18rec[s_t18rec_n].us = gns / 1000u; s_t18rec[s_t18rec_n].mask = (uint8_t)rm; s_t18rec[s_t18rec_n].k = (uint8_t)rk; s_t18rec_n++; } }
                 t18g_run_us(us, gmask);
                 if (ezgrow_state() != EG_IDLE) ezgrow_step(us, gmask);   /* (EZGROW) */
-                if (t18g_home_shortcut(boost_t0 != 0 && s_fast_menus)) home_shorts++;   /* (FAST MENUS: no half-second wait back home) */
+                if (t18g_home_shortcut(gns < home_end && s_fast_menus)) home_shorts++;   /* (FAST MENUS: no half-second wait back home) */
                 dg_last = esp_timer_get_time();
                 if (t18_fp_calls - sv_prev >= 4u) {          /* (the game is writing its flash) */
                     sv_last = dg_last;
@@ -6198,36 +6762,67 @@ static void t18_emu_task(void *arg)
                     uint32_t b = (uint32_t)((dg_last - s0_) * 256 / (int64_t)us);
                     s_t18_busy = (s_t18_busy * 15u + (b > 512u ? 512u : b)) / 16u;
                 }
+                gns += us * 1000ULL; owed -= (int64_t)us * 1000;
+                s_t18rec_gns = gns;                        /* (writes between steps are recorded at the next step's start) */
+                if (s_wg_hybrid) mix_sound_step(&t18_note,&wg_sound_ns,us*1000ULL,t18g_tone_hz());
+                else stable_sample(&t18_note, gns, t18g_tone_hz());
+                const bool lit=t18g_screen_on(), wake=(lit!=s_t18_scr_on);
+                if (wake && lit) s_t18_wake_pic0 = s_t18_pic_n;
+                bool r02_publish=false, changed=false, repeat=false;
+                const uint16_t *pic = t18g_take_view(&repeat);
+                if (pic) {
+                    /* s_pic belongs to this worker. The display only reads
+                     * s_ready under its own lock, never a borrowed view. */
+                    xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
+                    const bool force = s_show_all || s_lcd_off_shown || (wake && lit);
+                    if (!repeat || force) {
+                        const size_t bytes = GRAM_W*GRAM_H*sizeof(*pic);
+                        changed = colour_publish(s_ready,pic,bytes);
+                    }
+                    s_t18_pic_n++;
+                    if (changed || force) {
+                        s_ready_new=true; s_ready_t=esp_timer_get_time(); r02_publish=true;
+                        if (s_wg_hybrid) {
+                            wg_disp.ticket.token=0;
+                            if (wg_disp.key_us && t18g_wg_presented()) {
+                                wg_disp.ticket=(WgTicket){wg_disp.key_us,(uint32_t)s_ready_t,++wg_disp.number};
+                                wg_disp.key_us=0;
+                            }
+                            __atomic_store_n(&wg_disp.pending,wg_disp.ticket.token,__ATOMIC_RELEASE);
+                        }
+                    }
+                    xSemaphoreGive(s_ready_mtx);
+                }
                 if (boost_t0) {
-                    int64_t bt = esp_timer_get_time() - boost_t0;
+                    int64_t bt = dg_last - boost_t0;
                     /* how much the game has waited lately (average over ~20 ms of steps, in 1/256): the boost ends once it
                      * mostly waits - its page is drawn - not at the first short pause inside a redraw */
                     uint32_t fr = (uint32_t)((t18g_idle_ticks() - idle0) * 256u / ((uint64_t)us * (T18G_HZ / 1000000u)));
                     idle_avg = (idle_avg * 7u + (fr > 256u ? 256u : fr)) / 8u;
-                    if (bt > 1000000 || (bt > 80000 && idle_avg > 160u) || !s_fast_menus || t18ble_peer_active() || t18g_away() == 1) {
+                    const bool away = t18g_away() == 1;
+                    if (away) home_end = 0;
+                    /* The last frame of the previous animation often arrives
+                     * before the ROM even reads this button. Give it 180 ms of
+                     * guest time to react, retaining both 300 ms ceilings. */
+                    const bool drawn = changed && gns + 120000000ULL >= boost_end;
+                    if (drawn || gns >= boost_end || bt >= 300000 || (bt > 80000 && idle_avg > 160u) || away) {
                         boost_t0 = 0; boost_us += bt;
-                        { extern uint32_t t18_hle_q; t18_hle_q = 16; }
+                        t18_hle_q = 16;
                         if (cpu_k < 4) { cpu_k = 4; t18g_set_cpu_k(cpu_k); cpu_ok = 0; }
                     }
                 }
-                gns += us * 1000ULL; owed -= (int64_t)us * 1000;
-                s_t18rec_gns = gns;                        /* (writes between steps are recorded at the next step's start) */
-                tone_push(gns, t18g_tone_hz());
-                bool r02_publish=false;
-                if (t18g_take_picture(&s_gram[0][0])) {
-                    xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
-                    const bool different=memcmp(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t))!=0;
-                    if (different) memcpy(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
-                    s_t18_pic_n++;
-                    if (different || s_show_all || s_lcd_off_shown) {
-                        s_ready_new=true; s_ready_t=esp_timer_get_time(); r02_publish=true;
-                    }
-                    xSemaphoreGive(s_ready_mtx);
-                }
-                const bool lit=t18g_screen_on(), wake=(lit!=s_t18_scr_on);
+                if (s_wg_hybrid && r02_publish && t18g_wg_presented()) wg_release_score();
                 s_t18_scr_on=lit;
                 if ((r02_publish||wake) && s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
-                publish_cycles(gns);
+                publish_cycles(s_wg_hybrid ? wg_sound_ns : gns);
+                /* A burst behind real time must not immediately replace
+                 * the page we just queued. Yield once, bounded, without
+                 * advancing RTC, throwing away ARM time or delaying BLE. */
+                if (s_wg_hybrid && r02_publish && s_present_on && !s_vlcd_direct &&
+                    !peer_flash && !t18link_on() && owed>8000000LL && s_ready_new) {
+                    if (owed>25000000LL) { wg_disp.paced++; vTaskDelay(1); }
+                    break;
+                }
                 if (esp_timer_get_time() - now > 20000) break;  /* yield at least every 20 ms */
             }
             st_busy += esp_timer_get_time() - now;
@@ -6247,7 +6842,7 @@ static void t18_emu_task(void *arg)
                 if (owed > 40000000LL && t18_fp_q < 16u) t18_fp_q *= 2u;
                 else if (owed < 10000000LL && busy_pct < 85 && t18_fp_q > SAVE_FP_Q) t18_fp_q /= 2u;
             }
-            if (peer_lock || t18ble_peer_active() || !s_t18_scr_on || k < k_lo) { k = 4; cpu_ok = 0; }   /* (also when FAST MENUS was switched off) */
+            if (peer_lock || t18link_peer_active() || !s_t18_scr_on || k < k_lo) { k = 4; cpu_ok = 0; }   /* (also when FAST MENUS was switched off) */
             /* (2026-12-02: faster than the toy (k < 4) only while the ESP keeps up: 15 ms behind -> a step back at once) */
             else if (k < 4 && owed > 15000000LL) { cpu_ok = 0; k++; }
             /* (2026-11-29: checked every 50 ms; 30 ms behind -> two steps slower at once, so a burst no longer stretches
@@ -6290,13 +6885,36 @@ static void t18_emu_task(void *arg)
             ESP_LOGI(TAG, "realtime x%.2f | ESP busy %.0f%% | T18 screen %s | game CPU %d..%d%% (now %d%%)", (double)(gns - st_g0) / 1e9 / wall,
                      100.0 * (double)st_busy / (double)(now - st_t0), s_t18_scr_on ? "on" : "off", 400 / k_max, 400 / k_min, 400 / cpu_k);
             k_min = k_max = cpu_k;
+            if (s_wg_hybrid) {
+                uint32_t seq=__atomic_load_n(&wg_disp.shown,__ATOMIC_ACQUIRE);
+                ESP_LOGI(TAG,"WG22 | staged %lu, compose %lu us, submit %lu us",
+                    (unsigned long)__atomic_load_n(&wg_disp.staged,__ATOMIC_RELAXED),
+                    (unsigned long)__atomic_load_n(&wg_disp.compose_us,__ATOMIC_RELAXED),
+                    (unsigned long)__atomic_load_n(&wg_disp.send_us,__ATOMIC_RELAXED));
+                ESP_LOGI(TAG,"WG22 | lit %u, awake %u, pictures %lu, first %lu, frames %lu, errors %lu | page %lu, key-ready %lu us, paint %lu us, total %lu us",
+                    (unsigned)s_t18_scr_on,(unsigned)!s_lcd_off_shown,(unsigned long)s_t18_pic_n,
+                    (unsigned long)__atomic_load_n(&wg_disp.first,__ATOMIC_ACQUIRE),
+                    (unsigned long)__atomic_load_n(&wg_disp.frames,__ATOMIC_RELAXED),
+                    (unsigned long)__atomic_load_n(&wg_disp.failures,__ATOMIC_RELAXED),
+                    (unsigned long)seq,(unsigned long)__atomic_load_n(&wg_disp.ready_us,__ATOMIC_RELAXED),
+                    (unsigned long)__atomic_load_n(&wg_disp.paint_us,__ATOMIC_RELAXED),
+                    (unsigned long)__atomic_load_n(&wg_disp.sent_us,__ATOMIC_RELAXED));
+            }
             if (t18g_flash_written()) ESP_LOGI(TAG, "The game saved to its flash (%lu blocks written so far)", (unsigned long)t18g_flash_blocks());
             {   extern uint32_t t18_tmr_w[8], t18_aud_fast, t18_aud_duty;   /* (2026-12-03 sound diagnostics) */
                 uint32_t sum = 0; for (int i = 0; i < 8; i++) sum += t18_tmr_w[i];
-                if (t18_tmr_w[4] || s_tone_changes)
-                    ESP_LOGI(TAG, "  sound: %lu tone changes heard | sounds waited for the emulator %lu ms (so they are not stretched)",
-                             (unsigned long)s_tone_changes, (unsigned long)(s_t18_note_waits * 8u));
-                (void)sum; memset(t18_tmr_w, 0, sizeof t18_tmr_w); t18_aud_fast = t18_aud_duty = 0; s_tone_changes = 0; s_t18_note_waits = 0; }
+                uint32_t starve = t18_audio_starved, full = t18_audio_full, waits = s_t18_note_waits;
+                if (t18_tmr_w[4] || s_tone_changes || starve != starve0 || full != full0 || waits != waits0)
+                    ESP_LOGI(TAG, "ON/Meets R22 | tones %lu | audio waits %lu ms, short blocks %lu, queue full %lu",
+                             (unsigned long)s_tone_changes, (unsigned long)((waits-waits0)*8u),
+                             (unsigned long)(starve-starve0), (unsigned long)(full-full0));
+                if (s_wg_hybrid && s_tone_changes) {
+                    extern uint32_t t18_wg_windows;
+                    ESP_LOGI(TAG, "WG R22 | windows %lu, page cues %lu, interrupted %lu",
+                             (unsigned long)t18_wg_windows, (unsigned long)wg_cues, (unsigned long)wg_interrupted);
+                }
+                waits0=waits; starve0=starve; full0=full;
+                (void)sum; memset(t18_tmr_w, 0, sizeof t18_tmr_w); t18_aud_fast = t18_aud_duty = 0; s_tone_changes = 0; }
             {   extern int t18_xjit_on; extern uint32_t t18_xj_blocks, t18_xj_runs, t18_xj_flushes, t18_xj_changed;
                 static uint32_t b0, r0, f0, c0;
                 uint32_t t18_xjit_hot(void);
@@ -6336,7 +6954,7 @@ static void t18_emu_task(void *arg)
         /* DEEP SLEEP (2026-12-04): while the game's screen is off it costs ~1% of the ESP, but waking every millisecond kept
          * the board out of light sleep (overnight ~6 %/h). Now it naps up to T18_NAP_MS and then catches up the game time
          * in one burst; a key (key_isr / game loop), a job or a snapshot wakes it at once. Not while Bluetooth is on. */
-        if (!s_t18_scr_on && s_pet_asleep && owed < 2000000LL && !t18ble_on() && !peer_lock && !s_emu_job && !s_snap_req && s_emu_running) {
+        if (!s_t18_scr_on && s_pet_asleep && owed < 2000000LL && !t18link_on() && !peer_lock && !s_emu_job && !s_snap_req && s_emu_running) {
             int64_t n0_ = esp_timer_get_time(); last_nap = n0_;
             pm_hold(s_pm_emu, false);
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(T18_NAP_MS));
@@ -6348,6 +6966,7 @@ static void t18_emu_task(void *arg)
             int64_t nd_ = esp_timer_get_time() - n0_; dg_nap += nd_; dg_naps++; if (nd_ > dg_napmax) dg_napmax = nd_; if (nd_ > 3000) dg_longnaps++; }
     }
     if(peer_lock && s_pm_peer) esp_pm_lock_release(s_pm_peer);
+    t18_peer_strip(false);
     ezgrow_stop();                                /* (EZGROW: the clock back to normal before the final save) */
     s_tone_hz = 0;
     pm_hold(s_pm_emu, false);
@@ -6413,6 +7032,7 @@ void t18_bt_unlend_memory(void)
     if (!s_bt_lent) return;
     s_bt_shrunk = false;                           /* (its extra pieces come back with it below) */
     s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    t18_peer_strip(false);   /* reserve the strip before refilling optional caches */
     if (s_emu_buf) {
         extern int t18_xjit_cache_ready(void);
         s_bt_lent=false; t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
@@ -6424,8 +7044,13 @@ void t18_bt_unlend_memory(void)
 /* (2026-12-16) before lending: the translator gives back its EXTRA pieces and keeps running in its main block (the
  * pieces had grown to take the internal RAM freed for Bluetooth). Emulator task only. t18_bt_unshrink_memory puts
  * them back after Bluetooth. */
-bool t18_bt_shrink_memory(void)
+bool t18_bt_shrink_memory(size_t peer_need)
 {
+    if (peer_need) {
+        t18_peer_strip(true);
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= peer_need)
+            return false;  /* enough now, keep all translated code */
+    }
     extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void); extern int t18_xjit_cache_ready(void);
     if (!t18_xjit_on || !s_emu_buf || s_emu_lent || s_bt_lent || s_bt_shrunk || !s_xjx_n) return false;
     t18_xjit_on = 0; t18_xjit_free(); t18_extra_cache_free();
@@ -6438,6 +7063,7 @@ void t18_bt_unshrink_memory(void)
 {
     extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void); extern int t18_xjit_cache_ready(void);
     if (!s_bt_shrunk) return;
+    t18_peer_strip(false);
     s_bt_shrunk = false;
     if (!s_emu_buf || s_bt_lent) return;
     t18_xjit_on = 0; t18_xjit_free();
@@ -6507,6 +7133,12 @@ static bool t18_start(const char *filename)
         show_error("OUT OF MEMORY", s_loading_name);
         return false;
     }
+    wg_score_read=t18g_wg_score;
+    wg_cues=wg_interrupted=0;
+    wg_armed=false;
+    __atomic_store_n(&wg_released,s_tone_head,__ATOMIC_RELEASE);
+    s_wg_hybrid=t18g_wonder();
+    if (s_wg_hybrid) ESP_LOGI(TAG,"WG R22 | ARM + M!X | prepared rows + internal DMA");
     s_t18 = true;
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     char sp[160]; save_path(sp, sizeof sp, filename, ".sav");
@@ -6572,7 +7204,7 @@ static void t18_restart(void)                      /* RESTART ROM: the toy's res
 {
     s_emu_running = false;
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
-    t18ble_stop_now();
+    t18link_stop_now();
     t18g_reset();
     { void t18_xjit_reset(void); t18_xjit_reset(); }   /* translated code: start again */
     if (s_clock_sync) t18_board_time();
@@ -7019,8 +7651,11 @@ static void cls_restart(void)                      /* RESTART ROM: the toy's res
 }
 
 /* Load the ROM and start the emulator. Returns false (after showing why) if it could not. */
+static void dmc_session(const char *filename);
 static bool game_start(const char *filename)
 {
+    /* The GPCE4 session owns its entire task and display lifecycle. */
+    if (rom_info(filename)->family == 4) { dmc_session(filename); return false; }
     if (rom_info(filename)->family == 3) return t18_start(filename);   /* Meets / On */
     char path[160];
     rom_path(path, sizeof path, filename);
@@ -7034,6 +7669,11 @@ static bool game_start(const char *filename)
     /* osc3_hz stays at the real device clock set by the profile (do NOT override); 4U/4U+: 30 MHz */
 
     s_load_err = NULL;
+    if (tc_is_mix(s_emu) && !s_pg_on) {
+        s_emu = NULL;
+        show_error("M!X NEEDS PSRAM", s_loading_name);
+        return false;
+    }
     loading_step(0, 60);
     uint8_t *rom_ptr = load_rom_storage(path, filename, s_emu->dev.rom_size, &s_rom_is_mmap);
     if (!rom_ptr) {
@@ -7126,12 +7766,13 @@ static bool game_start(const char *filename)
     s_time_warp = 1;
     g_tc_bat_adc = 0x350;                          /* healthy battery for the game (BATTERY TEST resets) */
     s_bar_hunger = s_bar_happy = s_bar_loc = s_bar_hmax = -1; s_bars_wait_frame = false; s_bars_shown_loc = 0; s_pet_ok = false; s_name_tab = -1; pet_frames_seed(filename);
+    mix_pet = mix_identify(s_emu);
     s_date_plus = rom_is_plus(filename);
     s_pet_shift = rom_info(filename)->m == M_HEXA ? 4 : 0;
     s_hexa = rom_info(filename)->m == M_HEXA;
     {   RomModel m = rom_info(filename)->m;
         (void)m; RomModel b = rom_base(filename);   /* editions use their base model's bar art */
-        s_bar_game = b == M_PLUS ? 1 : b == M_PS ? 2 : (b == M_IDL || b == M_ID) ? 3 : (b == M_4UP || b == M_4U) ? 4 : 0;
+        s_bar_game = mix_pet ? 5 : b == M_PLUS ? 1 : b == M_PS ? 2 : (b == M_IDL || b == M_ID) ? 3 : (b == M_4UP || b == M_4U) ? 4 : 0;
         }   /* Hexagontchi: Plus Color's art (its WORK! box is pink too); iD: iD L's */
     /* bezel: a soft shell colour per toy */
     if (rom_is_plus(filename))                    s_bezel_col = RGB565(218, 170, 182);   /* pink */
@@ -7170,8 +7811,15 @@ static bool game_start(const char *filename)
     s_a0_dumped = false;
 #endif
     s_chunk_ns0 = 0; s_chunk_c0 = 0; s_chunk_hz = s_emu->dev.osc3_hz;
+    s_mix_audio = tc_is_mix(s_emu);
+    if (s_mix_audio) {
+        kq_reset();
+        mix_audio_starved=mix_audio_full=0;
+    }
     s_game_hz = s_emu->dev.osc3_hz;
-    tc_io_write_hook = tone_hook;
+    /* Compare registers are written a byte at a time. As on T18, sample
+     * a coherent tone at the end of a short CPU slice instead. */
+    tc_io_write_hook = s_mix_audio ? NULL : tone_hook;
     s_lost0 = s_emu->flash_lost_writes; s_game_broken = false;   /* (a save never holds a crashed game) */
     memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));   /* the picture as loaded */
     s_ready_new = false; s_ready_t = 0;
@@ -7201,8 +7849,11 @@ static void game_stop(void)
     while (s_presenting) vTaskDelay(pdMS_TO_TICKS(2));
     s_emu_running = false;
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
+    if (s_mix_audio) mix_now_shutdown();
     if (s_emu && !s_t18 && !s_cls && s_emu->dev.nfc_pn512) tn4u_ble_end();
     s_game_hz = 0;
+    s_mix_audio = false;
+    mix_pet = NULL;
     s_audio_mode = CL_AUDIO_ORIGINAL;             /* (menus keep TamaNest's own sound) */
     tc_io_write_hook = NULL;
     tc_lcd_done_hook = NULL;
@@ -7212,7 +7863,7 @@ static void game_stop(void)
 #if defined(T18_TF_STATS) && defined(T18_PROF_CC)
         { void t18_tfs_print(void); t18_tfs_print(); }   /* (measuring build: where the game was interpreted) */
 #endif
-        t18ble_stop_now();
+        t18link_stop_now();
         t18rec_write();
         heap_caps_free(s_t18rec); s_t18rec = NULL; heap_caps_free(s_t18recb); s_t18recb = NULL;   /* (PSRAM back in one piece) */
         t18g_close();
@@ -7222,7 +7873,7 @@ static void game_stop(void)
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
         ESP_LOGI(TAG, "Meets/On ended: PSRAM free %u KB, largest block %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-        s_t18 = false; s_t18_scr_on = false;
+        s_t18 = false; s_t18_scr_on = false; s_wg_hybrid=false;
         if (s_rom_in_store) { s_rom_in_store = false; rom_ram_free(); }
         if (s_bt_lent) {                           /* (MyMeets: the colour core's block was not given back during the game) */
             s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -7504,6 +8155,14 @@ static void bump_limit_toggle(void)
 }
 static void fast_menus_toggle(void)
 {
+    if (s_mix_audio) {
+        mix_fast=!mix_fast;
+        nvs_handle_t h;
+        if (nvs_open("settings",NVS_READWRITE,&h)==ESP_OK) {
+            nvs_set_i32(h,"fastmix",mix_fast); nvs_commit(h); nvs_close(h);
+        }
+        return;
+    }
     s_fast_menus = !s_fast_menus;
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_i32(nvs, "fastmenu", s_fast_menus); nvs_commit(nvs); nvs_close(nvs); }
@@ -7523,7 +8182,7 @@ static bool rom_optimised(const char *file)
 }
 static void rom_speed_notice(const char *file)
 {
-    if (rom_optimised(file)) return;
+    if (rom_info(file)->family == 4 || rom_optimised(file)) return;
     char key[12]; snprintf(key, sizeof key, "w%08lx", (unsigned long)rs_fnv((const uint8_t *)file, strlen(file)));
     nvs_handle_t nvs; int32_t seen = 0;
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, key, &seen); nvs_close(nvs); }
@@ -7652,7 +8311,7 @@ static void game_loop_run(void)
         keys_game &= (uint8_t)~qm_hold;
         s_btn_mask = (uint8_t)((c_block ? (keys_game & ~4) : keys_game) | (now < wake_until ? 1 : 0)
                              | (care_c_from && now >= care_c_from && now < care_c_from + 150000 ? 4 : 0));   /* the C that closed a menu is not for the game */
-        if (s_t18) kq_push(s_btn_mask);
+        if (s_t18 || s_mix_audio) kq_push(s_btn_mask);
         if (s_cls && cls_pad_count()) { pad_update(now, keys_game); s_btn_mask &= (uint8_t)~1; }   /* A = the button cursor */
         if (s_cls && s_cls_info && s_cls_info->motion == CLS_MOT_DTECT) {   /* D-Tector: a finger on the left half =
                                                   * light sensor, right half = trigger (read every ~12 ms) */
@@ -7733,7 +8392,7 @@ static void game_loop_run(void)
             }
 #else
             s_btn_mask = (ms >= 3000 && (ms - 3000) % 1500 < 100) ? 4 : 0;
-            if (s_t18) kq_push(s_btn_mask);
+            if (s_t18 || s_mix_audio) kq_push(s_btn_mask);
             if (ms > 33000) { at0 = 0; break; }
 #endif
         }
@@ -7817,7 +8476,7 @@ static void game_loop_run(void)
         }
         if (battery_update()) { s_bat_redraw = true; xSemaphoreGive(s_present_req); }   /* checks every 10 s */
         if (s_bars_wait_frame && now - s_bars_wait_since > 3000000) { s_bars_wait_frame = false; s_bars_shown_loc = s_bar_loc; s_bars_redraw = true; xSemaphoreGive(s_present_req); }
-        if (s_bar_game == 5 && s_t18) {               /* Meets / On (2026-12-05): hunger / mood from the Param block */
+        if (s_bar_game == 5 && (s_t18 || mix_pet)) {               /* Meets / On (2026-12-05): hunger / mood from the Param block */
             static int64_t last_t18bar;
             if (now - last_t18bar >= 250000) {
                 last_t18bar = now;
@@ -7839,7 +8498,8 @@ static void game_loop_run(void)
                  * only while the room is shown - an old return address can stay on the stack after coming home; its
                  * address is read from the game code, t18g_home_byte: On D75F, Meets / Some elsewhere). */
                 int loc = 0;
-                {   uint32_t hb = t18g_home_byte();
+                if (mix_pet) loc = !mix_room(s_emu,mix_pet);
+                else {   uint32_t hb = t18g_home_byte();
                     if (hb && t18g_ram_rd(hb) == 0) loc = t18g_away() == 1;   }
                 if (h != s_bar_hunger || p != s_bar_happy || loc != s_bar_loc) {
                     if (loc != s_bar_loc) ESP_LOGI(TAG, "Status bars: pet %s", loc ? "away from home (bars hidden)" : "at home");
@@ -8013,6 +8673,7 @@ static void game_loop_run(void)
             bool slow = s_pet_asleep && !s_keys && now - last_key_t > 1000000;
             key_irq(slow);
             if (slow) { if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000))) last_key_t = esp_timer_get_time(); }   /* the key interrupt wakes us */
+            else if (s_mix_audio || s_t18) vTaskDelay(1);
             else vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
@@ -8054,7 +8715,7 @@ static void rom_path(char *out, size_t n, const char *file)
             else snprintf(out, n, "/sdcard/roms/%s", file);
             return;
         }
-    static const char *const STD[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "ON" };   /* not listed (yet): roms/, then the usual folders */
+    static const char *const STD[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "MIX", "ON", "DMC", "PENC" };   /* not listed (yet): roms/, then the usual folders */
     struct stat st;
     snprintf(out, n, "/sdcard/roms/%s", file);
     if (stat(out, &st) == 0) return;
@@ -8369,8 +9030,16 @@ static void draw_list(const char *title, const char *const *items, int n, int se
                 /* no pet picture yet (or README pictures, where the pets would be the games' art): our egg instead (owner 2026-12-14) */
                 if (lp->px && !TL_MENUSHOT) ovpic_add(lp->px, lp->w, lp->h, 3 + (66 - lp->dw) / 2, y * 3 + (66 - lp->dh) / 2, lp->dw, lp->dh);
                 else if (s_list_pic_egg) egg_draw(1, 0, 12, y + 22);
-                char nm[24]; snprintf(nm, sizeof nm, "%.*s", (VL - LIST_PIC_X - 2) / 8, first);
-                vlcd_text(LIST_PIC_X, y + 3, nm, on ? 2 : 1);
+                /* Long ROM rows (e.g. 3 NIGHTMARE SOLDIERS) can fit in
+                 * the small face without dropping letters or the count. */
+                const int chars = (VL - LIST_PIC_X - 2) / 8;
+                if (s_list_right && (int)strlen(first) > chars &&
+                    vlcd_text_small(0, 0, first, 0, true) <= VL - LIST_PIC_X - 2) {
+                    vlcd_text_small(LIST_PIC_X, y + 3, first, on ? 2 : 1, false);
+                } else {
+                    char nm[24]; snprintf(nm, sizeof nm, "%.*s", chars, first);
+                    vlcd_text(LIST_PIC_X, y + 3, nm, on ? 2 : 1);
+                }
                 /* the small line: too long for the room -> the highlighted row slides it sideways (pause, slide to its end,
                  * pause, back to the start; owner's option B 2026-12-14), the others end in ".." */
                 const int room = VL - 4 - LIST_PIC_X, full = vlcd_text_small(0, 0, nl + 1, 0, true);
@@ -8568,6 +9237,7 @@ static void brightness_load_apply(void)
         s_lcd_colours = nvs_get_i32(nvs, "lcdcol", &v) == ESP_OK ? v != 0 : s_lcd_fx != FX_OFF;
 #endif
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
+        if (nvs_get_i32(nvs, "fastmix", &v) == ESP_OK) mix_fast = v != 0;
         if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
         if (nvs_get_i32(nvs, "clsoff", &v) == ESP_OK && (v == 0 || v == 1 || v == 2 || v == 5)) s_cls_off_min = (int)v;
         if (nvs_get_i32(nvs, "bumpfree", &v) == ESP_OK) s_bump_free = v != 0;
@@ -9013,12 +9683,15 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
 static char s_audio_file[64];                     /* (the game whose AUDIO setting is in use) */
 static void audio_key(char *k, size_t n, const char *filename)
 {
-    snprintf(k, n, "au%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+    /* DMC1 could not select PIEZO. Use a separate preference from
+     * DMC2 onward so a previous trial of FILTERED/ORIGINAL does not
+     * mask the new default. The old entry remains intact. */
+    snprintf(k, n, "%s%08lx", s_dmc_active ? "da" : "au", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
 }
 static void clock_sync_load(const char *filename)
 {
     char k[16]; snprintf(k, sizeof k, "ck%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
-    nvs_handle_t nvs; int32_t v = 1;              /* ON unless OFF was stored for this game */
+    nvs_handle_t nvs; int32_t v = s_dmc_active ? 0 : 1; /* Digimon keep their own time until opted in. */
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, k, &v); nvs_close(nvs); }
     s_clock_sync = v != 0; s_clk_resync = false;
     if (!s_clock_sync) ESP_LOGI(TAG, "CLOCK SYNC is OFF for %s: the game keeps its own clock", filename);
@@ -9029,7 +9702,7 @@ static void clock_sync_toggle(void)
     char k[16]; snprintf(k, sizeof k, "ck%08lx", (unsigned long)rs_fnv((const uint8_t *)s_audio_file, strlen(s_audio_file)));
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
-        if (s_clock_sync) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, 0);   /* (the default is not stored) */
+        if (s_clock_sync != s_dmc_active) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, s_clock_sync ? 1 : 0);   /* (the default is not stored) */
         nvs_commit(nvs); nvs_close(nvs);
     }
     if (s_clock_sync) s_clk_resync = true;        /* (the emulator task puts the board time back) */
@@ -9040,9 +9713,12 @@ static void audio_mode_load(const char *filename)
     clock_sync_load(filename);                    /* (the CLOCK SYNC setting comes with every game start too) */
     snprintf(s_audio_file, sizeof s_audio_file, "%s", filename);
     char k[16]; audio_key(k, sizeof k, filename);
-    nvs_handle_t nvs; int32_t v = CL_AUDIO_ENHANCED;   /* ENHANCED is the default for every game (owner 2026-12-11) */
+    nvs_handle_t nvs;
+    /* ON/Meets exposes its original buzzer as PIEZO at index 0. */
+    const int32_t fallback = s_t18 ? CL_AUDIO_ORIGINAL : (mix_pet || s_dmc_active) ? AU_PIEZO : CL_AUDIO_ENHANCED;
+    int32_t v = fallback;
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, k, &v); nvs_close(nvs); }
-    s_audio_mode = v >= 0 && v <= AU_PIEZO ? (uint8_t)v : CL_AUDIO_ENHANCED;
+    s_audio_mode = v >= 0 && v <= AU_PIEZO ? (uint8_t)v : (uint8_t)fallback;
 }
 static void shell_load(const char *filename)
 {
@@ -9534,6 +10210,9 @@ static const char *rom_folder_of(const char *file)
     case M_PS:   return "PS";
     case M_4U:   return "4U";
     case M_4UP:  return "4UPLUS";
+    case M_MIX:  return "MIX";
+    case M_DMC:  return "DMC";
+    case M_PENC: return "PENC";
     case M_ON: case M_MEETS: case M_SOME: return "ON";
     default:     return NULL;
     }
@@ -9930,7 +10609,7 @@ static const char *audio_name(int m)              /* (2026-12-15, owner: same na
 }
 static void audio_pick(void)
 {
-    const int n = s_emu && !s_t18 && !s_cls ? AU_PIEZO + 1 : CL_AUDIO_COUNT;   /* (PIEZO: colour games; Meets/On ORIGINAL is it) */
+    const int n = (s_dmc_active || (s_emu && !s_t18 && !s_cls)) ? AU_PIEZO + 1 : CL_AUDIO_COUNT;   /* (PIEZO: colour games; Meets/On ORIGINAL is it) */
     const char *names[AU_PIEZO + 1];
     for (int i = 0; i <= AU_PIEZO; i++) names[i] = audio_name(i);
     int r = option_pick(IC_AUDIO " AUDIO", names, n, s_audio_mode < n ? s_audio_mode : CL_AUDIO_ENHANCED, audio_info);
@@ -9939,7 +10618,10 @@ static void audio_pick(void)
     char k[16]; audio_key(k, sizeof k, s_audio_file);
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
-        if (r == CL_AUDIO_ENHANCED) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, r);   /* (the default is not stored) */
+        /* Enhanced used to be the implicit default. Record explicit choices
+         * when PIEZO is the default so a switch back survives a restart. */
+        if (r == CL_AUDIO_ENHANCED && !s_t18 && !mix_pet && !s_dmc_active) nvs_erase_key(nvs, k);
+        else nvs_set_i32(nvs, k, r);
         nvs_commit(nvs); nvs_close(nvs);
     }
     ESP_LOGI(TAG, "AUDIO for %s: %s", s_audio_file, audio_name(r));
@@ -10381,6 +11063,7 @@ static void game_restart(void)
     s_emu_running = false;
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
     Emu *e = s_emu;
+    if (s_mix_audio) mix_now_shutdown();
     if (e->dev.nfc_pn512) tn4u_ble_end();
     Overlay ovl = e->ovl;
     uint32_t ovl_blk[4], pg_blk[4];
@@ -10559,6 +11242,10 @@ static uint32_t points_edit(uint32_t v0, uint32_t vmax)   /* returns the new val
 static void pts_job(void *a)                       /* emulator task: write the Gotchi Points */
 {
     uint32_t v = *(uint32_t *)a;
+    if (mix_pet) {
+        if (v<=65535 && mix_at_home(s_emu,mix_pet)) mix_write_param(s_emu,mix_pet,0x20,v,2);
+        return;
+    }
     if (s_t18) { t18g_param_wr(0x20, v, 2); return; }
     const CareInfo *c = care_find(s_emu);
     if (!c) return;
@@ -11579,6 +12266,41 @@ static void half_care_job(void *a)                 /* (dev) emulator task */
     ESP_LOGI(TAG, "Half care (dev): hunger %d -> %d, happiness %d -> %d", *h, *h / 2, *p, *p / 2);
     *h /= 2; *p /= 2;
 }
+/* Execute and verify both tools on the emulator task. The room can change
+ * between opening the editor and accepting a value. Use the addresses
+ * discovered from this ROM, never M!X offsets or guessed RAM addresses. */
+static bool t18_job_ok;
+static void t18_pet_job(void *arg)
+{
+    t18_job_ok = false;
+    if (!s_t18 || !t18g_param_addr() || !t18g_screen_on() || t18link_on() ||
+        t18g_ble_discoverable() || ezgrow_state()!=EG_IDLE || s_time_warp!=1) return;
+    const uint32_t hb = t18g_home_byte();
+    if (!hb || t18g_ram_rd(hb)!=1 || t18g_away()!=0) return;
+    const int stage = t18g_param_rd(0x52,1), flags = t18g_param_rd(0x16,1);
+    if (stage<1 || flags<0 || (flags & 0x10) || (t18g_param_rd(0x0C,1) & 0x80)) return;
+    const int sleep = t18g_sleep_state();
+    if (sleep < 0 || sleep >= 2) return;
+    if (arg) {
+        uint32_t value = (uint32_t)(uintptr_t)arg - 1u;
+        if (value > 65535u) return;
+        pts_job(&value);
+        t18_job_ok = t18g_param_rd(0x20,2)==(int)value;
+    } else {
+        full_care_t18(NULL);
+        t18_job_ok = t18g_param_rd(0x05,1)>=6 && t18g_param_rd(0x11,1)>=(stage>=4 ? 100 : 30);
+    }
+}
+static bool mix_job_ok;
+static void mix_job(void *a)
+{
+    mix_job_ok=false;
+    if (!mix_at_home(s_emu,mix_pet) || mix_now_busy() || ezgrow_state()!=EG_IDLE) return;
+    if (!a) { mix_job_ok=mix_care(s_emu,mix_pet); return; }
+    uint32_t v=(uint32_t)(uintptr_t)a-1u;
+    pts_job(&v);
+    mix_job_ok=eg_read(0x20,2)==(int)v;
+}
 static void full_care_job(void *a) { (void)a; const CareInfo *c = care_find(s_emu); if (c) full_care(c); }
 /* VIRTUAL DEKA (Rurounik R41, virtual_deka_r41.h; EZTOOLS): the Big Heart donation of the Deka Tamagotchi, done the way
  * the game itself stores it - 1000 Gotchi Points off and the game's own "has the Big Heart" flag on, only for exact
@@ -11775,8 +12497,9 @@ static bool pet_tools_menu(void)
             ESP_LOGI(TAG, "Classic EZCARE"); done = true;
         }
     }
-    const bool deka = virtual_deka_available();
-    if (s_t18 && eg_last_fail) {                   /* (Meets / On: the last EZGROW did not finish) */
+    const bool param_game = s_t18 || mix_pet;
+    const bool deka = !param_game && virtual_deka_available();
+    if (param_game && eg_last_fail) {                   /* (Meets / On: the last EZGROW did not finish) */
         const int f = eg_last_fail; eg_last_fail = 0;
         tool_msg(IC_TOOLS " EZGROW", f == 2 ? "YOUR PET IS READY TO EVOLVE. THE GAME WILL START IT AS SOON AS IT CAN, FOR EXAMPLE WHEN YOUR PET WAKES UP."
                                             : "LAST TIME YOUR PET DID NOT EVOLVE. ITS AGE WAS PUT BACK, SO NOTHING WAS LOST. PLEASE TRY AGAIN.", NULL);
@@ -11790,17 +12513,17 @@ static bool pet_tools_menu(void)
         const char *fc = done ? IC_HEART " EZCARE: DONE" : IC_HEART " EZCARE";
         const char *items[6] = { gp, fc }; int n = 2, grow_idx = -1, deka_idx = -1, half_idx = -1;
         ColorGrowInfo info = { .stage = -1 };
-        const bool cg_read_ok = !s_t18 && emu_call(color_grow_read_job, NULL);
+        const bool cg_read_ok = !param_game && emu_call(color_grow_read_job, NULL);
         if (cg_read_ok) info = cg_info;
         const R18GrowProfile *cg = info.p;
-        const int stage = s_t18 ? t18g_param_rd(0x52, 1) : info.stage;
+        const int stage = param_game ? eg_read(0x52, 1) : info.stage;
         static const char *const next[] = { "", "CHILD", "TEEN", "ADULT" };
-        const char *grow_next = s_t18 ? (stage >= 1 && stage <= 3 && ezgrow_state() == EG_IDLE ? next[stage] : NULL)
+        const char *grow_next = param_game ? (stage >= 1 && stage <= 3 && ezgrow_state() == EG_IDLE ? next[stage] : NULL)
                                       : (info.code_ok && color_grow_state() == CG_IDLE ? color_grow_next(cg, stage) : NULL);
         char eg[32];
         if (grow_next) snprintf(eg, sizeof eg, IC_HEART " EZGROW: %s", grow_next);
         else snprintf(eg, sizeof eg, IC_HEART " EZGROW");
-        if (grow_next || (cg && info.code_ok) || s_t18) { grow_idx = n; items[n++] = eg; }
+        if (grow_next || (cg && info.code_ok) || param_game) { grow_idx = n; items[n++] = eg; }
         if (deka) { deka_idx = n; items[n++] = IC_HEART " VIRTUAL DEKA"; }
 #if TL_RAMDUMP == 3
         /* snapshot builds only (owner 2026-11-25): halve hunger and happiness, so status screens at other levels can
@@ -11813,8 +12536,8 @@ static bool pet_tools_menu(void)
         sel = r;
         if (r == grow_idx) {
             if (!grow_next) {
-                const char *why = !cg_read_ok && !s_t18 ? "THE GAME WAS BUSY. PLEASE TRY AGAIN." :
-                    (s_t18 ? ezgrow_state() != EG_IDLE : color_grow_state() != CG_IDLE) ? "AN EVOLUTION IS ALREADY ON ITS WAY. WAIT FOR IT TO FINISH." :
+                const char *why = !cg_read_ok && !param_game ? "THE GAME WAS BUSY. PLEASE TRY AGAIN." :
+                    (param_game ? ezgrow_state() != EG_IDLE : color_grow_state() != CG_IDLE) ? "AN EVOLUTION IS ALREADY ON ITS WAY. WAIT FOR IT TO FINISH." :
                     "YOUR PET IS ALREADY FULLY GROWN.";
                 tool_msg(IC_TOOLS " EZGROW", why, NULL);
                 continue;
@@ -11822,10 +12545,10 @@ static bool pet_tools_menu(void)
             char yes[24]; snprintf(yes, sizeof yes, "GROW TO %s", grow_next);
             const char *const ask[] = { yes, "CANCEL" };
             if (run_list(IC_TOOLS " EZGROW", ask, 2, 1) == 0) {
-                if (s_t18 ? (emu_call(ezgrow_arm_job, (void *)(uintptr_t)stage) && ezgrow_state() == EG_ARMED)
+                if (param_game ? (emu_call(ezgrow_arm_job, (void *)(uintptr_t)stage) && ezgrow_state() == EG_ARMED)
                           : (emu_call(color_grow_arm_job, (void *)(uintptr_t)stage) && color_grow_state() == CG_ARMED))
                     return true;                   /* close the quick menu: the game evolves the pet itself */
-                tool_msg(IC_TOOLS " EZGROW", !s_t18 || ezgrow_why == 2
+                tool_msg(IC_TOOLS " EZGROW", !param_game || ezgrow_why == 2
                     ? "CLOSE THE QUICK MENU, GO TO THE HOME SCREEN WITH YOUR PET AWAKE AND NO MENU OPEN, THEN TRY AGAIN. GAME SPEED MUST BE X1."
                     : ezgrow_why == 5 ? "YOUR PET IS ASLEEP. EZGROW WORKS WHEN IT IS AWAKE."
                     : ezgrow_why == 6 ? "YOUR PET IS ALREADY READY TO EVOLVE. THE GAME WILL START IT AS SOON AS IT CAN, FOR EXAMPLE WHEN YOUR PET WAKES UP."
@@ -11837,10 +12560,24 @@ static bool pet_tools_menu(void)
         if (r == deka_idx) { if (virtual_deka_menu()) return true; continue; }
         if (r == 0) {
             uint32_t nv = points_edit(pn.pts, pn.ptsmax);
-            if (nv != pn.pts) emu_call(pts_job, &nv);
+            if (nv!=pn.pts && s_t18) {
+                if (!emu_call(t18_pet_job,(void *)(uintptr_t)(nv+1u)) || !t18_job_ok)
+                    tool_msg(IC_TOOLS " EZGOTCHI", "TRY AWAKE AT HOME AT X1, OUTSIDE CONNECTIONS AND EVOLUTION.",NULL);
+            } else if (nv!=pn.pts && mix_pet) {
+                if (!emu_call(mix_job,(void *)(uintptr_t)(nv+1u)) || !mix_job_ok)
+                    tool_msg(IC_TOOLS " EZGOTCHI", "TRY AT HOME WITH NO CONNECTION OR EVOLUTION IN PROGRESS.",NULL);
+            } else if (nv != pn.pts) emu_call(pts_job, &nv);
             done = false;
         }
-        else if (r == 1) { emu_call(s_t18 ? full_care_t18 : full_care_job, NULL); done = true; }
+        else if (r == 1 && mix_pet) {
+            done=emu_call(mix_job,NULL) && mix_job_ok;
+            if (!done) tool_msg(IC_TOOLS " EZCARE", "TRY AT HOME WITH NO CONNECTION OR EVOLUTION IN PROGRESS.",NULL);
+        }
+        else if (r == 1 && s_t18) {
+            done=emu_call(t18_pet_job,NULL) && t18_job_ok;
+            if (!done) tool_msg(IC_TOOLS " EZCARE", "TRY AWAKE AT HOME AT X1, OUTSIDE CONNECTIONS AND EVOLUTION.",NULL);
+        }
+        else if (r == 1) { emu_call(full_care_job, NULL); done = true; }
         else if (r == half_idx) { emu_call(half_care_job, NULL); done = false; }
     }
 }
@@ -11881,7 +12618,10 @@ static void shot_grab(void)                        /* call while nothing is pres
 static bool shot_save(char *name, size_t n)
 {
     if (!s_shot_ok) return false;
-    enum { SC = 4, W = GRAM_W * SC, H = GRAM_H * SC, ROW = W * 3 };
+    enum { SC = 4 };
+    const int W = (s_dmc_active ? DMC_WIDTH : GRAM_W) * SC;
+    const int H = (s_dmc_active ? DMC_HEIGHT : GRAM_H) * SC;
+    const size_t ROW = (size_t)W * 3;
     mkdir("/sdcard/screenshots", 0777);
     char base[64];
     snprintf(base, sizeof base, "%s", s_game_file);
@@ -11904,8 +12644,8 @@ static bool shot_save(char *name, size_t n)
         h[26] = 1; h[28] = 24; PUT32(34, (uint32_t)ROW * H); PUT32(38, 2835); PUT32(42, 2835);   /* 72 dpi */
         #undef PUT32
         ok = fwrite(h, 1, 54, f) == 54;
-        for (int y = GRAM_H - 1; ok && y >= 0; y--) {   /* BMP rows go bottom-up */
-            for (int x = 0; x < GRAM_W; x++) {
+        for (int y = H / SC - 1; ok && y >= 0; y--) {   /* BMP rows go bottom-up */
+            for (int x = 0; x < W / SC; x++) {
                 uint16_t c = s_shot[y][x];
                 if (s_shot_bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
                 if (s_shot_inv) c = (uint16_t)~c;
@@ -12210,7 +12950,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         if (s_cls) {
             if (s_cls_off_min) snprintf(v, sizeof v, "%d MIN", s_cls_off_min); else snprintf(v, sizeof v, "NEVER");
             list_item(fm, sizeof fm, IC_LATER " SCREEN OFF", v);
-        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", s_fast_menus ? "ON" : "OFF");
+        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", (s_mix_audio?mix_fast:s_fast_menus) ? "ON" : "OFF");
         list_item(bl, sizeof bl, IC_HEART " BUMP LIMIT", s_bump_free ? "OFF" : "ON");
         list_item(ck, sizeof ck, IC_CLOCK " CLOCK SYNC", s_clock_sync ? "ON" : "OFF");
         char bp[24];
@@ -12221,7 +12961,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         items[n] = au; ids[n++] = G_AUDIO;
         items[n] = gs; ids[n++] = G_SPEED;
         items[n] = ck; ids[n++] = G_CLOCK;
-        if (s_t18 || s_cls) { items[n] = fm; ids[n++] = G_FAST; }   /* (FAST MENUS: Meets/On only) */
+        if (s_t18 || s_cls || s_mix_audio) { items[n] = fm; ids[n++] = G_FAST; }
         if (s_cls && cls_friends_link()) { items[n] = bl; ids[n++] = G_BUMP; }
         int r = run_list(IC_EXTRAS " GAME", items, n, sel);
         if (r < 0) return false;
@@ -13181,7 +13921,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "RUROUNIK R45");
+        snprintf(vv, sizeof vv, "R26 DIGINOW2");
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -13485,7 +14225,7 @@ static void about_screen(void)
     char title[32];
     snprintf(title, sizeof title, IC_ABOUT " RUROUNIK R45");
     static const char *const P1[] = { "RUROUNIK R45 AMOLED", "BASED ON TAMANEST 1.12.0", "BY WAVIEGOTCHI", "FREE SOFTWARE - GPL-3.0",
-                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R12", "SOURCE CODE ON GITHUB", "NOT AN OFFICIAL BUILD" };
+                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R12", "R26 DIGINOW2 MOD", "NOT AN OFFICIAL BUILD" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
@@ -13495,7 +14235,9 @@ static void about_screen(void)
                                       "POKEMON MINI: POKEMINI", "BY JUSTBURN" };   /* (2026-12-13: PokeMini added) */
     static const char *const P5[] = { "SPECIAL THANKS TO", "RUROUNIK", "", "FOR THE CLASSIC TOYS,", "THE MYMEETS BLUETOOTH",
                                       "DESIGN, THE LCD 1.54", "PORT AND MANY MEETS/ON", "SPEED-UP IDEAS" };
-    enum { NPG = 5 };
+    static const char *const P6[] = { "DIGIMON COLOR CORE", "MAME AND FAKONOV", "UNSP CPU BY", "S. BOESSENKOOL",
+                                      "R. HOLTZ, D. HAYWOOD", "R26 DIGINOW2 SOURCE", "COMPONENTS/DMC" };
+    enum { NPG = 6 };
     int pg = 0;
     while (1) {
         vlcd_clear(0);
@@ -13507,11 +14249,11 @@ static void about_screen(void)
             for (int r = 0; r < n; r++)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (UINT64_C(1) << (n - 1 - c))) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
-            vlcd_text_small_center(y0 + w + 10, "SCAN FOR SOURCE CODE", 2);
+            vlcd_text_small_center(y0 + w + 10, "R12 BASE SOURCE CODE", 2);
         } else {
-            const char *const *const PAGES[] = { P1, NULL, P3, P4, P5 };
+            const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
-                               (int)(sizeof P4 / sizeof P4[0]), (int)(sizeof P5 / sizeof P5[0]) };
+                               (int)(sizeof P4 / sizeof P4[0]), (int)(sizeof P5 / sizeof P5[0]), (int)(sizeof P6 / sizeof P6[0]) };
             const char *const *L = PAGES[pg];
             int n = NL[pg];
             int sp = n > 8 ? 8 : 9;                    /* 9 lines (page 1 with the author) sit 8 px apart */
@@ -13666,6 +14408,8 @@ static void settings_menu(void)
         else if (r == 7) update_menu();
     }
 }
+
+#include "dmc_session.inc"
 
 static void ui_task(void *arg)
 {
@@ -13836,7 +14580,7 @@ static void ui_task(void *arg)
                 for (int j = 0; j < s_rom_count; j++)
                     if (rom_base(s_rom_file[j]) == b) {
                         snprintf(stwo[sn], sizeof stwo[sn], "%s\n%s", s_rom_name[j], s_rom_sub[j]);
-                        si[sn] = stwo[sn]; sy[sn] = rom_year(s_rom_file[j]); sp[sn] = rpic[j]; sk[sn++] = j;
+                        si[sn] = stwo[sn]; sy[sn] = (b == M_DMC || b == M_PENC) ? "" : rom_year(s_rom_file[j]); sp[sn] = rpic[j]; sk[sn++] = j;
                     }
                 if (sub_sel >= sn) sub_sel = 0;
                 s_list_right = sy; s_list_pics = sp; s_list_rows = 5;
@@ -13874,6 +14618,7 @@ static void blk_pc_hook(uint32_t pc)
 static int s_bench_psram, s_bench_dump;
 static void bench_rom(int idx, int hle_mode)
 {
+    if (rom_info(s_rom_file[idx])->family == 4) return;
     char path[160];
     rom_path(path, sizeof path, s_rom_file[idx]);
     rom_display_name(s_rom_file[idx], s_loading_name, sizeof s_loading_name);

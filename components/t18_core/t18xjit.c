@@ -563,7 +563,7 @@ static uint32_t xj_leaf(arm7_t *c, xj_ctx *x)
 {
     uint32_t *R = c->r, pc = x->svipc;
     int32_t left = x->left - (int32_t)(x->cyc + x->svi);
-    uint32_t len = pc == t18_lf_gb ? 0x2Eu : 0x46u;
+    uint32_t len = pc == t18_lf_gb ? 0x2Eu + 2u * lf_gb_shift : 0x46u;
     if (!pc || (pc != t18_lf_gb && pc != t18_lf_c4) || !(R[14] & 1u)) { t18_xj_lfail[0]++; return 1u; }
     if (xj_stops[0] - pc < len || xj_stops[1] - pc < len || xj_stops[2] - pc < len) { t18_xj_lfail[1]++; return 1u; }
     uint32_t sp = R[13], so = sp - 8u - 0xF8000000u, cyc, fnz = x->fnz, fc = x->fc, fv = x->fv;
@@ -577,7 +577,7 @@ static uint32_t xj_leaf(arm7_t *c, xj_ctx *x)
             if (!m) return 1u;
             uint32_t v = (uint32_t)*m >> (nn & 7u);
             R[3] = v; R[2] = nn & 7u; R[0] = v & 1u; R[12] = t18_lf_gb_off;
-            fnz = R[0]; fc = 0; fv = 0; cyc = 39;
+            fnz = R[0]; fc = 0; fv = 0; cyc = 39u - lf_gb_shift;
         } else {
             if (left < 19) return 1u;
             R[2] = nn; R[0] = 0; XL_SUB(nn, 0x1Du); cyc = 19;
@@ -596,6 +596,7 @@ static uint32_t xj_leaf(arm7_t *c, xj_ctx *x)
             if (i < 3) { R[2] = *ff[i]; R[3] = i; XL_SUB(*dd[i], *ff[i]); fnz = 1; R[0] = 1; cyc = 48u + 18u * i; }
             else { R[2] = *ff[2]; R[3] = 3; fnz = 0; fc = 1; fv = 0; R[0] = 0; cyc = 82; }
         }
+        cyc -= lf_c4_shift;
     }
 #undef XL_SUB
     st32(t18_sram + so, R[4]); st32(t18_sram + so + 4u, R[14]);
@@ -803,6 +804,9 @@ static uint32_t xj_need_t(const uint8_t *k, uint32_t a, uint32_t pc, uint32_t ni
         uint32_t b = a + 2 * i;
         if ((b >> 16) != (pc >> 16) || ni + i >= XJ_MAXI || xj_stop_in(b, 2, 1) || xj_isio(b)) return need | left;
         uint32_t op = (uint32_t)k[b & 0xFFFFu] | (uint32_t)k[(b & 0xFFFFu) + 1] << 8;
+#ifdef T18_LINK
+        if (t18_gift_interpret(b, op)) return need | left;
+#endif
         uint8_t W, R; xj_tclass(op, &W, &R);
         need |= R & left; left &= ~(uint32_t)W;
         if (R == 7) return need | left;
@@ -841,6 +845,15 @@ static int xj_translate1(uint32_t pc, xj_ent *ent)
             if (sx < 0) return 0;
             if (sx) break; }
         uint32_t op = (uint32_t)k[a & 0xFFFFu] | (uint32_t)k[(a & 0xFFFFu) + 1] << 8;
+#ifdef T18_LINK
+        /* The phone/peer state and guest buffer can change after compilation.
+         * Leave the edition and farewell reads to the interpreter. */
+        if (t18_gift_interpret(a, op)) {
+            if (!ni) return 0;
+            end = 2;
+            break;
+        }
+#endif
         uint32_t p2 = a + 2, n = 0, mx = 0;
         if (ni && xj_isio(a)) break;                       /* a device access (seen before): the interpreter does it */
         { uint8_t W, R; xj_tclass(op, &W, &R); xj_fl = W ? xj_need_t(k, a, pc, ni, W) : 0; }

@@ -60,16 +60,19 @@ static void rest(unsigned n){step(n,0,0);}
 static void key(int a,int b){step(100,a,b);rest(500);}
 static void both(int k,int n){while(n--)key(k,k);}
 int main(int argc,char **argv){
-    if(argc!=3)return 2;
+    if(argc!=3&&argc!=4)return 2;
     protect=strcmp(argv[2],"on")==0;
     FILE*f=fopen(argv[1],"rb");assert(f);
     assert(fread(flash[0],1,TG18_FLASH_SIZE,f)==TG18_FLASH_SIZE);fclose(f);
-    memcpy(flash[1],flash[0],TG18_FLASH_SIZE);
+    if(argc==4){
+        f=fopen(argv[3],"rb");assert(f);
+        assert(fread(flash[1],1,TG18_FLASH_SIZE,f)==TG18_FLASH_SIZE);fclose(f);
+    }else memcpy(flash[1],flash[0],TG18_FLASH_SIZE);
     for(int i=0;i<2;i++){
         selectdev(i);t[i]=calloc(1,tg18_struct_size());assert(t[i]);
         tg18_init(t[i],flash[i],TG18_FLASH_SIZE);tg18_set_cpu_k(t[i],4);
     }
-    /* Input timing is specific to the tested Fantasy English image. */
+    /* Input timing is specific to Fantasy English and Wonder Garden. */
     rest(14000);both(2,1);both(1,10);both(2,4);rest(1500);
     key(0,1);both(2,2);rest(1000);key(0,1);both(2,9);rest(4000);
     both(2,18);rest(5000);both(2,6);rest(104000);both(2,1);rest(3000);

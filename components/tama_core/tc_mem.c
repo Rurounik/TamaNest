@@ -344,6 +344,7 @@ uint8_t mem_read8(Emu *e, uint32_t a)
         if (e->flash_busy || e->flash_autoselect) { tc_side_ops++; return flash_read8(e, a); }
         return *rom_ptr(e, a - dev->rom_base);
     }
+    if (a - 0x8000u < 0x8000u && tc_is_mix(e)) return tc_mix_ram(e)[a - 0x8000u];
     if (a - dev->a0ram_base < dev->a0ram_size)  return e->a0ram[a - dev->a0ram_base];
     if (a - dev->io_base < dev->io_size) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(a)) { tc_side_ops++; tc_side_last = a; } return periph_read8(e, a); }
     if (a - dev->ivram_base < dev->ivram_size)  return e->ivram[a - dev->ivram_base];
@@ -355,6 +356,7 @@ void mem_write8(Emu *e, uint32_t a, uint8_t v)
 {
     DEV;
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
+    if (a - 0x8000u < 0x8000u && tc_is_mix(e)) { tc_mix_ram(e)[a - 0x8000u] = v; return; }
     if (a - dev->a0ram_base < dev->a0ram_size) { e->a0ram[a - dev->a0ram_base] = v; return; }
     if (a == dev->lcd_cmd_addr)  { e->lcd_writes++; lcd_cmd(e, v);  return; }
     if (a == dev->lcd_data_addr) { e->lcd_writes++; lcd_data(e, v); return; }
@@ -455,6 +457,7 @@ void tc_fetch_window(Emu *e, uint32_t pc)
             e->fw_ptr = p; e->fw_lo = pc & ~0x1FFFu; e->fw_len = 0x2000u; return;
         }
         e->fw_ptr = b; e->fw_lo = pc & ~0xFFFFu; e->fw_len = 0x10000u; return; }
+    if (pc - 0x8000u < 0x8000u && tc_is_mix(e)) { e->fw_ptr = tc_mix_ram(e); e->fw_lo = 0x8000u; e->fw_len = 0x8000u; return; }
     if (pc - dev->a0ram_base < dev->a0ram_size) { e->fw_ptr = e->a0ram; e->fw_lo = dev->a0ram_base; e->fw_len = dev->a0ram_size; return; }
     if (pc - dev->ivram_base < dev->ivram_size) { e->fw_ptr = e->ivram; e->fw_lo = dev->ivram_base; e->fw_len = dev->ivram_size; return; }
     if (pc - dev->dstram_base < dev->dstram_size) { e->fw_ptr = e->dstram; e->fw_lo = dev->dstram_base; e->fw_len = dev->dstram_size; return; }

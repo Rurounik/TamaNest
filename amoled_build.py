@@ -10,6 +10,7 @@ APP_SLOT_SIZE=0x300000
 CONFIG_SCHEMA=4
 DESCRIPTOR_OBJECT=Path("esp-idf/esp_app_format/CMakeFiles/__idf_esp_app_format.dir/esp_app_desc.c.obj")
 DESC_FLAGS=("CONFIG_APP_PROJECT_VER_FROM_CONFIG","CONFIG_APP_EXCLUDE_PROJECT_VER_VAR","CONFIG_APP_EXCLUDE_PROJECT_NAME_VAR")
+DMC_UNITS=('dmc.cpp','gpce4.cpp','st7735.cpp','isa/unsp_amalgam.cpp')
 REQUIRED=('vintage_v3cpu.c','vintage_uracpu.c','vintage_t7.c','vintage_t7_cpu.c',
           'vintage_t7_memory.c','vintage_t7_eeprom.c','vintage_t7_sound.c',
           'vintage_figure_data.c','vintage_tn_t7_port.c','vintage_mini191x.c',
@@ -125,19 +126,24 @@ def verify_provider():
               'Retired Wavie Classic engine registered')
     ours=[p for p in paths if '/main/our_classics/' in p]
     m=(BUILD/(PROJECT+'.map')).read_text(encoding='utf-8',errors='replace')
+    for name in DMC_UNITS:
+        u.require(any(p.endswith('/components/dmc/'+name) for p in paths),
+                  'Missing Digimon Color source: '+name)
+        u.require(Path(name).name+'.obj' in m, 'Missing linked Digimon Color object: '+name)
     for name in REQUIRED:
         u.require(sum(p.endswith('/'+name.lower()) for p in ours)==1,
                   'Missing/duplicate Classics compile unit: '+name)
         u.require(name+'.obj' in m,'Missing linked Classic object: '+name)
     u.require('libmain.a(classic_game.c.obj)' not in m and 'libmain.a(friends_link.c.obj)' not in m,
               'Retired provider linked')
-    for name in ('t18_game.c','t18_ble.c','t18_nest_link.c','nest_bt_budget.c','tn4u_ble.c','jpg_thumb.c'):
+    for name in ('t18_game.c','t18_ble.c','t18_nest_link.c','mix_now.c','mix_air.c','tn4u_ble.c','jpg_thumb.c'):
         u.require(any(p.endswith('/'+name) for p in paths),'Missing original shared/Color unit: '+name)
-    u.require('t18_nest_link.c.obj' in m,'Native BLE IR bridge missing from linker map')
-    u.require('nest_bt_budget.c.obj' in m and '__wrap_esp_bt_controller_init' in m,
-              'R06 peer-only controller budget wrapper missing from linker map')
-    u.require('--wrap=esp_bt_controller_init' in (BUILD/'build.ninja').read_text(encoding='utf-8',errors='replace'),
-              'R06 controller initializer not wrapped by linker')
+    for obj in ('t18_nest_link.c','mix_now.c','mix_air.c','t18_ble.c'):
+        u.require(obj+'.obj' in m, 'Missing ESP-NOW / App object: '+obj)
+    u.require('nest_bt_budget.c.obj' not in m and '__wrap_esp_bt_controller_init' not in m,
+              'Obsolete Nest BLE controller wrapper linked')
+    u.require('--wrap=esp_bt_controller_init' not in (BUILD/'build.ninja').read_text(encoding='utf-8',errors='replace'),
+              'Obsolete BLE controller override in cached build')
     for board in ('esp32_s3_touch_amoled_2_16.c',):
         u.require(any(p.endswith('/'+board) for p in paths),'AMOLED BSP not compiled')
     u.require(not any(p.endswith('/esp32_s3_touch_lcd_1_54.c') for p in paths),'Wrong board compiled')

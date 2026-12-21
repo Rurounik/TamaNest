@@ -1,0 +1,38 @@
+Rurounik R45 AMOLED 2.16 • 1.12.0-r45a22
+Resultados em Linux com GCC e imagens locais fornecidas pelo proprietário
+
+M!X entre dois Nests
+
+Foram simuladas duas instâncias da ROM com estado independente, com as filas e a ponte BLE do projeto. O teste substitui o controlador, o rádio e as tarefas do ESP32. Ele compara cada byte entregue com a transmissão real do outro jogo, verifica volumes mínimos de dados e exige encerramento das duas portas, sem perda de escrita ou filas GATT alocadas. O teste não avalia o resultado visual de todas as cenas.
+
+A investigação reproduziu duas falhas anteriores. Na Melody, confirmar nos dois lados juntos interrompeu a troca em 1.575 bytes recebidos pelo primeiro jogo. Na 20th Anniversary, com um único B e atendimento a cada 30 ms, ele recebeu só 805 bytes. O teste com atendimento a cada 20 ms completou a troca.
+
+R22 • 57 trocas completas no simulador
+
+• 24 da mesma edição. Nas seis edições 20th Anniversary, Dream, Gift, Melody, Sanrio e Spacy, passaram Playdate, Item Trade e Propose. Passaram também cinco Fortune e o convite da Gift.
+• 12 Playdates na 20th Anniversary com início da descoberta atrasado artificialmente, lotes a cada 10, 30, 50 ou 80 ms e B no primeiro, no segundo ou nos dois.
+• 6 Playdates na 20th Anniversary com serviço a cada 2 ms, B simultâneo e entrega com confirmação assíncrona depois de 8, 15, 23, 30, 45 ou 60 ms.
+• 15 Playdates entre edições diferentes, um por combinação das seis imagens, com confirmação simultânea e atendimento a cada 30 ms.
+
+Também passaram dois cancelamentos durante a descoberta, com B pendente, C e reabertura. O teste separado da tarefa de início verificou reserva de memória, repetição em caso de erro, falha de criação e liberação. O teste de memória não mede a quantidade de RAM disponível na placa.
+
+Áudio do M!X
+
+As seis edições percorreram o menu e confirmaram com B na tela dos corações. O teste injeta o botão na entrada da ROM. O tempo para descobrir o par e decidir quem inicia a troca fica fora dessa medição.
+
+• Quatro notas e quatro pausas. Cerca de 94 ms de notas ativas, com duração observada de 120 ms do primeiro ao último bloco de áudio que continha o toque, em blocos de 8 ms.
+• Com a produção da ROM suspensa artificialmente por 800 ms durante o toque, a duração permaneceu em 120 ms nas seis edições. O checksum das amostras na janela de 220 ms foi igual ao da execução sem suspensão em cada edição. Nenhuma amostra audível durante a parte silenciosa da suspensão.
+• O percurso normal anterior de 114 s permaneceu sem saturação, esgotamento de áudio, estouro de fila ou pulsos espúrios menores que 1 ms. EZGOTCHI, EZCARE e as três etapas de EZGROW passaram nos seis perfis.
+
+Wonder Garden
+
+• 288 grupos no painel simulado. Uma imagem sintética e oito primeiros quadros reais, em quatro tamanhos, quatro configurações de filtro e com um ou dois buffers internos. Abertura sem save e com três estados salvos, com FAST MENUS ligado e desligado.
+• A comparação de todos os pixels da página grande preparada ocorre antes de aceitar a primeira faixa. Também foram exercitados retângulos deslocados, mudanças no produtor durante o envio, reserva insuficiente, falha de alocação, repouso, retorno, empréstimo de memória ao Bluetooth e recuperação de erros de envio.
+• Os 60 toques de B chegaram ao destino sem mudanças intermediárias detectadas pelo teste. Tempo de jogo até o quadro pronto de 62 a 76 ms, mediana de 71 ms. A mediana da R21 já era 71 ms. A mudança da R22 atua depois dessa medição, na preparação para o painel. A comparação com a R19 encontrou os mesmos três quadros finais.
+• Fantasy Meets e Wonder Garden passaram nos percursos de menus, alimentação, áudio e evolução. Os quatro pares de ON/Meets testados reabriram e cancelaram a sessão após a troca.
+
+Verificações adicionais
+
+35 testes de integração, configuração da placa, metadados e atualização rápida. A sintaxe do núcleo T18 com opções ESP foi verificada com cabeçalhos de teste. Os testes de painel, toque com pausa na 20th Anniversary e quatro atividades na mesma edição também rodaram com AddressSanitizer e UndefinedBehaviorSanitizer. A verificação de vazamentos do LeakSanitizer foi desativada porque o ambiente de execução impede seu funcionamento.
+
+Os comandos de reprodução estão no README. Os arquivos de ROM, saves e capturas são privados e não integram os pacotes. A compilação final ESP-IDF para Xtensa, a instalação OTA e a avaliação do painel, do rádio e do alto-falante físicos permanecem pendentes. A validação de pares M!X com ON/Meets está fora desses 57 testes.

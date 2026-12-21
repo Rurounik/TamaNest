@@ -18,6 +18,14 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem);
 void t18g_close(void);
 void t18g_reset(void);                    /* RESTART ROM: the toy's reset, its flash (save) is kept */
 
+/* Picture cost, in sixteenths. Native timing stays at 16. */
+#define T18G_MENU_Q 1u
+#define T18G_ROOM_Q 8u
+/* True only for the verified ON Wonder Garden cartridge. */
+bool t18g_wonder(void);
+bool t18g_wg_presented(void);
+void t18g_wg_input(bool playing,int before,int mask);
+bool t18g_wg_score(uint32_t first_hz,uint16_t out[4]);
 /* run: us of guest time with the buttons in mask (A 1, B 2, C 4) */
 void t18g_run_us(uint32_t us, int mask);
 uint64_t t18g_cycles(void);               /* master ticks so far */
@@ -26,6 +34,9 @@ uint32_t t18g_tone_hz(void);              /* buzzer frequency now, 0 = silent */
 bool t18g_screen_on(void);                /* the game's screen is lit (off = the pet sleeps / power saving) */
 /* the latest finished picture (RGB565, 128x128) into dst; true if there was a new one since the last call */
 bool t18g_take_picture(uint16_t *dst);
+/* Emulator task only. Consume one finished picture. The view expires at
+ * the next game operation. repeat is true only for a known heartbeat. */
+const uint16_t *t18g_take_view(bool *repeat);
 
 /* the game's CPU at 4/k of its clock (k 4 = full speed .. 16 = a quarter); timers, clock and sound stay on time.
  * Busy scenes poll a lot between pictures: a slower CPU mostly shortens that polling (Paramix's CPU_ADAPT). */

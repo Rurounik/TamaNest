@@ -4,3 +4,6 @@
 #define MALLOC_CAP_8BIT 2
 void *heap_caps_malloc(size_t,unsigned);
 void heap_caps_free(void*);
+#define MALLOC_CAP_INTERNAL 4
+size_t heap_caps_get_free_size(unsigned);
+size_t heap_caps_get_largest_free_block(unsigned);

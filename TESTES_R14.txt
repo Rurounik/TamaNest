@@ -1,0 +1,60 @@
+TamaNest R45 AMOLED 2.16 / 1.12.0-r45a14 / M!X
+Linux + GCC. Código do núcleo compilado no computador. Sem build ESP-IDF ou teste físico.
+MIX_VERIFY=1 python3 tests/mix_local.py /caminho/para/MIX/*.bin
+
+Em cada edição, a primeira passagem usa o desenho acelerado. A segunda executa as instruções originais e também calcula cada pixel elegível em C para comparação. A sequência inclui inicialização, ajustes, ovo, espera de 68 s emulados, menu, alimentação e duas restaurações em memória. O teste injeta o bit BGR da R13 em cada estado antes de restaurar. O teste de save compara PC, tela, RAM superior e todos os 8 MiB da flash virtual. O microSD real não foi usado.
+
+Cada linha CHECK inclui hashes da tela do ovo e do menu, quantidade de janelas LCD, hash acumulado da imagem ao encerrar cada janela e hash da sequência de frequências. As seis duplas coincidiram. Capturas feitas durante o envio de uma janela podem divergir em um mesmo milissegundo. Os hashes de áudio não medem tempo nem saída do alto-falante.
+
+9.190.200 resultados de pixel verificados, zero divergências. Foram registradas 7633 diferenças na contagem de ciclos, que pode incluir interrupções durante a execução interpretada. Não há garantia de sincronismo ciclo a ciclo. Efeitos sem aceleração usam o interpretador nas duas passagens.
+
+PASS bank boundary, eight flash sectors, paged snapshot, RTC leap day and A/B/C
+CHECK 60d1269a 5c7b8d7d 252 aa06be6d 754193ac
+Native 1542401  verified 0  different 0  cycle deviations 0  fallback 48547  tone changes 994
+PASS M!X 20TH ANNIV.   02119334  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 60d1269a 5c7b8d7d 252 aa06be6d 754193ac
+Native 0  verified 1531700  different 0  cycle deviations 1288  fallback 48547  tone changes 994
+PASS M!X 20TH ANNIV.   02119334  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 3695d8c5 c6a205b7 252 7d6707ba 754193ac
+Native 1542394  verified 0  different 0  cycle deviations 0  fallback 48547  tone changes 994
+PASS M!X DREAM         0211c794  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 3695d8c5 c6a205b7 252 7d6707ba 754193ac
+Native 0  verified 1531700  different 0  cycle deviations 1258  fallback 48547  tone changes 994
+PASS M!X DREAM         0211c794  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 60d1269a 5c7b8d7d 252 aa06be6d 754193ac
+Native 1542401  verified 0  different 0  cycle deviations 0  fallback 48547  tone changes 994
+PASS M!X GIFT          02131190  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 60d1269a 5c7b8d7d 252 aa06be6d 754193ac
+Native 0  verified 1531700  different 0  cycle deviations 1290  fallback 48547  tone changes 994
+PASS M!X GIFT          02131190  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 3695d8c5 c6a205b7 252 8bf1bf9a 754193ac
+Native 1542401  verified 0  different 0  cycle deviations 0  fallback 48547  tone changes 994
+PASS M!X MELODY        02112d94  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 3695d8c5 c6a205b7 252 8bf1bf9a 754193ac
+Native 0  verified 1531700  different 0  cycle deviations 1266  fallback 48547  tone changes 994
+PASS M!X MELODY        02112d94  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 83fe44f5 b7174a0e 252 22508e89 754193ac
+Native 1542411  verified 0  different 0  cycle deviations 0  fallback 48547  tone changes 994
+PASS M!X SANRIO        0211d2d8  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 83fe44f5 b7174a0e 252 22508e89 754193ac
+Native 0  verified 1531700  different 0  cycle deviations 1265  fallback 48547  tone changes 994
+PASS M!X SANRIO        0211d2d8  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 3695d8c5 c6a205b7 252 8bf1bf9a 754193ac
+Native 1542401  verified 0  different 0  cycle deviations 0  fallback 48547  tone changes 994
+PASS M!X SPACY         02112d78  LCD writes 4743599  lost writes 0  two snapshot restores
+CHECK 3695d8c5 c6a205b7 252 8bf1bf9a 754193ac
+Native 0  verified 1531700  different 0  cycle deviations 1266  fallback 48547  tone changes 994
+PASS M!X SPACY         02112d78  LCD writes 4743599  lost writes 0  two snapshot restores
+
+Spacy com instrumentação separada, 105,55 s emulados até a mamadeira
+Despachos do interpretador sem aceleração 520.309.749
+Despachos do interpretador com aceleração 55.168.376
+Redução de 89,4% na contagem de despachos. O custo do código nativo não entra nessa métrica. Ela não mede ganho de velocidade no ESP32-S3. As duas imagens da mamadeira tiveram zero pixels diferentes.
+
+Spacy com AddressSanitizer e UndefinedBehaviorSanitizer, sem erro detectado no teste de núcleo.
+
+Regressões no computador, 35 aprovadas
+tests/test_nest_ir.py 11
+tests/test_amoled_port.py 5
+tests/test_build_metadata.py 10
+test_update_fast.py 9

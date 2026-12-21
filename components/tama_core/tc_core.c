@@ -1,5 +1,10 @@
 #include "tc.h"
 
+/* Valid only for the code in this instance's work RAM. */
+static const Emu *mix_owner;
+static uint32_t mix_layer_count;
+static bool mix_wrap_ok;
+
 TC_INIT void tc_profile_idl(DeviceProfile *d)
 {
     memset(d, 0, sizeof *d);
@@ -14,6 +19,16 @@ TC_INIT void tc_profile_idl(DeviceProfile *d)
     d->has_sleep_flag = true; d->sleep_flag = 0x00000FD8u;
     d->ttbr_reset = 0x02400000u;
     d->osc3_hz = 18432000u;
+}
+
+TC_INIT void tc_profile_mix(DeviceProfile *d)
+{
+    tc_profile_idl(d);
+    d->ttbr_reset = d->rom_base;
+    d->osc3_hz = 30000000u; /* provisional, T8 reloads 74/184 for ~10/100 ms */
+    d->flash_top_boot = true;
+    d->has_sleep_flag = false;
+    d->sleep_flag = 0;
 }
 
 TC_INIT void tc_profile_plus_color(DeviceProfile *d)
@@ -53,6 +68,8 @@ TC_INIT void tc_profile_id(DeviceProfile *d, bool melody)
 TC_INIT void tc_init(Emu *e, const uint8_t *rom_xip, uint16_t (*gram)[GRAM_W], uint8_t *ovl_pool, int slots)
 {
     DeviceProfile d = e->dev;
+    mix_owner = NULL;
+    mix_layer_count = 0;
     memset(e, 0, sizeof *e);
     e->dev = d;
     e->rom = rom_xip;
@@ -61,6 +78,12 @@ TC_INIT void tc_init(Emu *e, const uint8_t *rom_xip, uint16_t (*gram)[GRAM_W], u
     if (rom_xip) tc_rom_linear(e, rom_xip);
     e->lcd.gram = gram;
     for (int i = 0; i < OVL_SLOTS; i++) { e->ovl.base[i] = 0xFFFFFFFFu; e->ovl.mem[i] = 0; }
+    if (tc_is_mix(e)) {
+        _Static_assert((OVL_SLOTS - MIX_SLOTS) * OVL_SIZE == 32768, "M!X upper RAM");
+        if (!ovl_pool || slots < OVL_SLOTS) { e->stopped = true; return; }
+        slots = MIX_SLOTS;
+        memset(ovl_pool + slots * OVL_SIZE, 0, 32768);
+    }
     for (int i = 0; i < slots && i < OVL_SLOTS; i++) e->ovl.mem[i] = ovl_pool + (uint32_t)i * OVL_SIZE;
     e->ovl.n = 0;
     e->lcd.xe = 131; e->lcd.ye = 161;

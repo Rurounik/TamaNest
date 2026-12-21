@@ -16,7 +16,7 @@
 #endif
 uint8_t t18_flash_rd(uint32_t a);
 uint32_t t18_hle_pc = 1u;            /* the fill routine (Thumb, bit 0 clear); 1 = not found */
-uint32_t t18_pix_pc = 1u;            /* TamaNest: its per-pixel routine, natively also when called on its own (kind 1) */
+uint32_t t18_pix_pc = 1u;            /* TamaNest: its per-pixel routine, natively also for verified label calls */
 #if defined(T18_HLE_CHECK) || defined(T18_HLE_COUNT)
 uint32_t t18_hle_n;                  /* fills done natively */
 #endif
@@ -291,7 +291,8 @@ HLE_COLD static uint32_t smp(arm7_t *c, const uint8_t *e, uint32_t x, uint32_t y
 #ifndef HLE_MAXR
 #define HLE_MAXR 24
 #endif
-enum { M8 = 1, MXF = 2, MB10 = 4, MB11 = 8, MFB = 16, MDIV = 32, MSLOW = 64 };
+#include "../tama_core/tc_mix_raster.h"
+enum { M8=MIX_BYTES, MXF=MIX_FLIP, MB10=MIX_FACE, MB11=MIX_CUT, MFB=16, MDIV=32, MSLOW=64 };
 typedef struct { const uint8_t *p; uint32_t ga; int16_t lx; uint16_t pre; uint8_t w, m, i, sc; } hent_t;
 typedef struct { uint8_t n, slow; uint16_t tail; hent_t e[HLE_MAXR]; } hrow_t;
 
@@ -336,12 +337,12 @@ static void row_pick(arm7_t *c, hrow_t *rw, const uint8_t *R0, uint32_t n, uint3
         else if (f & 0x40u) m = MSLOW;
         else {
             uint32_t img = g32(e), yy = dy, st, len;
-            if (f & 0x20u) { yy = (e[9] - 1u - yy) & 0xFFu; sc += hc[K_YF]; }
+            if (f & 0x20u) { yy = mix_sprite_y(e,f,yy); sc += hc[K_YF]; }
             if (f & 0x10u) { m |= MXF; sc += hc[K_XF]; }
             if (f & 0x8000u) { m |= M8; sc += hc[K_B8]; st = im8(c, img); len = w; }
             else { st = im8(c, img) >> 1; len = (w + 1u) >> 1;
                    if ((f & 0x400u) && !yy) { m |= MB10; sc += hc[K_B10Y]; if (f & 0x800u) m |= MB11; } }
-            E->ga = img + yy * st + g16(e + 16) + 6u; E->p = gptr(E->ga, len);
+            E->ga = mix_sprite_row(e,img,yy*st); E->p = gptr(E->ga, len);
         }
         if (f & 0x2000u) m |= MDIV;
         E->m = (uint8_t)m; E->sc = (uint8_t)sc;
@@ -382,6 +383,15 @@ static inline uint32_t pixel(arm7_t *c, const hrow_t *rw, const uint8_t *R0, uin
         uint32_t m = E->m, v;
         if (m & MFB) { HKC(K_FBP); *cy += E->pre; hf_hit = E->i; hf_fb = 1; return rd16(c, fb + ((((y << 7) + x) & 0xFFFFu) << 1)); }
         const uint8_t *e = R0 + 20u * E->i;
+#ifndef T18_HLE_CHECK
+        /* Plain packed sprites. Preserve transparent pixels and the odd
+         * nibble surcharge while avoiding the transformed-image path. */
+        if (m == 0 && E->p) {
+            uint32_t odd = (uint32_t)dx & 1u;
+            v = (E->p[(uint32_t)dx >> 1] >> (odd << 2)) & 15u;
+            *cy += E->sc + (odd ? hc[K_B4O] : 0u);
+        } else
+#endif
         if (m & MSLOW) v = smp(c, e, (uint32_t)dx & 0xFFu, (y - g16(e + 6)) & 0xFFu, cy, hc);
         else {
             uint32_t xx = (m & MXF) ? E->w - 1u - (uint32_t)dx : (uint32_t)dx;
@@ -480,6 +490,8 @@ static inline __attribute__((always_inline)) int hle_slice_due(uint64_t current,
     return current + (uint64_t)scaled * mult >= target;
 }
 
+#include "t18_mix.inc"
+
 HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
 {
     const uint8_t *p = sp_(t18_hle_pc);
@@ -500,6 +512,14 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
     const uint8_t *T = sp_(hv.tr + hv.toff);   /* the colour tables: SRAM outside the hole (checked by the search) */
     uint32_t y = hv.y, x = hv.x, idx = hv.idx;
     hrow_t rw;
+    const unsigned mix=wg_can_mix() && x1<128 && y1<128;
+    /* Spend less guest time only on the full redraw that the verified
+     * Wonder page handler has selected. Test the same charge at every
+     * interrupt boundary. Never accelerate the ARM clock or its timers. */
+    const unsigned shift = 4u + (mix && t18_wg_accelerate && t18_hle_q==1 &&
+            x0==0 && x1==127 && !(hv.a0&255u) && y1==127);
+    wg_palette_t colours;
+    if (mix) memset(&colours,0,sizeof colours);
     const uint64_t slice_origin = c->cycles;
     const uint32_t slice_limit = hle_slice_limit(slice_origin, target, mult);
     while (y <= y1) {
@@ -518,11 +538,18 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
             }
 #endif
             hf_fb = 0;
-            uint32_t v = rw.slow ? pixel_all(c, R0, n, x, y, fb, &cyc, hc) : pixel(c, &rw, R0, x, y, fb, &cyc, hc, first);
+            uint32_t v = rw.slow ? pixel_all(c,R0,n,x,y,fb,&cyc,hc) :
+                mix ? wg_checked_index(c,&rw,R0,x,y,fb,&cyc,hc,first) :
+                      pixel(c,&rw,R0,x,y,fb,&cyc,hc,first);
 #ifdef T18_HLE_CHECK
             rej_count(R0, n, y);
 #endif
             uint32_t R, G, B, px;
+            if (mix && v<512u && (v<lo || v>=hi)) {
+                px=wg_palette(&colours,T,v);
+                cyc+=hc[K_PIX]+(v<lo ? hc[K_ST1] : hc[K_ST2]);
+                goto put;
+            }
             if (hv.en && hf_fb) { px = v; goto put; }     /* (English patcher: the buffer's colour as it is) */
             if (v < 0x200u) { R = T[v]; G = T[0x200u + v]; B = T[0x400u + v]; }
             else { uint32_t a = hv.tr + hv.toff + v; R = hr8(c, a); G = hr8(c, a + 0x200u); B = hr8(c, a + 0x400u); }
@@ -544,9 +571,9 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
             if (fp) *fp++ = (uint16_t)px; else wr16(c, fb + (idx << 1), px);
             idx = (idx + 1u) & 0xFFFFu; x = (x + 1u) & 0xFFu;
             if (HF_SLICE && x <= x1 && hle_slice_due(c->cycles, slice_origin, target, mult,
-                                                     (cyc * t18_hle_q) >> 4, slice_limit)) {
+                                                     (cyc * t18_hle_q) >> shift, slice_limit)) {
                 hv.y = (uint8_t)y; hv.x = (uint8_t)x; hv.idx = (uint16_t)idx;
-                c->cycles += (uint64_t)((cyc * t18_hle_q) >> 4) * mult;
+                c->cycles += (uint64_t)((cyc * t18_hle_q) >> shift) * mult;
                 return 1;
             }
         }
@@ -561,31 +588,58 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
 #if defined(T18_HLE_CHECK) || defined(T18_HLE_COUNT)
     t18_hle_n++;
 #endif
+    if (t18_wg_cart && hv.kind==2 && !hv.en && x1<128 && y1<128) {
+        t18_wg_area=(x1>=x0 && y1>=(hv.a0&255u)) ?
+            (1u+x1-x0)*(1u+y1-(hv.a0&255u)) : 0;
+        t18_wg_windows++;
+#ifdef T18_WG_VERIFY
+        wg_test_windows++;
+#endif
+    }
     t18_hle_done++;
     if (t18_hle_done_fn) t18_hle_done_fn();
 #ifdef T18_HLE_LOG
     { extern void t18_hle_log(arm7_t *, uint32_t, uint32_t, uint32_t, uint32_t); t18_hle_log(c, hv.a0, hv.a1, hv.a2, hv.a3); }
 #endif
-    c->cycles += (uint64_t)((cyc * t18_hle_q) >> 4) * mult;
+    c->cycles += (uint64_t)((cyc * t18_hle_q) >> shift) * mult;
     uint32_t lr = c->r[14];
     c->r[0] = lr; c->r[15] = lr & ~1u;
     if (!(lr & 1u)) c->cpsr &= ~ARM7_T;
     return 1;
 }
 
-/* TamaNest 2026-11-26: the per-pixel routine called on its own (not from the fill), natively. The label/area routine
- * (kind 1: Magic, Fairy, Sanrio) redraws parts of the screen with a call per pixel - a third of all guest instructions
+/* The per-pixel routine called on its own. The label/area routine
+ * redraws parts of the screen with a call per pixel - a third of all guest instructions
  * in busy pet scenes once the polling is squeezed out. Arguments r0 = x, r1 = y (16 bit); result in r0 (the layer's
  * value + palette offset, 0 = none). On return the routine leaves r1 = lr (its bx r1) and r2/r3 = the caller's r8/r9
  * (its register restore). Cycles as the fill charges them for a pixel. */
 #ifdef T18_PIX_CHECK
 uint32_t t18_pix_want, t18_pix_lr, t18_pix_sp, t18_pix_pend, t18_pix_ok, t18_pix_bad, t18_pix_cyc;
 #endif
+/* A row contains pointers into the current game and its mapped flash. */
+static uint32_t pix_row_y = UINT32_MAX;
 static int t18_hle_pix(arm7_t *c)
 {
-    if (c->watch || t18_hle_pc == 1u || hv.kind != 1u) return 0;
+    if (c->watch || t18_hle_pc == 1u) return 0;
     const uint8_t *p = sp_(t18_pix_pc);
-    if (g32(p) != 0x465FB5F0u || g32(p + 12) != 0x9004B087u) { t18_pix_pc = 1u; return 0; }   /* code gone */
+    if (hv.kind == 2u) {
+        /* The verified kind-2 label writer calls this routine with BL, stores
+         * r0 then unconditionally replaces flags with ADDS. Other callers and
+         * normal timing (including radio sessions) stay on the guest path. */
+        uint32_t ret = c->r[14] & ~1u;
+        if (t18_hle_q >= 16u || c->r[0] >= 128u || c->r[1] >= 128u ||
+            !(c->r[14] & 1u) ||
+            ret - 0xF8000004u > T18_SRAM_SIZE - 8u ||
+            g32(sp_(ret)) != 0x36018028u ||
+            (g32(sp_(ret - 4u)) & 0xf800f800u) != 0xf800f000u ||
+            bl_tgt(ret - 4u) != t18_pix_pc) return 0;
+        if (g32(p) != 0x465FB5F0u || g16(p + 12) != 0xb085u ||
+            g16(p + 16) != 0x791cu || g32(p + 0x26a) != 0x4708bc02u) {
+            t18_pix_pc = 1u; return 0;
+        }
+    } else if (hv.kind != 1u || g32(p) != 0x465FB5F0u || g32(p + 12) != 0x9004B087u) {
+        t18_pix_pc = 1u; return 0;
+    }
     const uint8_t *L = sp_(hv.L), *R0 = L + hv.rec;
     uint32_t n = L[hv.cnt];
     if (n > T18_HLE_MAXL) return 0;
@@ -594,17 +648,30 @@ static int t18_hle_pix(arm7_t *c)
     /* the fill's own path (the layers of the row picked out, as verified against the firmware); pixel_all only for
      * rows with very many layers, as in the fill. The row is reused while calls stay on it (the label routine walks
      * rows left to right) and the layer list is unchanged (checked by a sum of the records). */
-    static hrow_t rw; static uint32_t rw_y = 0xFFFFFFFFu, rw_sum, rw_n;
+    extern uint32_t t18_flash_gen;
+    static hrow_t rw; static uint32_t rw_gen, rw_sum, rw_n;
     uint32_t sum = 2166136261u;
     for (uint32_t i = 0; i < n * 20u; i += 4) sum = (sum ^ g32(R0 + i)) * 16777619u;
-    if (y != rw_y || sum != rw_sum || n != rw_n) { row_pick(c, &rw, R0, n, y, hc); rw_y = y; rw_sum = sum; rw_n = n; }
+    if (y != pix_row_y || sum != rw_sum || n != rw_n || rw_gen != t18_flash_gen) {
+        row_pick(c, &rw, R0, n, y, hc);
+        pix_row_y = y; rw_sum = sum; rw_n = n; rw_gen = t18_flash_gen;
+    }
     hf_fb = 0;
-    uint32_t v = rw.slow ? pixel_all(c, R0, n, x, y, fb, &cyc, hc) : pixel(c, &rw, R0, x, y, fb, &cyc, hc, 0);
+    uint32_t v = rw.slow ? pixel_all(c,R0,n,x,y,fb,&cyc,hc) :
+                  wg_can_mix() ? wg_checked_index(c,&rw,R0,x,y,fb,&cyc,hc,0) :
+                                 pixel(c,&rw,R0,x,y,fb,&cyc,hc,0);
+#ifdef T18_WG_VERIFY
+    if (wg_can_mix() && !rw.slow) wg_test_labels++;
+#endif
     if (hv.en && hf_fb) v = ~v;                    /* (English patcher: a buffer colour comes back inverted) */
 #ifdef T18_PIX_CHECK
     /* the Mac: the firmware's code runs on; its result is compared when it returns (sv.c) */
     t18_pix_want = v; t18_pix_lr = c->r[14] & ~1u; t18_pix_sp = c->r[13]; t18_pix_pend = 1; t18_pix_cyc = cyc;
     return 0;
+#endif
+#ifdef T18_VERIFY_LABEL
+    extern void t18_verify_label(arm7_t *, uint32_t, uint32_t);
+    t18_verify_label(c, v, cyc);
 #endif
     uint32_t lr = c->r[14];
     c->r[0] = v; c->r[1] = lr; c->r[2] = c->r[8]; c->r[3] = c->r[9];
@@ -684,7 +751,8 @@ HLE_COLD int t18_hle_find(void)
             int32_t v = HCT[kind - 1u][k] + (k == K_SH || k == K_NOHIT ? HF_EN_SH : k == K_FBP ? HF_EN_FB : 0);
             hct_en[k] = (uint16_t)(v < 0 ? 0 : v); }
         t18_hle_pc = a;
-        t18_pix_pc = kind == 1u ? pix : 1u;
+        pix_row_y = UINT32_MAX;
+        t18_pix_pc = pix;
         t18_hle_find_others();
         return 1;
     }

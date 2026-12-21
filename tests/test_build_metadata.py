@@ -61,6 +61,36 @@ class Metadata(unittest.TestCase):
         (self.build/'compile_commands.json').write_text('[]')
         (self.build/'configure_amoled.json').write_text(json.dumps(b.fingerprint()))
 
+    def test_now_and_app_map_and_cached_override(self):
+        self.graph()
+        shared=('t18_game.c','t18_ble.c','t18_nest_link.c','mix_now.c','mix_air.c',
+                'tn4u_ble.c','jpg_thumb.c','esp32_s3_touch_amoled_2_16.c')
+        paths=['C:/Nest/main/our_classics/'+n for n in b.REQUIRED]
+        paths.extend('C:/Nest/main/'+n for n in shared)
+        paths.extend('C:/Nest/components/dmc/'+n for n in b.DMC_UNITS)
+        (self.build/'compile_commands.json').write_text(json.dumps([{'file':p} for p in paths]))
+        m=self.build/(b.PROJECT+'.map')
+        valid='\n'.join('libmain.a('+n+'.obj)' for n in b.REQUIRED+shared)
+        for name in b.DMC_UNITS:
+            valid+='\nlibdmc.a('+Path(name).name+'.obj)'
+        m.write_text(valid)
+        b.verify_provider()
+        for name in b.DMC_UNITS:
+            m.write_text(valid.replace(Path(name).name+'.obj','removed'))
+            with self.assertRaisesRegex(RuntimeError,'Missing linked Digimon Color'):
+                b.verify_provider()
+        for name in ('mix_now.c','mix_air.c','t18_nest_link.c','t18_ble.c'):
+            m.write_text(valid.replace(name+'.obj','removed'))
+            with self.assertRaisesRegex(RuntimeError,'Missing ESP-NOW / App'):
+                b.verify_provider()
+        m.write_text(valid+'\nlibmain.a(nest_bt_budget.c.obj)')
+        with self.assertRaisesRegex(RuntimeError,'Obsolete Nest BLE'):
+            b.verify_provider()
+        m.write_text(valid)
+        (self.build/'build.ninja').write_text('flags = -Wl,--wrap=esp_bt_controller_init\n')
+        with self.assertRaisesRegex(RuntimeError,'Obsolete BLE controller'):
+            b.verify_provider()
+
     def test_log_size_and_version(self):
         raw=app_image(b.VERSION,size=0x26f1f0);self.app.write_bytes(raw)
         self.assertEqual(b.read_app(self.app),(raw,b.VERSION))

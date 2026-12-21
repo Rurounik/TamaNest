@@ -1,0 +1,58 @@
+TamaNest R45 AMOLED 2.16 · ON/Meets R16 · 1.12.0-r45a16
+Resultados em computador com Python, GCC e GNU binutils em Linux
+
+ESCOPO
+
+Testes com Fantasy Meets English e ON Wonder Garden fornecidos separadamente. O código-fonte não contém ROMs nem saves. O núcleo ARM portátil e as partes relevantes do firmware foram compilados para o computador. Os testes substituem o rádio, as tarefas do sistema, o display, a memória DMA e a saída física do áudio por simulações. A compilação ESP-IDF 6.1, o tradutor Xtensa, o consumo, a memória disponível na placa, o rádio físico e o alto-falante precisam de validação no ESP32-S3.
+
+ÁUDIO
+
+O teste sintético compara o relógio da nota com o primeiro valor diferente de zero na saída PCM. Com o codec já aberto, blocos de 8 ms e uma nota de 32 ms, a R15 produziu o primeiro valor depois de 168 ms. A R16 produziu depois de 40 ms em PIEZO, FILTERED e ENHANCED. Para uma primeira nota de 180 ms, os tempos foram 168 e 104 ms. O tempo medido inclui um bloco de reprodução sobre a reserva de 32 ou 96 ms. A latência entre o botão físico e o alto-falante não foi medida.
+
+O teste suspendeu o relógio emulado por 350 ms durante um tom. Nos 150 ms finais da pausa, o perfil original da R15 ainda tinha 4.799 amostras não nulas. Nos três perfis da R16 houve silêncio nesse trecho e o som voltou após a retomada. O teste ainda cobre uma mudança de tom de 0,75 ms descartada antes da fila. Na leitura do Timer E foram testados os casos de nível constante e a volta ao tom válido.
+
+Execuções de 200,1 segundos emulados por cenário, 32 kHz e volume de jogo em 100%, com um contador no lugar do codec. Cada execução produziu 6.402.048 amostras. Nenhuma atingiu o limite de saturação. Não houve fila cheia, nota com menos de 1 ms ou bloco curto durante uma nota nessas execuções regulares. Os blocos de espera são a reserva inicial antes do som.
+
+ROM e FAST MENUS                   Notas      Pico     Esperas de 8 ms
+Fantasy Meets English, desligado      248     31.167                 79
+Fantasy Meets English, ligado         216     31.167                 82
+ON Wonder Garden, desligado           120     17.356                361
+ON Wonder Garden, ligado              222     17.356                 67
+
+IMAGEM E CONTROLES
+
+O teste confrontou o quadro pronto para a tela com cada quadro entregue pelo núcleo. Todos os pixels RGB565 conferiram, inclusive nos avisos de imagem repetida.
+
+ROM e FAST MENUS                  Entregas   Alterações   Repetições confirmadas
+Fantasy Meets English, desligado      6.019          245                     4.648
+Fantasy Meets English, ligado         6.394          237                     4.996
+ON Wonder Garden, desligado           5.262          147                     4.036
+ON Wonder Garden, ligado              5.212          216                     4.560
+
+A entrega evita uma cópia de 32 KiB. Os avisos de repetição já confirmados também permitem pular a comparação em condições normais. Há capturas idênticas que ainda exigem comparação, por isso as duas últimas colunas não precisam somar o total. Uma entrega do núcleo pode ser apenas um aviso para acordar a tela e não equivale a um novo quadro visível.
+
+Com FAST MENUS desligado, a sequência de frequências e os resumos das imagens conferiram com a R15 no mesmo roteiro. Os resumos foram 5c99010b em Fantasy e 37d33804 em Wonder Garden. Ao ligar FAST MENUS, as teclas continuam nos mesmos instantes do roteiro e podem alcançar cenas diferentes. Os totais de notas ou quadros entre os dois modos não medem FPS nem velocidade física.
+
+EZTOOLS E SAVE
+
+As quatro execuções gravaram um save temporário, alteraram a RAM de teste e carregaram novamente o arquivo. Os 128 KiB de RAM conferiram byte a byte. Não houve perda de escrita registrada. Foram verificados os limites de 0 e 65.535 pontos, a rejeição de 65.536, a recusa durante conexão e evolução, a fome em 6 e a felicidade em 30 ou 100 conforme a idade. Uma evolução já devida não recuou a idade.
+
+Na primeira tentativa, a rotina de sono de Fantasy identificou o horário noturno ao chegar ao segundo estágio. Com o relógio de teste ajustado para meio-dia, as duas ROMs evoluíram de 1 para 2, 2 para 3 e 3 para 4 com os dois ajustes de FAST MENUS. O estágio adulto rejeitou nova evolução. O horário de meio-dia só é usado no teste.
+
+BLUETOOTH ENTRE NESTS
+
+O ensaio com dois núcleos carregou estados independentes e usou as rotinas de conexão, descoberta, fila, espera de resposta e GATT com rádio simulado. Antes do ajuste, as duas ROMs acionavam a busca enquanto o ovo nascia. Na R16 a primeira sessão abriu ao entrar no menu de conexão, com FAST MENUS ligado. O Playdate transmitiu e recebeu os mesmos totais em sentidos opostos, com pico de 244 bytes por bloco e nenhuma expiração da proteção de resposta.
+
+Primeiro jogo        Segundo jogo       Primeiro enviou     Segundo enviou
+Fantasy              Fantasy                  41.790 B           41.609 B
+Fantasy              Wonder Garden            41.790 B           41.612 B
+Wonder Garden        Fantasy                  41.790 B           41.609 B
+Wonder Garden        Wonder Garden            41.789 B           41.612 B
+
+Nas quatro combinações, os dois jogos voltaram ao quarto e a simulação confirmou o encerramento e a liberação das filas. Uma segunda entrada no menu seguida de cancelamento pela ROM também liberou as filas, sem reiniciar. O ensaio separado com o canal virtual da R12 continuou passando. O teste do empréstimo de DMA cobriu memória suficiente após a liberação, redução da cache quando necessária, ausência de resposta da tela por 35 ms e caminho de memória do celular. A comunicação com apps de celular não foi testada.
+
+REGRESSÃO E ARQUIVOS
+
+Os 35 testes de conexão, placa, metadados e atualização rápida passaram. As seis edições de M!X passaram nos testes de áudio, EZTOOLS e 24 operações com GATT simulado. Os comandos Windows, o particionamento, o núcleo do M!X, Classics e 4U permaneceram iguais aos da R15.
+
+A R16 revalidou Playdate, reabertura e cancelamento em ON/Meets. Item Trade, Travel, casamento e outros modelos precisam de confirmação nesta revisão. Consulte o README para reproduzir os testes com imagens próprias.

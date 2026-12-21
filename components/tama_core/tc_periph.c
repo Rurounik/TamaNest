@@ -349,8 +349,11 @@ TC_SRAM static void ir_write8(Emu *e, uint32_t a, uint8_t v)
 uint32_t g_tc_rtc_wr;
 uint16_t g_tc_bat_adc = 0x350;
 uint32_t g_tc_bat_reads;
+#include "tc_mix.inc"
+
 void periph_write32(Emu *e, uint32_t a, uint32_t v)
 {
+    if (tc_is_mix(e)) { for (int i = 0; i < 4; i++) mix_write(e, a+i, v >> (8*i)); return; }
 #ifdef TC_IRLINK
     if (g_ir.on && a == SIO_TX) { ioram_w32(e, a, v); ir_tx_byte(e, (uint8_t)v); return; }
 #endif
@@ -362,6 +365,7 @@ void periph_write32(Emu *e, uint32_t a, uint32_t v)
 
 uint32_t periph_read32(Emu *e, uint32_t a)
 {
+    if (tc_is_mix(e)) { uint32_t v = 0; for (int i = 0; i < 4; i++) v |= (uint32_t)mix_read(e, a+i) << (8*i); return v; }
     if (a == SIO_STAT) return ioram_r32(e, a) & ~0x40u;
     if (a == SIO_RX) { uint32_t b = ioram_r32(e, a); IOB(IR_STAT) &= (uint8_t)~0x01u; return b; }
     return ioram_r32(e, a);
@@ -372,6 +376,7 @@ extern int g_iolog;
 #endif
 void periph_write8(Emu *e, uint32_t a, uint8_t v)
 {
+    if (tc_is_mix(e)) { mix_write(e, a, v); return; }
 #ifdef IOLOG
     if (g_iolog) printf("IO %.4f %06x <- %02x pc=%08x\n", (double)e->cycles / e->dev.osc3_hz, a, v, e->pc);
 #endif
@@ -428,6 +433,7 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
 
 uint8_t periph_read8(Emu *e, uint32_t a)
 {
+    if (tc_is_mix(e)) return mix_read(e, a);
     if (a == 0x300380) {
         uint8_t p06 = e->dev.debug_strap_high ? 0x00 : 0x40;   /* charger, no debug */
         uint8_t v = (uint8_t)((0x07u | p06) & ~(e->btn_mask & 7));
@@ -447,7 +453,7 @@ void periph_buttons(Emu *e, uint8_t mask)
 {
     uint8_t newly = mask & (uint8_t)~e->btn_mask & 7;
     e->btn_mask = mask & 7;
-    if (newly) { IOB(0x300280) |= newly; itc_scan(e); }
+    if (newly) { IOB(tc_is_mix(e) ? 0x30034A : 0x300280) |= newly; itc_scan(e); }
 }
 
 static const uint32_t presc_div[8] = {1, 2, 4, 16, 64, 256, 1024, 4096};
@@ -498,6 +504,7 @@ static void itc_scan(Emu *e)
 {
     static const uint8_t vec_b[6] = {30, 34, 38, 42, 46, 50};
     e->pending_irq = 0; e->pending_level = 0; e->wake_req = false;
+    if (tc_is_mix(e)) { mix_irqs(e); return; }
     {
         uint8_t act = IOB(0x300270) & IOB(0x300280) & 0x0F;
         for (int p = 0; p < 4; p++) {
@@ -670,6 +677,7 @@ void periph_rtc_ms(Emu *e)
 #endif
 void periph_tick(Emu *e, uint32_t cycles)
 {
+    if (tc_is_mix(e)) { mix_tick(e, cycles); return; }
     rtc_tick(e, cycles);
     if (e->dev.nfc_pn512 && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
         tn4u_adc_due=0; IOB(0x300287)|=2;
@@ -698,6 +706,7 @@ void periph_tick(Emu *e, uint32_t cycles)
 /* Cycles until the next peripheral event (timers, clock). */
 uint32_t periph_next(Emu *e)
 {
+    if (tc_is_mix(e)) return mix_next(e);
     uint64_t best = 0xFFFFFFFFu;
     if (e->dev.nfc_pn512 && tn4u_adc_due) {
         uint64_t d=tn4u_adc_due>e->last_tick?tn4u_adc_due-e->last_tick:1;
@@ -749,6 +758,7 @@ uint32_t periph_next(Emu *e)
  * toggles (compare A below B), the frequency is clock / divider / (B+1). */
 uint32_t periph_tone_hz(Emu *e)
 {
+    if (tc_is_mix(e)) return mix_tone(e);
     uint8_t c = IOB(0x300786), ck = IOB(0x3007E0);
     if (!(c & 1) || !(ck & 8)) return 0;
     uint32_t cra = (uint32_t)(IOB(0x300780) | (IOB(0x300781) << 8));

@@ -3,6 +3,12 @@
  * directly, guest flash 0x20000000 in 64 KB blocks, the rest through the SoC callbacks.
  * Author: mameise */
 #include "t18cpu.h"
+/* Verified WG dispatcher. The whole section between random updates
+ * has one stable instruction boundary immediately after its event poll. */
+#define WG_DISPATCH 0x20143528u
+#define WG_RETURN   0x2014351eu
+static uint32_t wg_regular_poll;
+int t18_wg_cart;  /* chosen at open, cleared on close */
 #include <string.h>
 #define memcpy __builtin_memcpy     /* small copies inline (also in freestanding builds) */
 /* counters for the Mac (T18_TF_STATS): fast / slow Thumb, ARM, thumb_run entries */
@@ -143,6 +149,7 @@ static inline __attribute__((always_inline)) const uint8_t *mp_r(uint32_t a, uin
     if (o < 0x800000u && (o & 0xFFFFu) <= 0x10000u - n) { const uint8_t *b = t18_fblk[o >> 16]; if (b) return b + (o & 0xFFFFu); }
     return 0;
 }
+#include "t18gift.h"
 static void watch_log(uint32_t o);
 static inline __attribute__((always_inline)) uint8_t *mp_w(arm7_t *c, uint32_t a, uint32_t n) {
     uint32_t o = a - 0xF8000000u;
@@ -744,7 +751,7 @@ static inline __attribute__((always_inline)) int exec_thumb(arm7_t *c, uint32_t 
         case 3: c->r[rd] = (uint32_t)(int32_t)(int8_t)rd8(c, a); return 3;
         case 4: c->r[rd] = rd32(c, a); return 3;
         case 5: c->r[rd] = rd16(c, a); return 3;
-        case 6: c->r[rd] = rd8(c, a); return 3;
+        case 6: c->r[rd] = t18_gift_read(pc - 2u, op, c->r, rd8(c, a)); return 3;
         case 7: c->r[rd] = (uint32_t)(int32_t)(int16_t)rd16(c, a); return 3;
         }
         break;
@@ -752,7 +759,7 @@ static inline __attribute__((always_inline)) int exec_thumb(arm7_t *c, uint32_t 
     case 12: { int rd = op & 7, rb = (op >> 3) & 7; wr32(c, c->r[rb] + ((op >> 6) & 31) * 4, c->r[rd]); return 2; }
     case 13: { int rd = op & 7, rb = (op >> 3) & 7; c->r[rd] = rd32(c, c->r[rb] + ((op >> 6) & 31) * 4); return 3; }
     case 14: { int rd = op & 7, rb = (op >> 3) & 7; wr8(c, c->r[rb] + ((op >> 6) & 31), c->r[rd]); return 2; }
-    case 15: { int rd = op & 7, rb = (op >> 3) & 7; c->r[rd] = rd8(c, c->r[rb] + ((op >> 6) & 31)); return 3; }
+    case 15: { int rd = op & 7, rb = (op >> 3) & 7; c->r[rd] = t18_gift_page(pc - 2u, op, c->r, rd8(c, c->r[rb] + ((op >> 6) & 31))); return 3; }
     case 16: { int rd = op & 7, rb = (op >> 3) & 7;
 #ifdef T18_RAW_LABEL
         if (c->r[15] == t18_raw_pc + 2u) raw_note(c->r[rb] + ((op >> 6) & 31) * 2, c->r[rd]);
@@ -872,6 +879,7 @@ static inline __attribute__((always_inline)) int exec_thumb(arm7_t *c, uint32_t 
  *   getbit(n): byte[base + off + n / 8] >> (n & 7) & 1 for n <= 29, else 0
  *   cmp4(p):   0 when the 4 bytes at p equal the 4 at base + off, else 1 */
 uint32_t t18_lf_gb, t18_lf_gb_base, t18_lf_gb_off, t18_lf_c4, t18_lf_c4_base, t18_lf_c4_off;
+static uint32_t lf_gb_shift, lf_c4_shift;
 static const uint16_t LF_GB[23] = { 0xb510, 0x0002, 0x2000, 0x2a1d, 0xd80e, 0x17d3, 0x2407, 0x4023, 0x189b, 0x10db, 0x4900, 0x18cb,
                                     0x4900, 0x468c, 0x4463, 0x781b, 0x4022, 0x4113, 0x3001, 0x4018, 0xbc10, 0xbc02, 0x4708 };
 static const uint16_t LF_C4[22] = { 0xb510, 0x7802, 0x4b00, 0x4900, 0x5ccb, 0x429a, 0xd10f, 0x2300, 0x000c, 0x18c2, 0x7851, 0x4a00,
@@ -893,6 +901,7 @@ uint32_t t18_ah_dis, t18_ah_res;   /* the ARM interrupt-off / interrupt-restore 
 void t18_leaf_find(void)
 {
     t18_lf_gb = t18_lf_c4 = 0;
+    lf_gb_shift = lf_c4_shift = 0;
     {   /* mrs r0,cpsr; orr r1,r0,#0xc0; msr cpsr_c,r1; mrs r1,cpsr; and r1,r1,#0xc0; cmp r1,#0xc0; bne -8; bx lr;
          * msr cpsr_c,r0; bx lr (Magic EN 0x201a89b8 / 0x201a89d8); only when exactly one place matches */
         static const uint32_t A[10] = { 0xe10f0000, 0xe38010c0, 0xe121f001, 0xe10f1000, 0xe20110c0, 0xe35100c0, 0x1afffff8, 0xe12fff1e, 0xe121f000, 0xe12fff1e };
@@ -927,6 +936,7 @@ void t18_leaf_find(void)
             }
         }
         { extern int t18_memo_off; t18_memo_pc = n == 1 && !t18_memo_off ? found : 0; } t18_memo_reset();
+        wg_regular_poll=t18_memo_pc;
     }
 #endif
     for (uint32_t b = 0; b < 128; b++) {
@@ -941,6 +951,31 @@ void t18_leaf_find(void)
             if (!t18_lf_c4 && lf_match(k + o, LF_C4, 22)) {
                 uint32_t off = lf_lit(k, o + 4), base = lf_lit(k, o + 6), off1 = lf_lit(k, o + 22);
                 if (base - 0xF8000000u < T18_SRAM_SIZE - 0x1000u && off < 0x1000u && off1 == off + 1u) { t18_lf_c4 = 0x20000000u + (b << 16) + o; t18_lf_c4_base = base; t18_lf_c4_off = off; }
+            }
+            /* Some Meets versions materialize the field offset with MOVS + LSLS
+             * instead of a literal load. Check the complete routines, including
+             * the moved branch target and both unequal exits of cmp4. */
+            const uint8_t *p = k + o;
+            if (!t18_lf_gb && lf_match(p, LF_GB, 4) && ld16(p + 8) == 0xd80fu &&
+                lf_match(p + 10, LF_GB + 5, 7) && p[25] == 0x21 && p[24] &&
+                ld16(p + 26) == 0x0089u && lf_match(p + 28, LF_GB + 13, 10)) {
+                uint32_t base = lf_lit(k, o + 20);
+                if (base - 0xF8000000u < T18_SRAM_SIZE - 0x1000u) {
+                    t18_lf_gb = 0x20000000u + (b << 16) + o;
+                    t18_lf_gb_base = base; t18_lf_gb_off = (uint32_t)p[24] << 2;
+                    lf_gb_shift = 1;
+                }
+            }
+            static const uint16_t c4_ret[] = { 0x4708, 0x2001, 0xe7fa, 0x2001, 0xe7f8 };
+            if (!t18_lf_c4 && lf_match(p, LF_C4, 2) && p[5] == 0x23 && p[4] &&
+                ld16(p + 6) == 0x009bu && lf_match(p + 8, LF_C4 + 3, 19) &&
+                lf_match(p + 46, c4_ret, 5)) {
+                uint32_t base = lf_lit(k, o + 8), off = (uint32_t)p[4] << 2;
+                if (base - 0xF8000000u < T18_SRAM_SIZE - 0x1000u && lf_lit(k, o + 24) == off + 1u) {
+                    t18_lf_c4 = 0x20000000u + (b << 16) + o;
+                    t18_lf_c4_base = base; t18_lf_c4_off = off;
+                    lf_c4_shift = 1;
+                }
             }
         }
     }
@@ -1043,7 +1078,7 @@ static inline int ah_native(arm7_t *c, uint32_t t, int32_t left, uint32_t s0, ui
  * (reads are checked against memory before the pass: stricter than needed, never wrong). */
 int arm7_step(arm7_t *c);
 extern uint32_t t18_flash_gen;
-#define MEMO_NOT(pc) ((pc) != t18_memo_pc)   /* (no links / dispatch into the polling routine: C checks the memo there) */
+#define MEMO_NOT(pc) ((pc) != wg_regular_poll && (!t18_wg_cart || (pc)!=WG_DISPATCH))   /* (no links / dispatch into the polling routine: C checks the memo there) */
 #define MM_R 768
 #define MM_W 1024
 #define MM_PR 96
@@ -1060,6 +1095,26 @@ static uint32_t *mm_wo; static uint8_t *mm_wv; static int mm_nw;
 #include <stdlib.h>
 #define MM_ALLOC(n) malloc(n)
 #endif
+/* Polling in the room often runs up to the next device event. A complete
+ * pass then cannot fit. Keep a few instruction-boundary snapshots from
+ * that same verified pass. Each uses only the input and write log prefix
+ * recorded so far. Resume normal interpretation at the saved Thumb PC. */
+#define MM_STEPS 7
+/* R20. A WG room poll runs for 4640 guest cycles. Keep the same
+ * interrupt boundaries and a few more checkpoints when space allows. */
+#define WG_STEPS 18
+#define WG_STRIDE 256u
+static unsigned mm_capacity;
+static struct { uint32_t idle, fill, pixel; int valid; } wg_stops;
+#define MM_STRIDE 448u
+#define MM_BYTES 64
+typedef struct {
+    uint32_t r[16], cpsr, cyc;
+    int nr, nw;
+    uint8_t bytes[MM_BYTES];
+} mm_step_t;
+static mm_step_t *mm_step;
+static int mm_steps;
 static uint32_t mm_r_out[15], mm_cpsr_out, mm_gcyc;
 static uint32_t mm_plo[MM_PR], mm_phi[MM_PR]; static int mm_np;
 static arm7_rd_fn mm_rd0; static arm7_wr_fn mm_wr0; static arm7_t *mm_c;
@@ -1068,10 +1123,33 @@ void t18_memo_reset(void)
     mm_valid = mm_want = mm_cool = 0;
     if (!mm_ra) { mm_ra = MM_ALLOC(MM_R * 4); mm_rv = MM_ALLOC(MM_R * 4); mm_rn = MM_ALLOC(MM_R); mm_wo = MM_ALLOC(MM_W * 4); mm_wv = MM_ALLOC(MM_W); }
     if (!mm_ra || !mm_rv || !mm_rn || !mm_wo || !mm_wv) t18_memo_pc = 0;
+    if (t18_memo_pc && !mm_step) {
+        mm_capacity=MM_STEPS;
+        if (t18_wg_cart) {
+            mm_step=MM_ALLOC(WG_STEPS*sizeof *mm_step);
+            if (mm_step) mm_capacity=WG_STEPS;
+        }
+        if (!mm_step) mm_step=MM_ALLOC(MM_STEPS*sizeof *mm_step);
+    }
+    wg_stops.valid=0;
+    mm_steps = 0;   /* allocation failure leaves the whole-pass memo intact */
+}
+/* Reuse the R17 poll cache. Never combine a screen wait and a room
+ * callback in one entry. The key, every input read and each hardware
+ * deadline are revalidated by mm_try. No changes to the guest's clock. */
+void t18_wg_dispatch(int on)
+{
+    if (!wg_regular_poll || !t18_memo_pc) return;
+    const uint32_t next=(on && wg_regular_poll==0x2012d320u) ? WG_DISPATCH : wg_regular_poll;
+    if (next==t18_memo_pc) return;
+    mm_want=mm_cool=mm_steps=mm_valid=0;
+    t18_memo_pc=next;
 }
 void t18_memo_release(void)   /* (game end: PSRAM back in one piece) */
 {
+    wg_regular_poll=t18_memo_pc=0;
     free(mm_ra); free(mm_rv); free(mm_rn); free(mm_wo); free(mm_wv);
+    free(mm_step); mm_step = NULL; mm_steps = 0;
     mm_ra = mm_rv = 0; mm_rn = 0; mm_wo = 0; mm_wv = 0; mm_valid = mm_want = 0;
 }
 void mm_rlog(uint32_t a, uint32_t n, const uint8_t *m) {
@@ -1115,7 +1193,12 @@ static void mm_prange(uint32_t pc) {
 /* step one pass at t18_memo_pc (Thumb) through to its return, logging; the pass really runs (nothing is skipped) */
 static void mm_record(arm7_t *c, uint64_t target) {
     memcpy(mm_r_in, c->r, sizeof mm_r_in); mm_cpsr_in = c->cpsr; mm_ret = c->r[14] & ~1u;
+    const int wg=t18_wg_cart && t18_memo_pc==WG_DISPATCH;
+    if (wg) mm_ret=WG_RETURN;
+    wg_stops.valid=0;
+    const unsigned stride=wg && mm_capacity==WG_STEPS ? WG_STRIDE : MM_STRIDE;
     uint32_t sp0 = c->r[13]; uint64_t start = c->cycles; mm_mult = c->cyc_mult; mm_fgen = t18_flash_gen;
+    mm_steps = 0;
     mm_nr = mm_nw = mm_np = 0; mm_over = mm_bad = 0; mm_c = c; mm_rd0 = c->rd; mm_wr0 = c->wr;
     c->rd = mm_rd; c->wr = mm_wr; c->watch = 2;
     int ok = 0, why = 0;
@@ -1125,6 +1208,17 @@ static void mm_record(arm7_t *c, uint64_t target) {
         if (mm_bad) { why = 3; break; }
         if (mm_over) { why = 4; break; }
         if (c->cyc_mult != mm_mult) { why = 5; break; }
+        if (wg && (n>=4096 || c->r[15]-0x20000000u>=0x800000u ||
+                   c->r[15]==c->idle_pc || (n && c->r[15]==WG_DISPATCH))) { why=7; break; }
+        if (mm_step && (unsigned)mm_steps < (wg ? mm_capacity : MM_STEPS) && mm_nw <= MM_BYTES &&
+            c->cycles - start >= (uint64_t)(mm_steps + 1) * stride * mm_mult &&
+            ((c->cpsr ^ mm_cpsr_in) & 0x0FFFFFFFu) == 0 && c->r[15] != t18_memo_pc) {
+            mm_step_t *s = &mm_step[mm_steps++];
+            memcpy(s->r, c->r, sizeof s->r);
+            s->cpsr = c->cpsr; s->cyc = (uint32_t)((c->cycles - start) / mm_mult);
+            s->nr = mm_nr; s->nw = mm_nw;
+            for (int i = 0; i < mm_nw; i++) s->bytes[i] = t18_sram[mm_wo[i]];
+        }
         mm_prange(c->r[15]);
         arm7_step(c);
         if (c->r[15] == mm_ret && c->r[13] == sp0 && (c->cpsr & ARM7_T)) { ok = 1; break; }
@@ -1149,9 +1243,30 @@ static int mm_try(arm7_t *c, uint32_t nzcv, int32_t left, uint32_t s0, uint32_t 
     if (c->attn) { t18_mm_miss[1]++; return 0; }
     if (c->cyc_mult != mm_mult || t18_flash_gen != mm_fgen) { t18_mm_miss[2]++; mm_valid = 0; return 0; }
     if (((c->cpsr & 0x0FFFFFFFu) | (nzcv << 28)) != mm_cpsr_in || memcmp(c->r, mm_r_in, sizeof mm_r_in)) { t18_mm_miss[3]++; if (mm_cool) mm_cool--; else mm_want = 1; return 0; }
-    if (left < (int32_t)mm_gcyc) { t18_mm_miss[4]++; return 0; }
-    for (int i = 0; i < mm_np; i++) if (s0 - mm_plo[i] <= mm_phi[i] - mm_plo[i] || s1 - mm_plo[i] <= mm_phi[i] - mm_plo[i] || s2 - mm_plo[i] <= mm_phi[i] - mm_plo[i]) { t18_mm_miss[5]++; return 0; }
-    for (int i = 0; i < mm_nr; i++) {
+    const mm_step_t *part = NULL;
+    if (left < (int32_t)mm_gcyc) {
+        int count = left<=0 ? 0 :
+            t18_wg_cart && t18_memo_pc==WG_DISPATCH && mm_capacity==WG_STEPS ?
+                (int)((uint32_t)left/WG_STRIDE) : (int)((uint32_t)left/MM_STRIDE);
+        if (count > mm_steps) count = mm_steps;
+        while (count && (int32_t)mm_step[count - 1].cyc > left) count--;
+        if (!count) { t18_mm_miss[4]++; return 0; }
+        part = &mm_step[count - 1];
+    }
+    const int nr = part ? part->nr : mm_nr, nw = part ? part->nw : mm_nw;
+    const uint8_t *bytes = part ? part->bytes : mm_wv;
+    /* The list of PC ranges is immutable until the next recording. Only
+     * reuse its successful intersection test for exactly the same three
+     * stop addresses. Memory, active IRQs, registers, remaining cycles and
+     * code generation still have to match on every single pass. */
+    const int wg=t18_wg_cart && t18_memo_pc==WG_DISPATCH;
+    if (!wg || !wg_stops.valid || s0!=wg_stops.idle || s1!=wg_stops.fill || s2!=wg_stops.pixel) {
+        for (int i = 0; i < mm_np; i++) if (s0 - mm_plo[i] <= mm_phi[i] - mm_plo[i] || s1 - mm_plo[i] <= mm_phi[i] - mm_plo[i] || s2 - mm_plo[i] <= mm_phi[i] - mm_plo[i]) { t18_mm_miss[5]++; return 0; }
+        if (wg) {
+            wg_stops.idle=s0; wg_stops.fill=s1; wg_stops.pixel=s2; wg_stops.valid=1;
+        }
+    }
+    for (int i = 0; i < nr; i++) {
         uint32_t v, n = mm_rn[i] & 7u;
         if (mm_rn[i] & 0x10u) v = c->rd(c->ctx, mm_ra[i], (int)n);
         else { const uint8_t *m = mp_r(mm_ra[i], n); if (!m) { t18_mm_miss[6]++; return 0; } v = ldn(m, n); }
@@ -1161,15 +1276,29 @@ static int mm_try(arm7_t *c, uint32_t nzcv, int32_t left, uint32_t s0, uint32_t 
 #endif
             t18_mm_miss[7]++; if (mm_cool) mm_cool--; else mm_want = 1; return 0; }
     }
-    for (int i = 0; i < mm_nw; i++) if (t18_hole_n(mm_wo[i], 1)) { t18_mm_miss[6]++; return 0; }
-    if (c->note_fn && c->note_hi > c->note_lo) for (int i = 0; i < mm_nw; i++) { uint32_t a = 0xF8000000u + mm_wo[i]; if (a >= c->note_lo && a < c->note_hi) { t18_mm_miss[6]++; return 0; } }
-    for (int i = 0; i < mm_nw; i++) t18_sram[mm_wo[i]] = mm_wv[i];
-    memcpy(c->r, mm_r_out, sizeof mm_r_out);
-    *pc = mm_ret; *onzcv = mm_cpsr_out >> 28; *cyc = mm_gcyc; t18_mm_hit++;
+    for (int i = 0; i < nw; i++) if (t18_hole_n(mm_wo[i], 1)) { t18_mm_miss[6]++; return 0; }
+    if (c->note_fn && c->note_hi > c->note_lo) for (int i = 0; i < nw; i++) { uint32_t a = 0xF8000000u + mm_wo[i]; if (a >= c->note_lo && a < c->note_hi) { t18_mm_miss[6]++; return 0; } }
+#ifdef T18_VERIFY_POLL
+    if (part || (t18_wg_cart && t18_memo_pc==WG_DISPATCH)) {
+        extern void t18_verify_poll(arm7_t *, uint32_t, uint32_t, const uint32_t *,
+                                    uint32_t, uint32_t, const uint32_t *, const uint8_t *, int);
+        uint32_t out[16];
+        if(!part) { memcpy(out,mm_r_out,sizeof mm_r_out); out[15]=mm_ret; }
+        t18_verify_poll(c,t18_memo_pc,nzcv,part?part->r:out,part?part->cpsr:mm_cpsr_out,
+                        part?part->cyc:mm_gcyc,mm_wo,bytes,nw);
+    }
+#endif
+    for (int i = 0; i < nw; i++) t18_sram[mm_wo[i]] = bytes[i];
+    memcpy(c->r, part ? part->r : mm_r_out, sizeof mm_r_out);
+    *pc = part ? part->r[15] : mm_ret;
+    *onzcv = (part ? part->cpsr : mm_cpsr_out) >> 28;
+    *cyc = part ? part->cyc : mm_gcyc;
+    t18_mm_hit++;
     return 1;
 }
 #endif
 #ifndef MEMO_NOT
+void t18_wg_dispatch(int on) { (void)on; }
 #define MEMO_NOT(pc) 1
 #endif
 #ifdef T18_XJIT
@@ -1312,7 +1441,7 @@ static void thumb_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint3
             if (k == 3) v = (uint32_t)(int32_t)(int8_t)*m;
             else if (k == 4) { v = ld32(m); uint32_t rot = (a & 3u) * 8u; if (rot) v = (v >> rot) | (v << (32 - rot)); }
             else if (k == 5) v = ld16(m);
-            else if (k == 6) v = *m;
+            else if (k == 6) v = t18_gift_read(pc, op, R, *m);
             else v = (uint32_t)(int32_t)(int16_t)ld16(m);
             R[op & 7] = v; n = 3; break;
         }
@@ -1322,7 +1451,7 @@ static void thumb_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint3
                    uint32_t v = ld32(m), rot = (a & 3u) * 8u; if (rot) v = (v >> rot) | (v << (32 - rot)); R[op & 7] = v; n = 3; break; }
         case 14: { uint32_t aa = R[(op >> 3) & 7] + ((op >> 6) & 31), o2 = aa - 0xF8000000u;
                    if (o2 >= T18_SRAM_SIZE || TF_NOTE(aa, 1u)) goto slow; t18_sram[o2] = (uint8_t)R[op & 7]; n = 2; break; }
-        case 15: { const uint8_t *m = tf_rd(R[(op >> 3) & 7] + ((op >> 6) & 31), 1); if (!m) goto slow; R[op & 7] = *m; n = 3; break; }
+        case 15: { const uint8_t *m = tf_rd(R[(op >> 3) & 7] + ((op >> 6) & 31), 1); if (!m) goto slow; R[op & 7] = t18_gift_page(pc, op, R, *m); n = 3; break; }
         case 16: {
 #ifdef T18_RAW_LABEL
             if (p2 == t18_raw_pc + 2u) goto slow;
@@ -1386,7 +1515,7 @@ static void thumb_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint3
     leafcheck:
         if (__builtin_expect(pc == t18_lf_gb || pc == t18_lf_c4, 0) && pc && (R[14] & 1u)) {
             /* the whole routine must fit before the run's end and contain no stop address (as interpreted) */
-            uint32_t len = pc == t18_lf_gb ? 0x2Eu : 0x46u;
+            uint32_t len = pc == t18_lf_gb ? 0x2Eu + 2u * lf_gb_shift : 0x46u;
             if (st.hpc - pc < len || st.ipc - pc < len || st.ppc - pc < len) goto leafno;
             uint32_t sp = R[13], so = sp - 8u - 0xF8000000u;
             if ((sp & 3u) || so >= T18_SRAM_SIZE - 7u || TF_NOTE(sp - 8u, 8u)) goto leafno;
@@ -1398,7 +1527,7 @@ static void thumb_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint3
                     if (!m) goto leafno;
                     uint32_t v = (uint32_t)*m >> (nn & 7u);
                     R[3] = v; R[2] = nn & 7u; R[0] = v & 1u; R[12] = t18_lf_gb_off;
-                    fnz = R[0]; fc = 0; fv = 0; cyc = 39;
+                    fnz = R[0]; fc = 0; fv = 0; cyc = 39u - lf_gb_shift;
                 } else {
                     if (left < 19) goto leafno;
                     uint32_t r;
@@ -1421,6 +1550,7 @@ static void thumb_run(arm7_t *c, uint64_t lim, uint32_t hpc, uint32_t ipc, uint3
                     if (i < 3) { R[2] = *ff[i]; R[3] = i; TF_SUB(r, *dd[i], *ff[i]); (void)r; fnz = 1; R[0] = 1; cyc = 48u + 18u * i; }
                     else { R[2] = *ff[2]; R[3] = 3; fnz = 0; fc = 1; fv = 0; R[0] = 0; cyc = 82; }
                 }
+                cyc -= lf_c4_shift;
                 st32(t18_sram + so, R[4]); st32(t18_sram + so + 4u, R[14]);
                 R[1] = R[14]; npc = R[14] & ~1u; left -= (int32_t)cyc;
             }

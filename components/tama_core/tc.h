@@ -137,7 +137,10 @@ typedef struct Emu {
     uint8_t  ioram[IORAM_MAX];
     Cmu      cmu;
     Lcd      lcd;
-    T16      t16[6];
+    union {
+        T16 t16[6];
+        struct { uint32_t t8[6], sound, adc, ir_timer, tx_left; } mix_timer;
+    }; /* M!X uses a different timer block. Keep the R12 save layout. */
     uint32_t pending_irq;
     uint8_t  pending_level;
     bool     wake_req;
@@ -158,6 +161,14 @@ typedef struct Emu {
     uint32_t pg_blk[4];
     uint8_t  pg_map[1024];
 } Emu;
+
+/* M!X uses the first 8 MiB bank's base vector, unlike iD L and 4U.
+ * The second 32 KiB of guest RAM lives in the upper half of the
+ * snapshot's existing PSRAM overlay pool. No additional internal RAM. */
+#define MIX_SLOTS 4
+static inline bool tc_is_mix(const Emu *e) { return e->dev.ttbr_reset == 0x02000000u; }
+static inline uint8_t *tc_mix_ram(Emu *e) { return e->ovl.mem[0] + MIX_SLOTS * OVL_SIZE; }
+void tc_profile_mix(DeviceProfile *d);
 
 /* cpu */
 void cpu_reset(Emu *e);
@@ -215,6 +226,13 @@ void tc_exec(Emu *e, uint64_t ziel);
 void jit_init(Emu *e, uint8_t *buf, uint32_t tgt, uint32_t size);
 void jit_exec(Emu *e, uint64_t ziel);
 void jit_flush_all(Emu *e);
+/* UART callbacks are board resources, never part of a snapshot. */
+extern bool tc_mix_boost;
+extern bool tc_mix_reply_pending; /* emulator task, one live M!X UART */
+extern uint32_t g_lcd_wdone;
+extern void (*tc_mix_tx)(uint8_t);
+extern int (*tc_mix_rx)(uint8_t *);
+bool tc_mix_ir_enabled(const Emu *e);
 uint32_t periph_tone_hz(Emu *e);   /* guest tone in Hz, 0 = silent */
 /* All overlay slots in use: write one back and free it (device). */
 extern int (*tc_ovl_evict)(Emu *e);
@@ -281,6 +299,7 @@ typedef struct TcHleStats {
     int32_t  small_sum;
     int32_t  sample_diff[8]; uint32_t sample_cnt;
     uint64_t host2, guest2;               /* engine v2 get-pixel: ESP cycles spent / guest cycles charged */
+    uint32_t mix_direct;                  /* direct colour writes during M!X link */
 } TcHleStats;
 extern int tc_hle_mode;
 extern TcHleStats tc_hle;

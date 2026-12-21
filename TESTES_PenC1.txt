@@ -1,0 +1,119 @@
+TamaNest AMOLED 2.16 | R26 DMC3 + PenC1 | 21/12/2026
+
+Ambiente de teste
+
+Linux x86-64, núcleo C++20 com ESP_PLATFORM, C11 e pthreads. Os testes de
+sessão executam o código do menu e do worker com GPIO, LCD, NVS, alto-falante e
+sensor simulados. A placa, o link final ESP-IDF e o tempo real ficam por validar.
+Os resultados abaixo vêm de ROMs fornecidas pelo proprietário. Nenhuma imagem
+de jogo é incluída no pacote de código.
+
+Reprodução a partir da raiz dos fontes com os caminhos locais corretos
+
+python3 tests/dmc_test.py /cartao/bios/internal_rom_231024A.bin /cartao/roms/PENC --penc --extra /firmware_231107A --captures /tmp/penc
+ASAN_OPTIONS=detect_leaks=0 python3 tests/dmc_test.py /cartao/bios/internal_rom_231024A.bin /cartao/roms/PENC --penc --extra /firmware_231107A --sanitize --captures /tmp/penc_san
+diff -qr /tmp/penc /tmp/penc_san
+python3 tests/dmc_test.py /cartao/bios/internal_rom_221017A.bin /cartao/roms/DMC
+python3 tests/dmc_compare.py /fontes_DMC3 /cartao/bios/internal_rom_221017A.bin /cartao/roms/DMC
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 -m unittest test_update_fast
+
+A opção --extra é dispensável sem o segundo pacote de firmware. Os três
+primeiros testes PenC usam as cópias 231107A, seguidas pelas nove ROMs
+de jogo. A Nature Spirits é idêntica nas duas coleções. Cada execução
+reproduz 176 segundos de jogo com passos de 5 ms e compara 12.288 casos
+de registradores e RAM entre os blocos otimizados e o interpretador.
+
+As duas rotas de treino partem do mesmo checkpoint. A primeira termina
+com zero após aguardar COUNT sem entrada. Na segunda, cinco pulsos de
+10 ms separados por 150 ms dão cinco registros no contador nativo. A
+duração usada no worker é 8 ms, quantizada pelos passos de 1 a 5 ms.
+O teste em memória limitada abre outra instância com 12 páginas residentes
+de 64 KiB, restaura o arquivo do treino e compara o estado final byte a byte.
+
+Resultados
+
+87 capturas PenC idênticas na execução normal e com ASan/UBSan. A verificação
+de vazamentos do ASan ficou desativada. As frequências de abertura vieram
+do PWM. Os níveis 0, 1 e 2 foram exercitados em cópias de teste temporárias.
+O som gravado na amostra usa o sintetizador real a 32 kHz, em mono. Primeiro
+vêm os bipes, o nascimento e o treino de Nature Spirits. A abertura do Godzilla
+começa em 8,66 s. A resposta do alto-falante físico pode ser diferente.
+
+[gpce4] first System_Sleep write = 5555
+PASS 1 NATURE SPIRITS      e4efced5/2a82f8c0/6d3819b9 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 1 NATURE SPIRITS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 2 DEEP SAVERS         0671a132/8590baf5/f4711b43 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 2 DEEP SAVERS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 3 NIGHTMARE SOLDIERS  91946e51/af5cbe38/78ba2187 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 3 NIGHTMARE SOLDIERS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 0 VIRUS BUSTERS       629ecdf3/4adb58c0/2c67730f pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 0 VIRUS BUSTERS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 1 NATURE SPIRITS      e4efced5/2a82f8c0/6d3819b9 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 1 NATURE SPIRITS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 2 DEEP SAVERS         0671a132/8590baf5/f4711b43 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 2 DEEP SAVERS: 12288 interpreter comparisons
+PASS 3 NIGHTMARE SOLDIERS native LOAD and clock set
+[gpce4] first System_Sleep write = 5555
+PASS 3 NIGHTMARE SOLDIERS  91946e51/af5cbe38/f0f611a2 pages=59 frames=408 notes=120 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 3 NIGHTMARE SOLDIERS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 4 WIND GUARDIANS      224806fd/421a3206/804eb303 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 4 WIND GUARDIANS: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS 5 METAL EMPIRE        ffdc6511/f3e4c55a/4ebe6994 pages=59 frames=410 notes=117 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 5 METAL EMPIRE: 12288 interpreter comparisons
+PASS 6 SAIYU WARRIORS native LOAD and clock set
+[gpce4] first System_Sleep write = 5555
+PASS 6 SAIYU WARRIORS      270934f9/95bde68f/2e676f0f pages=64 frames=408 notes=120 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 6 SAIYU WARRIORS: 12288 interpreter comparisons
+PASS 7 TOHO BRAVES native LOAD and clock set
+[gpce4] first System_Sleep write = 5555
+PASS 7 TOHO BRAVES         1f275506/e58e48c4/98ef6dae pages=64 frames=408 notes=120 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS 7 TOHO BRAVES: 12288 interpreter comparisons
+[gpce4] first System_Sleep write = 5555
+PASS PENC GODZILLA         ebd00ab9/c6aad4b8/f7bb12d3 pages=97 frames=458 notes=229 PenC volume=0/1/2 shakes=0/5 sleep=9s wake save
+PASS PenC SD cache: matching end state with 12 pages
+PASS PENC GODZILLA: 12288 interpreter comparisons
+PASS launcher: header, title, group, folder and RIX1 cache upgrade
+PASS PenC motion: contact, polling, jolt suppression, chord, no sensor, release
+PASS PCM: menu 3948 Hz, H2/H1 0.450 H3/H1 0.108, 987 Hz rejected, dual response, sweep peak 19997
+PASS audio: DMC PIEZO default, 3948 Hz synthesis, envelope, Original, per-ROM NVS
+PASS panel: accumulated dirty bands, 20 partial vs full draws, four regions
+PASS panel: 60 scale/effect/strength combinations, RGB565, clipping, retry and wake
+PASS session: 2 launches, C hold, display, save, resume, exit, thumbnail
+
+Regressões sobre a DMC3
+
+As oito imagens Digimon Color mantiveram as 76 capturas de referência.
+Foram comparados seis estados por rota, em treino e relógio, de cada ROM.
+Todos os 96 arquivos de estado e as sequências de tela coincidiram com a
+DMC3. As oito retomadas diretas de saves da versão anterior passaram.
+No Xros Wars, as 28 sequências com 544 eventos sonoros conservaram a
+seleção de perfil. O formato de save e as duas curvas de resposta foram mantidos.
+
+----------------------------------------------------------------------
+Ran 23 tests in 3.856s
+
+OK
+----------------------------------------------------------------------
+Ran 9 tests in 0.349s
+
+OK
+PASS edition flags, non-gift activity, special cases, unmapped memory, inactive peer and packet integrity

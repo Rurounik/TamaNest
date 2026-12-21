@@ -12,6 +12,7 @@
 #include "esp_heap_caps.h"
 #include "t18soc.h"
 #include "t18_game.h"
+#include "colour_window.h"
 #include "t18cpu.h"
 
 static const char *TAG = "TamaNest";
@@ -26,8 +27,11 @@ static const uint8_t *s_orig[128];    /* the ROM's blocks as given (NULL = erase
 static uint8_t *s_cow[128];           /* written blocks (PSRAM copies) */
 static uint16_t *s_pic;               /* last finished picture */
 static volatile bool s_pic_new;
+static bool s_pic_delivered;          /* false on every capture or ownership change */
 static volatile bool s_clock_set;
 static bool s_written;
+extern int t18_wg_cart;
+bool t18g_wonder(void) { return t18_wg_cart != 0; }
 static uint32_t s_rom_fp;             /* fingerprint of the ROM's first block (saves belong to one ROM) */
 static uint8_t *s_snap; static uint32_t s_snap_len;
 static uint64_t s_hle_look;           /* next look for the native picture fill (master ticks) */
@@ -229,13 +233,43 @@ static uint32_t s_probe_src, s_probe_len;
 static uint64_t s_probe_due;
 static bool s_probe_valid;
 static unsigned s_native_rate = 40;
+extern uint32_t t18_wg_windows,t18_wg_area;
+static r02_colour_gate_t wg_gate;
+static uint32_t wg_area;
+static struct {
+    uint64_t deadline,selected;
+    uint8_t target;
+} wg_key;
+#define WG_PAGE 0xd804u
+static uint64_t wg_scan;
+extern unsigned t18_wg_accelerate;
+static struct {
+    uint64_t expires, quiet;
+    uint8_t from,to;
+    bool done, published;
+    uint64_t select_by;
+} wg_turn;
+bool t18g_wg_presented(void) { return wg_turn.published; }
+static void wg_cancel(void)
+{
+    wg_turn.expires=wg_turn.quiet=0;
+    wg_turn.done=false;
+    t18_wg_accelerate=0;
+}
+static void wg_reset_gate(void)
+{
+    wg_cancel();
+    wg_turn.published=false;
+    wg_gate=(r02_colour_gate_t){0};
+    wg_area=0; wg_scan=0; wg_key.deadline=0;
+}
 static void frame_probe_reset(void) { s_probe_valid = false; s_probe_due = 0; }
 void t18g_set_native_rate(unsigned hz)
 {
     if (hz != 0 && hz != 40) hz = 40;
-    if (s_native_rate != hz) { s_native_rate = hz; frame_probe_reset(); }
+    if (s_native_rate != hz) { s_native_rate = hz; frame_probe_reset(); wg_reset_gate(); }
 }
-void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; if (s_draw_mode != mode) frame_probe_reset(); s_draw_mode = mode; t18_pres_hz = mode == 0 || (mode == 2 && s_probe) ? 60u : 30u; }
+void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; if (s_draw_mode != mode) { frame_probe_reset(); wg_reset_gate(); } s_draw_mode = mode; t18_pres_hz = mode == 0 || (mode == 2 && s_probe) ? 60u : 30u; }
 static uint32_t s_lcd_src, s_lcd_len;               /* the LCD controller's picture (latest refresh) */
 static void capture(uint32_t src, uint32_t len);
 static void present(void *u, uint32_t src, uint32_t len)
@@ -247,9 +281,9 @@ static void present(void *u, uint32_t src, uint32_t len)
      * taken in t18g_run_us when the game waits for its next frame (all drawing done: no half-drawn sprites or label
      * boxes); here only when the game has not waited for 120 ms (a scene that never waits), with the BALANCED rule. */
     int t18_hle_busy(void);
-    if (s_lcd_src != src || s_lcd_len != len) frame_probe_reset();
+    if (s_lcd_src != src || s_lcd_len != len) { frame_probe_reset(); wg_reset_gate(); }
     s_lcd_src = src; s_lcd_len = len;
-    if (s_probe && s_draw_mode >= 2) return;
+    if ((s_probe || t18_wg_cart) && s_draw_mode >= 2) return;
     { int t18_hle_en(void); if (t18_hle_en()) return; }      /* (English patcher: finished fills only, fill_done_cb) */
     /* (2026-12-03, owner: the real On never shows half-drawn pictures) no picture in the middle of a full-screen redraw in
      * any mode; AUTHENTIC = every refresh otherwise, up to 60 a second like the real panel */
@@ -281,11 +315,12 @@ static void capture(uint32_t src, uint32_t len)
         }
         memcpy(s_pic + r1, g + r1, (n - r1) * 2);
     }
+    s_pic_delivered = false;
     s_pic_new = true;
 }
 /* (2026-12-03, menus scrolled with visible delays: redraws back to back, every refresh fell in the middle of one and was
  * skipped) a full redraw just finished: AUTHENTIC / BALANCED take it now (at most 60 / 30 a second) */
-/* Frame14 + NativeTiming24-26: compare a candidate after 6 ms of guest
+/* Frame14 + NativeTiming24-26: compare a candidate after 6 or 14 ms of guest
  * stability. The settling interval overlaps, not adds to, the selected ceiling.
  * No publication during an unfinished native fill. */
 static void frame_probe(void)
@@ -295,7 +330,10 @@ static void frame_probe(void)
     if (t18_hle_busy()) { frame_probe_reset(); return; }
     const uint64_t now = tg18_cycles(T);
     const uint64_t period = s_native_rate ? (uint64_t)T18G_HZ / s_native_rate : 0;
-    const uint64_t settle = (uint64_t)T18G_HZ * 6u / 1000u;
+    /* A fast label update and the matching highlight are two fills.
+     * Allow both to settle before publishing at the selected rate. */
+    extern uint32_t t18_hle_q;
+    const uint64_t settle = (uint64_t)T18G_HZ * (t18_hle_q == T18G_MENU_Q ? 14u : 6u) / 1000u;
     const uint64_t age = now - s_pic_cyc;
     if ((period > settle && age < period - settle) || now < s_probe_due) return;
     const uint32_t off = s_lcd_src - 0xF8000000u;
@@ -318,7 +356,7 @@ static void frame_probe(void)
         /* Room17 ownership swap: safe only for full raw-label-free images. */
         if (!t18_raw_n && len == max) {
             uint16_t *p = s_pic; s_pic = s_probe; s_probe = p;
-            s_pic_cyc = now; s_pic_new = true;
+            s_pic_cyc = now; s_pic_delivered = false; s_pic_new = true;
         } else capture(s_lcd_src, s_lcd_len);
         frame_probe_reset(); return;
     }
@@ -330,10 +368,61 @@ static void frame_probe(void)
  * straight into the picture between fills - on its own the name showed before its bubble and over menus opened while
  * it was up. Like the Japanese firmware's colour numbers (capture), those writes are shown only with the next finished
  * fill: every finished fill is the picture (no rate limit: the display task sends the latest), nothing else is. */
+/* A native fill corresponds to an M!X LCD window. Defer the copy
+ * until the last window finishes, including adjacent labels and icons.
+ * Direct ARM writes outside a recognised fill retain a periodic probe. */
+static void wg_window_step(void)
+{
+    int t18_hle_busy(void);
+    if (!s_pic || !s_lcd_src) return;
+    const uint64_t now=tg18_cycles(T);
+    const uint64_t ns=(now/12u)*125u; /* 96 MHz master */
+    const bool complete=!t18_hle_busy();
+    const uint64_t writes=((uint64_t)t18_wg_windows<<32) | t18_raw_n;
+    bool ready=colour_window_ready(&wg_gate,ns,writes,complete,wg_area,s_native_rate!=0,0,0);
+    /* Keep the displayed room stable until the ROM changes page AND
+     * the matching full window has finished. An unrelated pending
+     * sprite or the periodic SRAM probe must not escape this fence. */
+    bool commit=false;
+    if (wg_turn.expires) {
+        unsigned page=t18_sram[WG_PAGE];
+        /* A menu may consume B without selecting a new page. Give the
+         * normal drawing path control again after 70 ms in that case. */
+        if ((page==wg_turn.from && now>=wg_turn.select_by) ||
+            now>=wg_turn.expires || !s_home_byte || t18g_ram_rd(s_home_byte)!=1 ||
+            (page!=wg_turn.from && page!=wg_turn.to) || !t18g_screen_on()) wg_cancel();
+        else if (!complete || !wg_turn.done || page!=wg_turn.to) return;
+        else { commit=true; wg_cancel(); }
+    }
+    if (now<wg_turn.quiet && t18g_screen_on()) return;
+    if (commit || ready) {
+        if (!commit && s_native_rate && now-s_pic_cyc<T18G_HZ/s_native_rate) return;
+        frame_probe_reset();
+        /* Own the completed RGB565 image, including the very first one
+         * after t18g_load. The game may reuse its SRAM on the next step. */
+        capture(s_lcd_src,s_lcd_len);
+        wg_turn.published=commit && s_pic_new;
+        wg_gate.pending=wg_gate.meta_pending=false;
+        wg_area=0;
+        wg_scan=now+T18G_HZ/20;
+    } else if (complete && !wg_gate.pending && now>=wg_scan) {
+        /* Covers direct writes and wake notifications without scanning
+         * the 32 KiB buffer every 2 ms between completed windows. */
+        if (s_probe) frame_probe();
+        else capture(s_lcd_src,s_lcd_len);
+        if (!s_probe_valid) wg_scan=now+T18G_HZ/20;
+    }
+}
 static uint64_t s_fill_cyc;
 static void fill_done_cb(void)
 {
     int t18_hle_en(void);
+    if (t18_wg_cart && s_draw_mode>=2 && !t18_hle_en()) {
+        if (t18_wg_area>wg_area) wg_area=t18_wg_area;
+        if (wg_turn.expires && t18_sram[WG_PAGE]==wg_turn.to &&
+                t18_wg_area==T18G_W*T18G_H) wg_turn.done=true;
+        return;
+    }
     if (T && s_pic && s_lcd_src && t18_hle_en()) { s_fill_cyc = tg18_cycles(T); frame_probe_reset(); capture(s_lcd_src, s_lcd_len); return; }
     if (!T || !s_pic || !s_lcd_src || s_draw_mode >= 2) return;
     if (tg18_cycles(T) - s_pic_cyc < (uint64_t)T18G_HZ / (s_draw_mode == 0 ? 60u : 30u)) return;
@@ -488,6 +577,15 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     for (int b = 0; b < 128; b++) { s_orig[b] = blk[b]; s_cow[b] = NULL; t18_fblk[b] = blk[b]; }
     s_cow_fail = 0;
     s_rom_fp = blk[0] ? fnv(blk[0], 0x10000, 2166136261u) : 0;
+    /* Check immutable cartridge data, never a save's page overlays.
+     * The reset block alone can be shared by different regional images. */
+#ifndef T18_NO_WG
+    t18_wg_cart = s_rom_fp==0xb231794bu && blk[0x12] && blk[0x13] && blk[0x14] && blk[0x15] &&
+        fnv(blk[0x12],65536,2166136261u)==0x01a95d25u &&
+        fnv(blk[0x13],65536,2166136261u)==0x21d74ca1u &&
+        fnv(blk[0x14],65536,2166136261u)==0xb3c6631du &&
+        fnv(blk[0x15],65536,2166136261u)==0xd50137feu;
+#endif
     t18_sram = heap_caps_calloc(1, T18_SRAM_SIZE, MALLOC_CAP_SPIRAM);
     s_pic = heap_caps_calloc(T18G_W * T18G_H, 2, MALLOC_CAP_SPIRAM);
     s_state_own = state_mem == NULL;
@@ -509,16 +607,18 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     tg18_set_present(T, present, NULL);
     { extern void (*t18_hle_done_fn)(void); t18_hle_done_fn = fill_done_cb; }
     tg18_set_rtc_cb(T, rtc_set_cb);
-    extern uint32_t t18_hle_pc;
-    t18_hle_pc = 1u;                                  /* look for the picture fill again (another ROM) */
+    extern uint32_t t18_hle_pc, t18_pix_pc;
+    t18_hle_pc = t18_pix_pc = 1u;                                  /* look for the picture fill again (another ROM) */
     t18_raw_pc = 1u; t18_raw_n = 0; memset(t18_raw_v, 0, sizeof t18_raw_v); s_raw_seen = 0; s_raw_look = 0; s_lcd_src = 0; s_pic_cyc = 0;
     tg18_set_cpu_k(T, 4);
-    s_hle_look = 0; s_hle_tries = 0; s_pic_new = false; s_clock_set = false; s_written = false; s_tick_timer = 0; s_tick_valid = false;
+    s_hle_look = 0; s_hle_tries = 0; s_pic_delivered = false; s_pic_new = false; s_clock_set = false; s_written = false; s_tick_timer = 0; s_tick_valid = false;
     return true;
 }
 
 void t18g_close(void)
 {
+    { void t18_wg_dispatch(int); t18_wg_dispatch(0); }
+    t18_wg_cart = 0; wg_reset_gate(); t18_wg_windows=t18_wg_area=0;
     { extern void (*t18_hle_done_fn)(void); t18_hle_done_fn = NULL; }
     if (T && s_state_own) free(T);
     T = NULL;
@@ -529,7 +629,7 @@ void t18g_close(void)
     free(s_snap); s_snap = NULL; s_snap_len = 0;
 }
 
-void t18g_reset(void) { s_tick_timer = 0; s_tick_valid = false; if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; s_hle_tries = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
+void t18g_reset(void) { wg_reset_gate(); s_tick_timer = 0; s_tick_valid = false; if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_delivered = false; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc, t18_pix_pc; t18_hle_pc = t18_pix_pc = 1u; s_hle_look = 0; s_hle_tries = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
 
 /* (2026-12-16) FAST MENUS: the home screen's half-second tick. The firmware's timer routine (RAM, found by its code) counts a
  * one-shot timer (u16, ms, taken down in 100 ms steps) and sets bit 0x20 of a flag byte when it runs out; the home loop draws
@@ -553,6 +653,56 @@ static void find_home_tick(void)
     if (t - 0xF8000000u >= T18_SRAM_SIZE - 1 || f - 0xF8000000u >= T18_SRAM_SIZE || (t & 1)) return;
     s_tick_timer = t; s_tick_flag = f;
 }
+/* Only the verified Wonder layout has this page register. A is menu
+ * navigation and two-button chords remain native. Let the game choose
+ * the page even if it plays a sound but refuses the requested action. */
+
+void t18g_wg_input(bool playing,int before,int mask)
+{
+    void t18_wg_dispatch(int);
+    t18_wg_dispatch(playing && t18_wg_cart && T && s_tick_valid && s_home_byte &&
+                    t18g_ram_rd(s_home_byte)==1 && t18_sram[WG_PAGE]<=2);
+    if (!t18_wg_cart || !T || !s_tick_valid || !s_home_byte || !playing ||
+        s_tick_timer!=0xf800f9f8u) { wg_key.deadline=0; wg_cancel(); return; }
+    t18_wg_accelerate=wg_turn.expires && t18_sram[WG_PAGE]==wg_turn.to &&
+                      !wg_turn.done && tg18_cycles(T)<wg_turn.expires;
+    if (!(mask&~before)) return;
+    wg_key.deadline=0; wg_cancel();
+    if (!before && (mask==1 || mask==2 || mask==4) && s_draw_mode==2 &&
+        t18g_ram_rd(s_home_byte)==1 && t18g_away()==0)
+        wg_turn.quiet=tg18_cycles(T)+36u*(T18G_HZ/1000u);
+    if (before || mask!=2 || t18g_ram_rd(s_home_byte)!=1 || t18g_away()!=0) return;
+    unsigned page=t18_sram[WG_PAGE];
+    int stage=t18g_param_rd(0x52,1);
+    if (page>2 || stage<2 || stage>4) return;
+    if (s_draw_mode==2) {
+        wg_turn.from=page; wg_turn.to=(page+1u)%3u;
+        wg_turn.select_by=tg18_cycles(T)+70u*(T18G_HZ/1000u);
+        wg_turn.expires=tg18_cycles(T)+T18G_HZ/6u;
+    }
+    if (page==1) return; /* clock redraw is already requested by the ROM */
+    wg_key.target=page==0 ? 1 : 0;
+    wg_key.selected=0;
+    wg_key.deadline=tg18_cycles(T)+T18G_HZ/6;
+}
+static bool wg_draw_due(bool armed,uint64_t now,unsigned tm,unsigned pending)
+{
+    if (!wg_key.deadline) return false;
+    if (!armed || now>=wg_key.deadline || t18g_ram_rd(s_home_byte)!=1) {
+        wg_key.deadline=0;
+    } else if (t18_sram[WG_PAGE]==wg_key.target) {
+        /* Separate ARM writes set the page and reset the home timer.
+         * Wait for the latter before requesting R17's single redraw. */
+        if (!wg_key.selected) wg_key.selected=now;
+        uint64_t wait=now-wg_key.selected;
+        if (wait>=T18G_HZ/50u) wg_key.deadline=0;
+        else if (wait>=T18G_HZ/250u && !pending && (tm==400 || tm==500)) {
+            wg_key.deadline=0;
+            return t18g_away()==0;
+        }
+    } else if (wg_key.selected) wg_key.deadline=0;
+    return false;
+}
 bool t18g_home_shortcut(bool armed)
 {
     if (!T || !s_tick_timer) return false;
@@ -563,7 +713,10 @@ bool t18g_home_shortcut(bool armed)
     bool done = false;
     if (s_tick_valid) {
         if (fl && !s_tick_prev_f) s_tick_since = now;
-        if (armed && s_tick_prev_t == 0 && tm != 0 && !fl && s_tick_prev_f && now - s_tick_since >= (uint64_t)T18G_HZ * 4u / 10u) {
+        if ((t18_wg_cart && wg_draw_due(armed,now,tm,fl)) ||
+            (armed && s_tick_prev_t == 0 && tm != 0 && !fl && s_tick_prev_f &&
+             now - s_tick_since >= (uint64_t)T18G_HZ * 4u / 10u)) {
+            wg_key.deadline=0;
             t18_sram[ot] = 0; t18_sram[ot + 1] = 0; t18_sram[of] |= 0x20u;
             void t18rec_ble(int type, const uint8_t *d, int n);   /* (session recorder: the replay does the same) */
             const uint8_t d1[6] = { (uint8_t)s_tick_timer, (uint8_t)(s_tick_timer >> 8), (uint8_t)(s_tick_timer >> 16), (uint8_t)(s_tick_timer >> 24), 0, 0 };
@@ -592,6 +745,7 @@ static void natives_log(void)
 
 void t18g_run_us(uint32_t us, int mask)
 {
+    wg_turn.published=false;
     if (!T) return;
     extern uint32_t t18_hle_pc;
     int t18_hle_find(void); void t18_hle_find_others(void);
@@ -620,7 +774,8 @@ void t18g_run_us(uint32_t us, int mask)
         }
     }
     /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
-    if (s_probe && s_draw_mode >= 2) frame_probe();
+    if (t18_wg_cart && s_draw_mode >= 2 && t18_hle_pc>1u) wg_window_step();
+    else if (s_probe && s_draw_mode >= 2) frame_probe();
     else if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
         && s_native_rate && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
         int t18_hle_busy(void);
@@ -636,13 +791,48 @@ int t18g_ble_from_phone(const uint8_t *d, int n) { return T ? tg18_ble_from_phon
 int t18g_ble_discoverable(void) { return T ? tg18_ble_discoverable(T) : 0; }
 uint64_t t18g_cycles(void) { return T ? tg18_cycles(T) : 0; }
 uint64_t t18g_idle_ticks(void) { return T ? tg18_cpu(T)->idle_cycles : 0; }
+/* Read the short page cue only after Wonder Garden itself has started
+ * Timer E. It uses 8 ms units, four basic notes of four units each and
+ * a one-unit rest after each. Read pitches from the active game's RAM.
+ * A different command, extended notation or a muted PWM uses normal audio. */
+bool t18g_wg_score(uint32_t first_hz,uint16_t out[4])
+{
+    if (!T || !t18_wg_cart || !first_hz || !t18_sram || !t18_fblk[0x12] || !t18_fblk[0x1d])
+        return false;
+    if (t18_sram_rd(0xad3c,2)!=1 || t18_sram_rd(0xbd5e,2)!=1 ||
+        t18_sram_rd(0xbd5a,2)<2 || t18_sram_rd(0xbd5a,2)>4) return false;
+    uint32_t table;
+    memcpy(&table,t18_fblk[0x1d]+0x4368,4);
+    if (table!=0x20124418u || t18_sram_rd(0xbd60,4)!=table+2u) return false;
+    const uint8_t *seq=t18_fblk[0x12]+(table&65535u)+2u;
+    if (seq[8]!=0 || seq[0]!=t18_sram_rd(0xbd58,2)) return false;
+    uint16_t notes[4];
+    for (int i=0;i<4;i++) {
+        unsigned key=seq[i*2];
+        if (!key || key>61 || seq[i*2+1]!=62) return false;
+        notes[i]=(uint16_t)t18_sram_rd(0x9520+(key-1)*2,2);
+        if (notes[i]<41 || notes[i]>=8000) return false;
+    }
+    if (first_hz!=notes[0]) return false;
+    memcpy(out,notes,sizeof notes);
+    return true;
+}
 uint32_t t18g_tone_hz(void) { return T ? tg18_tone_hz(T) : 0; }
 bool t18g_screen_on(void) { return T && tg18_power(T) && tg18_backlight(T) > 0; }
+const uint16_t *t18g_take_view(bool *repeat)
+{
+    if (!s_pic_new || !s_pic) return NULL;
+    *repeat = s_pic_delivered;
+    s_pic_new = false;
+    s_pic_delivered = true;
+    return s_pic;
+}
 bool t18g_take_picture(uint16_t *dst)
 {
-    if (!s_pic_new || !s_pic) return false;
-    s_pic_new = false;
-    memcpy(dst, s_pic, T18G_W * T18G_H * 2);
+    bool repeat;
+    const uint16_t *pic = t18g_take_view(&repeat);
+    if (!pic) return false;
+    memcpy(dst, pic, T18G_W * T18G_H * sizeof(*pic));
     return true;
 }
 void t18g_set_cpu_k(int k) { if (T) tg18_set_cpu_k(T, k); }
@@ -745,6 +935,7 @@ bool t18g_load(const char *path)
     fclose(f);
     if (ok && tg18_load_state(T, st, h.state_len) != 0) ok = false;
     if (ok) {
+        wg_reset_gate(); frame_probe_reset();
         memcpy(t18_sram, ram, T18_SRAM_SIZE);
         for (uint32_t i = 0; i < h.nsec && ok; i++) {
             uint32_t idx; memcpy(&idx, secs + i * (4 + SEC), 4);
@@ -761,6 +952,6 @@ bool t18g_load(const char *path)
         void *mem = s_state_own ? NULL : T;
         if (!t18g_open(blk, mem)) ESP_LOGE(TAG, "[R02] T18 reopen after load failure failed");
     }
-    s_pic_new = false;
+    s_pic_delivered = false; s_pic_new = false;
     return ok;
 }

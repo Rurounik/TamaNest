@@ -1,0 +1,39 @@
+Rurounik R45 AMOLED 2.16 — 1.12.0-r45a19
+Wonder Garden híbrido com M!X, baseado na R17
+
+Escopo
+
+Testes locais em Linux com GCC, ROMs fornecidas pelo usuário e saves de teste criados no emulador. Nenhum jogo, imagem de tela ou save é distribuído. A ROM usada como referência tem SHA-256 546ddceb215eb70ffc983abb73a8ee5c7f4912671b5761963f7df6f5ba6aa7d5. O firmware identifica a edição pelos blocos 00, 12, 13, 14 e 15 em hexadecimal. O teste recusou a ativação quando alteramos separadamente um byte dos blocos 12 a 15 na cópia em RAM.
+
+Botão B
+
+O teste usa o mesmo save na fase criança, relógio fixado antes da sequência, passos de 2 ms, tecla pressionada por 86 ms, intervalo de 1.800 ms, FAST MENUS ligado, SMOOTH, 40 Hz e divisor 4. O cronômetro começa quando a rotina do jogo recebe o botão. Conta-se o primeiro quadro alterado de destino após o início do som, descartando o fim de uma animação anterior. As imagens foram comparadas byte a byte.
+
+Destino         R17        R19       Leituras Thumb R17 / R19 em 1.800 ms
+Quintal       790 ms     100 ms        8.745.656 / 2.670.973
+Relógio        96 ms      94 ms        9.369.117 / 2.710.441
+Quarto        852 ms     104 ms        4.345.582 / 5.021.519
+
+Nos primeiros 200 ms, as leituras passaram de 1.237.338 para 448.794 no quintal, de 905.776 para 288.301 no relógio e de 932.916 para 614.886 no quarto. A volta mais cedo ao quarto aumentou o total de leituras da janela de 1.800 ms nessa etapa. O contador mede buscas Thumb no interpretador. Rotinas nativas e o tradutor Xtensa têm custos diferentes. Todos os tempos são do jogo emulado. Eles não medem latência física nem FPS da placa.
+
+Para cada intervalo de 180, 240, 320, 400 e 550 ms, testamos 12 toques. Os 60 destinos seguiram a ordem correta, entre 92 e 104 ms de jogo. O teste compara o fundo mais próximo das três telas para tolerar movimentos do pet e dos ponteiros. As três telas do ensaio espaçado também coincidiram com a R17 com FAST MENUS desligado.
+
+Renderização e execução
+
+As sete sequências do Wonder na R19 conferiram 1.907.147 amostras contra o leitor de pixels da R17, incluindo 768 casos que precisaram da rotina especial do ON. As verificações de índice, ciclos e conversão RGB565 passaram. O teste compara os registros, as flags, as escritas e os ciclos das esperas aceleradas com a execução de instruções ARM. O programa só reaproveita uma espera enquanto os dados e os prazos ainda conferem.
+
+Wonder e Fantasy passaram pela comparação dos 12 ícones e de três telas de alimentação com a R16. Os ícones coincidiram também com intervalos de 160, 200, 250 e 320 ms. Ambos passaram pela sequência de inicialização, som, save, restauração e EZTOOLS. A execução do Fantasy não ativou o adaptador Wonder.
+
+Áudio
+
+Testamos os três perfis com o misturador de produção a 32 kHz e blocos de 256 amostras. Entre 104 e 248 ms após cada toque, o produtor ARM continuou na velocidade normal, na metade ou em um quarto da velocidade. O consumidor de áudio permaneceu ativo. Cada uma das nove combinações reconheceu três sequências, sem interrupção ou repetição. As 108 notas duraram de 32,47 a 32,97 ms, com inícios separados por 40 ms dentro de cada sequência. A rotina rejeitou frequência zero, frequência incorreta e um comando divergente. O caminho especial se limita à sequência reconhecida de troca de página. Outros sons continuam seguindo o temporizador emulado.
+
+Bluetooth e M!X
+
+O Playdate com rádio simulado completou a troca e permitiu reabrir e cancelar pelo jogo, sem reiniciar, nas quatro combinações entre Wonder e Fantasy. Nenhuma espera do protocolo expirou com a proteção ligada. As seis edições do M!X produziram o mesmo relatório da R17 na comparação do desenho com o interpretador, inclusive os desvios de ciclos já contabilizados naquela base. Também passaram os testes de áudio, EZTOOLS e 24 conexões simuladas do M!X.
+
+Entrega
+
+Os 35 testes do projeto cobrem transporte entre Nests, isolamento da AMOLED, metadados da aplicação, cache e atualização rápida. Os testes de PC adicionais incluem os botões, os limites para apresentar quadros, a transparência e a paleta. O incremental foi conferido sobre os arquivos completos da R17 e da R18. As duas árvores resultantes correspondem ao pacote Fontes.
+
+Os comandos de reprodução estão no README.md. A verificação do caminho ESP da CPU foi sintática com cabeçalhos simulados. O ambiente de testes não tinha a cadeia Xtensa com ESP-IDF. A compilação final, o tamanho do binário, o tempo real de cada transição, o som físico e a conexão BLE no aparelho ainda precisam da placa e da instalação local.

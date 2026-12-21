@@ -65,6 +65,17 @@ void lcd_cmd(Emu *e, uint8_t c)
     if(c==1||c==0x10||c==0x11||c==0x28||c==0x29) printf("LCDCMD %02x at %.3f\n", c, (double)e->cycles/e->dev.osc3_hz);
 #endif
     if (s_win_px && (c == 0x2A || c == 0x2B || c == 0x2C)) win_done(e);   /* left unfinished */
+    /* The visible M!X panel starts at column 2, row 1. Translate each
+     * completed address command once, before dirty tracking and row hooks. */
+    if (tc_is_mix(e) && l->argc >= 4 && (l->cmd == 0x2A || l->cmd == 0x2B)) {
+        unsigned offset = l->cmd == 0x2A ? 2 : 1;
+        for (int i = 0; i <= 2; i += 2) {
+            unsigned pos = ((unsigned)l->args[i] << 8) | l->args[i+1];
+            pos = pos >= offset ? pos - offset : 0;
+            l->args[i] = pos >> 8;
+            l->args[i+1] = pos;
+        }
+    }
     finish_cmd(e);
     l->cmd = c; l->argc = 0; l->pix_n = 0;
     switch (c) {
@@ -115,6 +126,11 @@ void lcd_data(Emu *e, uint8_t d)
     }
     if (l->argc < 16) l->args[l->argc] = d;
     l->argc++;
-    if (l->cmd == 0x36 && l->argc == 1) { l->madctl = d; mark_all(l); }
+    if (l->cmd == 0x36 && l->argc == 1) {
+        /* M!X emits R,G,B planes. Its physical panel's BGR bit must not
+         * swap the already converted RGB565 framebuffer on the Nest. */
+        l->madctl = tc_is_mix(e) ? (d & ~8u) : d;
+        mark_all(l);
+    }
     if (l->cmd == 0x3A && l->argc == 1) l->colmod = d;
 }

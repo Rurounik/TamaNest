@@ -1,0 +1,46 @@
+TamaNest AMOLED 2.16 · R26 DigiNOW2 · 21/12/2026
+
+Ambiente e limites
+
+Testes no Linux com as imagens e ROMs internas fornecidas. O emulador executou o código dos jogos. O painel, os botões físicos, as chamadas de sistema da placa e o enlace de rádio foram simulados. A bancada não tinha o SDK ESP-IDF, o compilador Xtensa ou as duas placas. Ficam por medir a resposta dos botões reais, o uso de memória, o som, a aparência no painel e o alcance do ESP-NOW no hardware.
+
+Comandos físicos reproduzidos em 17 edições
+
+DMC Ver.1 a Ver.5, Godzilla, Monster Hunter e Xros Wars.
+PenC 0 a 7 e PenC Godzilla.
+
+O ensaio com --debug executa duas variações de A+B+C seguido de B+C em IDLE, com soltura total e com B+C mantidos. Há defasagem de 15 ms entre botões na entrada. O teste verifica o avanço do relógio da ROM sem forçar o medidor da bateria. A simulação também testa o jumper aberto. A leitura especial ocorre somente nas duas rotinas identificadas de cada imagem verificada.
+
+Na tela de idade e peso, o comando abriu o menu de depuração nas 17 edições. O roteiro usou apenas comandos do jogo para navegar por TIMER, GROWTM, SET, A+C e B. Em seguida voltou ao personagem e aguardou a animação e a mudança de espécie. Foram duas evoluções por edição e uma adicional por PenC para o teste de JOGRES. No Xros Wars e nos PenC o roteiro de batalha deu uma refeição. A seleção de espécie e os requisitos de evolução permaneceram a cargo do jogo.
+
+Testes em pares, com duas instâncias independentes do núcleo
+
+Protocolo                      Crescimento normal    Por TIMER
+DIGIMON                              289/289          289/289
+PENDULUM                               81/81            81/81
+XROS                                     1/1              1/1
+JOGRES                                  81/81            81/81
+Casos adicionais                        20/20            20/20
+Total                                 472/472          472/472
+
+O primeiro dispositivo inicia. Contam-se as duas direções e as combinações de unidades da mesma edição. A matriz usa atraso, perda inicial, confirmações descartadas e retransmissões. Os casos adicionais incluem acionamento simultâneo, modos incompatíveis, cancelamento, reconexão e comunicação sem perdas. São 472 cenários executados com dois preparos. As medições do simulador não representam a latência de rádio física.
+
+Painel, áudio e persistência
+
+• 76 capturas DMC e 87 PenC idênticas às referências de regressão. A bateria PenC inclui as três imagens alternativas 231107A.
+• 60 combinações de tamanho, padrão e intensidade. 20 comparações de atualizações parciais com a tela completa. Retentativa de DMA, desligamento e retorno do painel.
+• Cor e saturação independentes, moldura colorida e fundo de teste, barras laterais, ausência de sobreposição em 5×, BMP de 384 e 512 pixels.
+• Arquivo PET1 com transparência. A mesma pose da tela inicial foi gravada ao abrir Status. Teste adicional em 17 edições comparou a camada do recém-evoluído à camada retida na tela de batalha.
+• Verificações de voz e piezo, três botões, gesto de C, movimento, pausa, gravação, reabertura, entradas do índice e versões alternativas. O estado da partida continua com o formato anterior.
+• 23 testes gerais, 9 do atualizador e verificações de compatibilidade M!X e ON/Meets. Scripts do Windows e mapa de partições preservados.
+
+Como reproduzir em Linux
+
+Use uma pasta com as oito imagens originais DMC e outra com as nove PenC. As variantes 231107A ficam em pasta opcional separada para os testes de núcleo. Substitua CARTAO pelo caminho do microSD. A opção --debug escolhe a preparação pelos botões do modo nativo.
+
+python3 tests/dmc_pair.py --dmc CARTAO/roms/DMC --penc CARTAO/roms/PENC --bios-dmc CARTAO/bios/internal_rom_221017A.bin --bios-penc CARTAO/bios/internal_rom_231024A.bin --jobs 4 --debug
+python3 tests/dmc_pair.py --dmc CARTAO/roms/DMC --penc CARTAO/roms/PENC --bios-dmc CARTAO/bios/internal_rom_221017A.bin --bios-penc CARTAO/bios/internal_rom_231024A.bin --jobs 4
+python3 tests/dmc_test.py CARTAO/bios/internal_rom_221017A.bin CARTAO/roms/DMC --sanitize
+python3 tests/dmc_test.py CARTAO/bios/internal_rom_231024A.bin CARTAO/roms/PENC --penc --sanitize
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 -m unittest test_update_fast

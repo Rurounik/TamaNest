@@ -1,0 +1,40 @@
+Rurounik R45 • AMOLED 2.16 • 1.12.0-r45a23
+M!X entre Nests com ESP-NOW
+
+Ambiente e limites
+
+Linux, GCC e as seis imagens pessoais do M!X fornecidas pelo proprietário. As ROMs foram executadas em instâncias independentes. As duas tarefas de comunicação usam o código de main/mix_now.c e main/mix_air.c. No PC, dois contextos de execução e um relógio virtual substituem o agendamento do FreeRTOS. O teste também simula chamadas do driver, rádio e entrega de pacotes.
+
+O critério de conclusão exige que as duas ROMs tenham aberto e fechado a porta, que o volume seja maior que 35.000 bytes por sentido (70.000 em Propose), que todos os bytes sejam iguais e estejam na ordem de envio e que as filas tenham esvaziado. O programa também verifica que não houve perda de gravação ou parada da CPU e que a tarefa liberou os recursos simulados. Essas verificações não classificam visualmente o desfecho da atividade no jogo.
+
+Resultados com duas tarefas de comunicação
+
+80 trocas concluídas com escolha do iniciador em um aparelho. Os cenários incluem repetições das mesmas atividades sob outras condições.
+
+Quantidade   Condição
+24           Mesma edição. Playdate, Item Trade e Propose nas seis edições, Fortune em cinco e o convite na Gift.
+24           Repetição das mesmas atividades. Intervalo de 120 ms entre soltar o botão da entrada e a confirmação. Descarte de todos os pacotes até 1.400 ms no relógio do teste. Depois disso, perda de um pacote a cada 29, duplicação a cada 33 e atraso de 3 ms.
+15           Playdate entre edições diferentes, um para cada par de 20th Anniversary, Dream, Gift, Melody, Sanrio e Spacy.
+10           Playdate na 20th Anniversary. Cinco cenários por iniciador. Incluem rádio indisponível até 3.500 ms, perdas, duplicatas e entregas com atraso de até 12 ms.
+ 2           Playdate com confirmação após intervalo de 120 ms, uma vez em cada lado.
+ 5           Playdate com atendimento da tarefa em intervalos simulados de 2, 4, 6, 8 e 10 ms.
+
+O conjunto de 80 trocas gerou 234.449 envios, incluindo descoberta e confirmações. O simulador descartou 5.898 deles deliberadamente. Foram conferidos 7.337.482 bytes de dados entregues às ROMs. Tempos virtuais de teste não representam medições físicas.
+
+Limitação reproduzida à parte
+
+Ao apertar B nos dois aparelhos ao mesmo tempo na tela de corações, ambos tentaram iniciar. O primeiro recebeu 1.638 bytes no teste com as duas tarefas, abaixo do mínimo, e o ensaio falhou. Esse caso está fora das 80 trocas acima. A R23 entrega os botões às ROMs sem arbitrar qual delas inicia. Para Playdate, confirme em apenas um Nest quando os dois estiverem nos corações. Se já confirmou em ambos, saia da atividade nos dois e tente de novo.
+
+Outras verificações
+
+• Cancelamento e reabertura em duas sessões seguidas, com liberação de recursos. Simulação de erros nas 11 etapas de inicialização, nova tentativa, falha de alocação, falha ao criar tarefa, transmissão anterior à abertura, perda de confirmação e ausência de retorno do driver.
+• Transporte isolado com 150.000 bytes por sentido, fila cheia, pacotes antigos, origem errada, tamanho inválido, perda de ACK, duplicatas e volta dos contadores. Verificações com AddressSanitizer e UndefinedBehaviorSanitizer no transporte e no teste de inicialização. Ensaio separado da 20th Anniversary com esses verificadores e perda de um pacote em 11.
+• Áudio dos corações nas seis edições com e sem interrupção artificial de 800 ms na produção. As 12 reproduções geraram oito transições, janela de 120 ms, som ativo entre 96,84 e 96,91 ms e zero vazamento medido.
+• Os registros do teste local das seis edições foram idênticos entre R22 e R23. As comparações de imagem e som passaram. A diferença de ciclos entre execução acelerada e interpretada já existia na R22 e permaneceu igual. Também passaram os testes de EZGOTCHI, EZCARE, três evoluções de EZGROW e proteções.
+• ON/Meets. Quatro pares simulados de Fantasy e Wonder Garden, incluindo reabertura e cancelamento por Bluetooth. Passaram os testes de menus, relógio, Playdate e 288 grupos de apresentação de imagem no painel simulado.
+• 35 verificações de conexão, configuração AMOLED, identificação da build e atualizador. Os comandos de Windows, partições, configurações do SDK e fontes de 4U e Classics permanecem iguais aos da R22.
+• Verificação de sintaxe dos novos módulos com esp_now.h, a estrutura de configuração e as declarações Wi-Fi do ESP-IDF fixado no projeto, com dependências de plataforma simuladas. O README lista os comandos dos testes portáveis.
+
+Falta verificar nas placas
+
+Este ambiente não contém a ferramenta de compilação Xtensa e o ESP-IDF completo. Não foi gerado aplicativo para ESP32-S3. Compilação e link finais, tamanho no slot OTA, consumo de RAM, início do rádio, interferência, alcance, latência real do botão B e áudio no alto-falante continuam sujeitos ao teste em dois Nests físicos. Os arquivos de ROM e save não acompanham os pacotes.

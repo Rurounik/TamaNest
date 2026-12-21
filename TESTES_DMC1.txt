@@ -1,0 +1,82 @@
+Rurounik R45 AMOLED 2.16  |  R26 DMC1  |  1.12.0-r45a26-dmc1
+21/12/2026
+
+Escopo
+O teste de computador compila o mesmo núcleo C++ usado pelo componente do
+firmware. A interface em C foi executada com tarefas POSIX e substitutos
+para GPIO, relógio do sistema, FreeRTOS, áudio, LVGL e painel AMOLED.
+
+Resultados dos dumps
+Os quatro números hexadecimais representam os quadros RGB565 de abertura,
+fase inicial, retorno do repouso e status, respectivamente. O teste conta
+blocos não vazios de 64 KiB, entregas de quadro ao consultar a cada 5 ms,
+tempo com uma frequência de buzzer ativa na primeira rota e bytes do
+estado salvo no Linux. A contagem de quadros não mede FPS na placa.
+
+DMC GODZILLA    149ccb8b 12008e91 0bcecc74 7fa78ce1  pages=64  frames=107  sound_ms=7345  save=57840  PASS
+MONSTER HUNTER  159c9ad3 c4d865ea 3c8fd984 dd7baf5e  pages=68  frames=138  sound_ms=5810  save=57840  PASS
+DMC VER.1       1c65eb57 43f24896 cb3d67ec 4edcdebb  pages=41  frames=109  sound_ms=7595  save=57840  PASS
+DMC VER.2       d1e645d4 3bf1ffaa 289b7bfb 2a744442  pages=41  frames=109  sound_ms=7595  save=57840  PASS
+DMC VER.3       b115e624 1a9a999a fb2d4a6d 10d9557f  pages=44  frames=107  sound_ms=7350  save=57840  PASS
+DMC VER.4       c7c032a7 a5166cf2 f4896037 182cb5ad  pages=43  frames=107  sound_ms=7350  save=57840  PASS
+DMC VER.5       2482b482 2f633bf5 62864944 1a037b8b  pages=43  frames=107  sound_ms=7350  save=57840  PASS
+DMC XROS WARS   f9d58980 45901792 b8d074d4 18b813fe  pages=73  frames=91  sound_ms=6955  save=57840  PASS
+PASS launcher: header, title, group, folder and RIX1 cache upgrade
+PASS session: 2 launches, C hold, size, save, resume, exit, thumbnail
+
+Testes repetidos com e sem AddressSanitizer e UndefinedBehaviorSanitizer
+As oito edições produziram os mesmos 72 quadros nos dois modos de execução.
+A detecção automática de vazamentos do LeakSanitizer ficou desativada
+porque o ambiente usa ptrace. O teste conta as alocações do núcleo e exige
+zero pendências após fechamento e após falhas forçadas de alocação.
+
+Como verificar
+1. Instale os arquivos pessoais no cartão conforme LEIA_ME_DMC1.md.
+2. Execute os comandos de teste desse guia.
+3. Acrescente --sanitize ao primeiro comando para usar os sanitizadores.
+
+Rota principal, 100 segundos por edição
+- Validação do cabeçalho, imagem e BIOS. Verificação de falha por falta
+  de memória, imagem interna incorreta, nome diferente e índice RIX1 antigo.
+- Reinício dos dados de jogo na cópia volátil da V1 e da V2, ajuste do
+  relógio, quadro inicial, repouso, salvamento aos 80 s e restauração.
+- Comparação do relógio virtual aos 40 e 80 s. A diferença foi de 40 s
+  em todas as edições. A correção de Godzilla usa o endereço real da
+  variável de teste de tempo da edição.
+- Botões físicos simulados, despertar, status e retorno. Validação das
+  frequências geradas pelo núcleo. A saída do alto-falante não foi medida.
+- Retomada do estado de 95,505 s em uma nova instância com apenas 12
+  blocos de 64 KiB residentes. Comparação integral dos estados aos 100 s.
+- Rejeição de estados truncados, alterados e de outra edição. Recuperação
+  de arquivo temporário completo quando o nome definitivo está ausente.
+
+Rota alternativa
+- Retomada aos 80 s, abertura da alimentação, reação ao alimento e
+  entrada no treino. Conferência visual dos quadros extraídos.
+- Em Monster Hunter foram simulados mais 30 minutos antes dos cuidados.
+  No teste separado de 5.591 s a edição também respondeu após o repouso.
+
+Regressões da base R26
+- 23 testes de integração, metadados, provedores e transporte.
+- 9 testes do atualizador.
+- Verificação adicional de regras de troca com a rotina real de Wonder
+  Garden da base R26. O teste não usa rádio nem dois aparelhos físicos.
+PASS edition flags, non-gift activity, special cases, unmapped memory, inactive peer and packet integrity
+
+Ainda sem validação física
+O ambiente não possuía ESP-IDF 6.1, compilador Xtensa nem placa conectada.
+Faltam a compilação final, conferência do tamanho do aplicativo OTA, taxa
+de quadros, consumo, áudio e testes com microSD no aparelho. As três
+colaborações usam compatibilidade experimental com a BIOS 221017A.
+Não foram implementadas batalhas por conexão com outro aparelho.
+
+SHA-256 das entradas usadas nos testes
+2396260162e7c6b895d18b9d18d2925b46d8c15b3bc252df03dd0cef0f752da3  bios/internal_rom_221017A.bin
+396dc94e28c563770016390ab99b05b09b3d0d4b5704dc7a9e24744206a4a3ac  roms/DMC/DMC_Godzilla.bin
+6ddfeb6ee4fdbdd12a74532e256aad6b3aedcf2be84a0f2cb3e4de6cffed6a07  roms/DMC/DMC_MH.bin
+60b3e26d1bfbd66995c5535ee8d9c5992a1d3edf0061ede523a73e42fd4bb44c  roms/DMC/DMC_V1_Base.bin
+ddc90089bec63629b98403d1b8d359c78489fabed05f11be47eb6c41bbda0425  roms/DMC/DMC_V2_Base.bin
+2678be2519455fa76e7d872e20712b1ae1393f404cd68e558e0fa2e0df7bdb70  roms/DMC/DMC_V3_Base.bin
+430f1ab1f7ddb4166288b4e0ba2801883d3fcc6d469c4b3055fef56dd2625ebd  roms/DMC/DMC_V4_Base.bin
+27875b9ec02b1a6fb0adf2991d04a0ba394e48f7ce5db5314863785d9488d0ab  roms/DMC/DMC_V5_Base.bin
+35f4ae23450b21010f42beb9e6aa09913dd3389c64d478de58a2d1bba2df6c11  roms/DMC/DMC_Xros_Wars_Clean.bin

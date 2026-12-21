@@ -39,7 +39,7 @@ struct ble_gatt_attr {uint16_t handle;struct os_mbuf *om;};
 struct ble_gatt_svc {uint16_t start_handle,end_handle;ble_uuid_any_t uuid;};
 struct ble_gatt_chr {uint16_t def_handle,val_handle;uint8_t properties;ble_uuid_any_t uuid;};
 struct ble_gatt_dsc {uint16_t handle;ble_uuid_any_t uuid;};
-struct ble_hs_adv_fields {uint8_t flags;const uint8_t *name;uint8_t name_len,name_is_complete;const ble_uuid128_t *uuids128;uint8_t num_uuids128,uuids128_is_complete;};
+struct ble_hs_adv_fields {uint8_t flags;const uint8_t *name;uint8_t name_len,name_is_complete;const ble_uuid16_t *uuids16;uint8_t num_uuids16,uuids16_is_complete;const ble_uuid128_t *uuids128;uint8_t num_uuids128,uuids128_is_complete;};
 struct ble_gap_adv_params {uint8_t conn_mode,disc_mode;uint16_t itvl_min,itvl_max;};
 struct ble_gap_disc_params {uint16_t itvl,window;uint8_t passive,filter_duplicates;};
 struct ble_gap_conn_params {uint16_t scan_itvl,scan_window,itvl_min,itvl_max,latency,supervision_timeout,min_ce_len,max_ce_len;};
@@ -51,7 +51,7 @@ struct ble_gap_event {
   struct {int status;uint16_t conn_handle;} connect;
   struct {int reason;} disconnect;
   struct {uint16_t conn_handle,value;} mtu;
-  struct {uint16_t conn_handle,attr_handle;uint8_t cur_indicate;} subscribe;
+  struct {uint16_t conn_handle,attr_handle;uint8_t cur_indicate,cur_notify;} subscribe;
   struct {uint16_t conn_handle,attr_handle;struct os_mbuf *om;uint8_t indication;} notify_rx;
   struct {uint16_t conn_handle,attr_handle;int status;uint8_t indication;} notify_tx;
  };
