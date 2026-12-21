@@ -1,0 +1,147 @@
+name: Publish R26 DigiNOW2.4
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-diginow2-4.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == 'f4ba594a1b895414b62656d34775049ac8926ad6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify the reviewed source and reproduce both tested ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q source
+          git -C source fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/release-amoled-r26
+          test "$(git -C source rev-parse FETCH_HEAD)" = "76f8740a5d6f81bf1c84db05231eec919031ddad"
+          test "$(git -C source rev-parse 'FETCH_HEAD^{tree}')" = "77fee8bbc20a07468eef2fe2ab7b0e02ea9abb21"
+          git -C source -c core.autocrlf=false checkout -q --detach FETCH_HEAD
+          /usr/bin/python3 -I - <<'PACK'
+          from pathlib import Path
+          from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+          from datetime import datetime
+          from hashlib import sha256
+          base = Path("source")
+          files = sorted(p.relative_to(base).as_posix() for p in base.rglob("*")
+                         if p.is_file() and ".git" not in p.relative_to(base).parts)
+          if len(files) != 451:
+              raise SystemExit("Unexpected source file count")
+          stamps = {
+              "CMakeLists.txt": "162722",
+              "NOTICE.md": "162722",
+              "README.md": "162722",
+              "SOURCE_AUDIT.json": "162744",
+              "docs/LEIA_ME_DigiNOW2.md": "162722",
+              "docs/RELEASE.md": "162722",
+              "docs/TESTES_DigiNOW2.txt": "162722",
+              "main/main.c": "162722",
+              "main/our_classics/classic_6502.inc": "162110",
+              "main/our_classics/classic_6502/friends_bump22.h": "162214",
+              "main/our_classics/classic_6502/friends_v8_legacy.h": "162058",
+              "main/our_classics/classic_6502/friends_v8_model.h": "162214",
+              "main/our_classics/classic_6502/friends_v8_peer.h": "162214",
+              "main/our_classics/classic_6502/friends_v8_peer_disk.h": "162034",
+              "main/our_classics/classic_6502/friends_v8_selector.h": "162214",
+              "main/our_classics/friends_v8_board.inc": "162118",
+              "tests/friends_v8.c": "162444",
+              "tests/test_amoled_port.py": "162652",
+              "tests/test_friends_v8.py": "162444",
+              "tests/test_nest_ir.py": "162652",
+              "update_auto_amoled.py": "162722"
+          }
+          incremental = [
+              "CMakeLists.txt",
+              "NOTICE.md",
+              "README.md",
+              "SOURCE_AUDIT.json",
+              "components/dmc/ORIGIN.md",
+              "components/dmc/dmc.cpp",
+              "components/dmc/dmc.h",
+              "docs/LEIA_ME_DigiNOW2.md",
+              "docs/RELEASE.md",
+              "docs/TESTES_DigiNOW2.txt",
+              "docs/rurounik.svg",
+              "main/about_qr.h",
+              "main/dmc_keys.h",
+              "main/dmc_session.inc",
+              "main/main.c",
+              "main/our_classics/classic_6502.inc",
+              "main/our_classics/classic_6502/friends_bump22.h",
+              "main/our_classics/classic_6502/friends_v8_legacy.h",
+              "main/our_classics/classic_6502/friends_v8_model.h",
+              "main/our_classics/classic_6502/friends_v8_peer.h",
+              "main/our_classics/classic_6502/friends_v8_peer_disk.h",
+              "main/our_classics/classic_6502/friends_v8_selector.h",
+              "main/our_classics/friends_v8_board.inc",
+              "tests/dmc_pair.cpp",
+              "tests/dmc_pair.py",
+              "tests/dmc_test.py",
+              "tests/dmc_ui.c",
+              "tests/friends_v8.c",
+              "tests/test_amoled_port.py",
+              "tests/test_dmc_keys.py",
+              "tests/test_friends_v8.py",
+              "tests/test_nest_ir.py",
+              "update_auto_amoled.py"
+          ]
+          def package(name, paths, expected):
+              with ZipFile(name, "w") as z:
+                  for rel in paths:
+                      stamp = stamps.get(rel, "161228")
+                      info = ZipInfo(rel, datetime.strptime("20261221" + stamp, "%Y%m%d%H%M%S").timetuple()[:6])
+                      info.external_attr = 0o100644 << 16
+                      z.writestr(info, (base / rel).read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
+              with ZipFile(name) as z:
+                  if z.namelist() != paths or z.testzip() is not None:
+                      raise SystemExit("Archive verification failed")
+              digest = sha256(Path(name).read_bytes()).hexdigest()
+              print(name, len(paths), digest, flush=True)
+              if digest != expected:
+                  raise SystemExit("Archive differs from tested package")
+          package("Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Fontes.zip", files, "a2e72eb10a65bcb9e70b2f8e7703a8f521a94a1e8ac25a96a6e08db084eb5958")
+          package("Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Incremental.zip", incremental, "9b8c23674dbfc4c846d774bafadc43e3e71d1084b9198c20ccfb0b12dd64a520")
+          PACK
+      - name: Publish the source and incremental update as Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create amoled-r26-diginow2.4 --repo Rurounik/TamaNest \
+            --target 76f8740a5d6f81bf1c84db05231eec919031ddad --latest --title 'R26 DigiNOW2.4 · AMOLED 2.16″' \
+            Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Fontes.zip Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Incremental.zip --notes-file - <<'NOTES'
+          ![Rurounik](https://raw.githubusercontent.com/Rurounik/TamaNest/76f8740a5d6f81bf1c84db05231eec919031ddad/docs/rurounik.svg)
+
+          **Waveshare ESP32-S3-Touch-AMOLED-2.16** · 480 × 480 · ESP-IDF 6.1
+
+          [**Full source ZIP**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-diginow2.4/Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Fontes.zip) · [**Incremental ZIP**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-diginow2.4/Rurounik_R45_AMOLED216_R26_DigiNOW2_4_Incremental.zip) · [Windows guide](https://github.com/Rurounik/TamaNest/blob/76f8740a5d6f81bf1c84db05231eec919031ddad/README.md#build-on-windows) · [Guia em português](https://github.com/Rurounik/TamaNest/blob/76f8740a5d6f81bf1c84db05231eec919031ddad/docs/LEIA_ME_DigiNOW2.md)
+
+          ## Tamagotchi Friends
+
+          - **BUMP after evolution.** Friends now uses all eight letters of the player name. Changing character keeps the same profile from childhood to adulthood.
+          - **Previous saves.** On first load, TamaNest checks older virtual contacts against the IDs and full names in the native friend list. Keep your microSD and existing save files.
+          - **Gifts and letters.** Choose a friend after selecting a gift in Exchange → Give. Snack categories, letters to special contacts and cancellation now follow the native flow.
+
+          ## Digimon Color and Pendulum Color
+
+          - Hold **C** for two seconds to open the TamaNest Quick Menu. Tap **B+C** at home with no icon selected to open the Digimon settings. The **A+B+C → B+C** debug sequence stays available.
+          - Preview **LCD Colours**, **Saturation**, pixel effects and borders before resuming the game. These controls apply to both families.
+
+          ## Install
+
+          Use the **incremental ZIP** over DigiNOW2, 2.1, 2.2 or 2.3. Extract it in the AMOLED project root, keep the build cache and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd` with one compatible board connected. For a new project, choose **full source**.
+
+          Both downloads contain source code. Supply your own game dumps and internal ROMs. For the **LCD 1.54″**, use [R45](https://github.com/Rurounik/TamaNest/tree/release-r45).
+
+          ## Verification
+
+          The host tests passed 324 Friends connections across 36 character IDs, 28 additional Friends cases, 25 project tests and 9 updater tests. Two Digimon replay runs passed 472 cases each. The simulations cover the software paths. The ESP-IDF build and physical hardware still need separate verification.
+
+          [Test report](https://github.com/Rurounik/TamaNest/blob/76f8740a5d6f81bf1c84db05231eec919031ddad/docs/TESTES_DigiNOW2.txt) · [Release notes](https://github.com/Rurounik/TamaNest/blob/76f8740a5d6f81bf1c84db05231eec919031ddad/docs/RELEASE.md) · [Credits](https://github.com/Rurounik/TamaNest/blob/76f8740a5d6f81bf1c84db05231eec919031ddad/README.md#credits)
+          NOTES
