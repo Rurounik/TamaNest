@@ -21,7 +21,6 @@
 #define ESP_LOGW(t,...) ((void)0)
 #define SCR_W 480
 #define SCR_H 480
-#define MENU_HOLD_MS 2000
 #define LOW_BAT_PCT 5
 #include <math.h>
 #include "../main/our_classics/classic_audio.h"
@@ -74,6 +73,10 @@ static int s_bat_pct=90,s_audio_mode,s_brightness=30;
 static bool s_bat_chg,s_low_ack,s_low_exit,s_lcd_off_shown,s_emu_running,s_emu_task_alive;
 static void *s_emu_task_h,*s_disp,*s_emu;
 static bool s_vlcd_direct,s_t18,s_dmc_active,mix_pet,s_cls;
+static bool dc_has_frame,dc_show_sample;
+static void dc_sample_row(uint16_t *row,int y);
+static void dc_menu_ink(uint16_t c,uint16_t *ink,uint16_t *gap);
+static void dc_shell_preview(void);
 static _Atomic uint8_t s_btn_mask;
 static uint8_t s_keys;
 static uint32_t s_game_hz;
@@ -113,8 +116,8 @@ static void tone_push(uint64_t ns, uint32_t hz){(void)ns;if(hz)notes++;}
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
 typedef int nvs_handle_t;
-static char prefs[16][16];
-static int vals[16],used;
+static char prefs[32][16];
+static int vals[32],used;
 static int nvs_open(const char *s,int k,int *h){(void)k;assert(!strcmp(s,"settings"));*h=1;return ESP_OK;}
 static int nvs_get_i32(int h,const char *key,int32_t *v){
     assert(h==1);
@@ -123,11 +126,16 @@ static int nvs_get_i32(int h,const char *key,int32_t *v){
 }
 static void save_flag(const char *key,int value){
     int i=0;while(i<used && strcmp(key,prefs[i]))i++;
-    if(i==used){assert(i<16 && strlen(key)<16);strcpy(prefs[i],key);used++;}
+    if(i==used){assert(i<32 && strlen(key)<16);strcpy(prefs[i],key);used++;}
     vals[i]=value;
 }
 #define nvs_set_i32(h,k,v) save_flag(k,v)
-#define nvs_erase_key(h,k) save_flag(k,-1)
+static void erase_flag(const char *key){
+    for(int i=0;i<used;i++)if(!strcmp(prefs[i],key)){
+        used--;memmove(prefs[i],prefs[used],16);vals[i]=vals[used];return;
+    }
+}
+#define nvs_erase_key(h,k) erase_flag(k)
 #define nvs_commit(h) ((void)0)
 #define nvs_close(h) ((void)0)
 
@@ -135,7 +143,6 @@ static void list_item(char *o,size_t n,const char *l,const char *v){snprintf(o,n
 static void lcd_fx_info(int k){(void)k;}
 static int s_opt_y,opt;
 static void vlcd_text_small_center(int y,const char *str,int c){(void)y;(void)str;(void)c;}
-static void clock_sync_load(const char *f){(void)f;}
 static int option_pick(const char *title,const char *const *names,int n,int k,void (*info)(int)){
     (void)info;assert(n==4 && k>=0 && k<n);
     if(strstr(title,"AUDIO")){assert(!strcmp(names[3],"PIEZO"));return opt;}
@@ -160,19 +167,61 @@ static int esp_lv_adapter_dummy_draw_blit(void *d,int x,int y,int xe,int ye,uint
     presents++;return ESP_OK;
 }
 static void bsp_display_brightness_set(int v){lit=v;}
+static void assert_home_menu(void);
+static int64_t next_press;
+static uint16_t native_settings[DMC_HEIGHT*DMC_PITCH];
+static int opens;
+static const char *edit_keys;
+static void check_display_list(void);
+static void check_editor(void);
 static int run_list(const char *title,const char *const *items,int n,int sel){
     assert(dummy && s_vlcd_direct && s_dmc_active && sel>=0 && sel<n);
+    if(strstr(title,"QUICK") && next_press){
+        assert_home_menu();
+        next_press=0;
+        if(++opens==1)return 0; // resume, release, then open a second time
+    }
     const int cmd[]={3,0,4,2,3,3,1,4,5,-1,4,5,7,10,10};
     assert(menu_calls<15);
     if(strstr(title,"QUICK")){assert(n==11 && strstr(items[3],"DISPLAY") && strstr(items[4],"BORDER") && strstr(items[5],"GAME"));}
     else if(strstr(title,"SIZE")){assert(n==5 && sel==3);}
-    else {assert(strstr(title,"DISPLAY") && n==6 && strstr(items[4],"SATURATION") && strstr(items[1],"LCD COLOURS"));}
+    else {
+        assert(strstr(title,"DISPLAY") && n==6 && strstr(items[4],"SATURATION") && strstr(items[1],"LCD COLOURS"));
+        check_display_list();
+        if(cmd[menu_calls]==4)edit_keys="bbbbbbc";
+    }
     return cmd[menu_calls++];
 }
-static void keys_poll(void){
+static uint8_t keys_poll(void){
+    if(edit_keys){
+        check_editor();
+        const char c=*edit_keys++;
+        assert(c=='a' || c=='b' || c=='c');
+        if(c=='c')edit_keys=NULL;
+        return c=='a' ? 1 : c=='b' ? 2 : 4;
+    }
     int64_t ms=(esp_timer_get_time()-start)/1000;
     assert(ms<30000);
-    s_keys=(ms>=1600 && ms<3900) || (ms>=4800 && ms<7100) ? 4 : 0;
+    if(!s_emu_running){s_keys=0;return 0;}
+    if(!opens && elapsed<1100){
+        // Open the cartridge menu with BC, then hold C on that screen.
+        s_keys=elapsed>=250 && elapsed<335 ? 6 : 0;
+        return 0;
+    }
+    if(opens==1){
+        // Returning from the launcher must leave the cartridge menu open.
+        // Back out with a short C before the next solo C hold.
+        static uint64_t resumed;
+        if(!resumed)resumed=elapsed;
+        const uint64_t t=elapsed-resumed;
+        if(t<1300){
+            s_keys=t>=250 && t<440 ? 4 : 0;
+            return 0;
+        }
+    }
+    if(!next_press)next_press=ms+350;
+    s_keys=ms>=next_press ? 4 : 0; // hold solo C until the first draw
+    return 0;
 }
 static void show_error(const char *a,const char *b){fprintf(stderr,"%s %s\n",a,b);abort();}
 #define NOOP() ((void)0)
@@ -219,12 +268,8 @@ static bool clock_shown(void){return false;}
 static void game_clock_draw(void){}
 static void battery_draw(void){}
 static void flip_toggle(void){s_flip=(s_flip+1)%4;}
-static int level_edit(const char *title,const int *steps,int n,int v,void (*apply)(int)){
-    assert(strstr(title,"SATURATION") && n==16 && v==100 && steps[0]==50 && steps[n-1]==200);
-    apply(160); return 160;
-}
 static int seen_border,seen_game;
-static void border_menu(void){seen_border++;}
+static void border_menu(void){dc_shell_preview();seen_border++;}
 static void game_menu(void){seen_game++;assert(s_audio_mode==AU_PIEZO);}
 static void tool_msg(const char *a,const char *b,const uint8_t *p){(void)a;(void)b;(void)p;}
 static uint16_t dc_border_px(uint16_t,int,int);
@@ -238,7 +283,71 @@ static bool s_shot_ok,s_shot_bgr,s_shot_inv;
 static uint16_t s_shot[128][128];
 static void shot_grab(void){memcpy(s_shot,s_shown,sizeof s_shot);s_shot_ok=true;}
 #include "panel_test.inc"
+#define VL 160
+#define XPAL_END 8
+#define MENU_GRID_LUT 1
+#define colour_fx_on() true
+static uint16_t PAL[]={0xb60e,0x5beb,0x0000,0xffff},PAL_GRID[4],XPAL[]={0x4699,0xd5ca,0x5b91,0xcdef};
+static uint16_t *s_grid_lut;
+static uint8_t s_vlcd[VL*VL];
+static int s_ov_text,s_ov_y,s_ovpic_n;
+#define ov_pixel(a,b) (0)
+#define ovpic_row(...) ((void)0)
+static void vlcd_clear(int c){memset(s_vlcd,c,sizeof s_vlcd);}
+static void vlcd_rect(int x,int y,int w,int h,int c){
+    assert(x>=0 && y>=0 && x+w<=VL && y+h<=VL);
+    for(int i=0;i<h;i++)memset(s_vlcd+VL*(y+i)+x,c,w);
+}
+#include "../main/font_small.h"
+static int s_clip_l,s_clip_r=VL;
+#define vlcd_text_center(...) ((void)0)
+#define vlcd_battery NOOP
+#define vlcd_clock NOOP
+#define vlcd_title(t) ((void)(t))
+#include "menu_test.inc"
+#define MENU_HOLD_MS 2000
 #include "../main/dmc_session.inc"
+static int editor_frames;
+static void check_display_list(void){
+    assert(dc_show_sample && dc_has_frame && s_vlcd_direct);
+    vlcd_clear(0);
+    vlcd_present();
+    assert(s_fb[0]==dc_tint(PAL[0]) && s_fb[2]==dc_dim(dc_tint(PAL[0]),3));
+    assert(s_fb[430*480+80]==dc_tint(0x0000));
+    assert(s_fb[430*480+180]==dc_tint(0xffff));
+    const int z=dc_zoom,h=z==5 ? 100 : 96;
+    const int cols=z<=3 ? 96 : 320/z;
+    for(int y=0;y<h;y++)for(int x=0;x<cols*z;x++){
+        uint16_t raw=s_shown[(96-h/z)/2+y/z][(96-cols)/2+x/z];
+        assert(s_fb[(318+y)*480+(480-cols*z)/2+x]==dc_border_px(raw,x,y));
+    }
+}
+static void check_editor(void){
+    assert(!dc_show_sample && dc_has_frame && s_vlcd_direct);
+    int z=dc_zoom,off=(480-z*96)/2;
+    for(int y=0;y<96*z && y+off<436;y+=7)for(int x=0;x<96*z;x+=5){
+        uint16_t raw=s_shown[y/z][x/z];
+        assert(dc_tint(raw)==dc_rgb(raw));
+        assert(s_fb[(off+y)*480+off+x]==dc_border_px(raw,x,y));
+    }
+    assert(s_fb[436*480+63]==dc_tint(PAL[2]));
+    char label[12];snprintf(label,sizeof label,"SAT %d%%",dc_sat);
+    assert(5+vlcd_text_small(0,0,label,0,true)<52);
+    editor_frames++;
+}
+static void assert_home_menu(void){
+    assert(dc_state()==DC_PAUSED && s_keys==4 && !s_btn_mask);
+    assert((esp_timer_get_time()-start)/1000-next_press>=MENU_HOLD_MS);
+    if(!opens)assert(!memcmp(native_settings,dmc_screen(dc_guest),sizeof native_settings));
+    else assert(dmc_key_mode(dc_guest)==DMC_KEYS_IDLE);
+    if(opens>=2){
+        // Check the game after leaving Display, then again after reopening
+        // the same ROM. Values in the menu alone aren't proof of a redraw.
+        assert(dc_lcd && dc_sat==160 && dc_zoom==5 && dc_strength==3 && dc_effect==FX_STRIPES);
+        for(int y=0;y<480;y+=7)for(int x=0;x<480;x+=9)
+            assert(s_fb[y*480+x]==dc_border_px(s_shown[y/5][x/5],x,y));
+    }
+}
 static void verify_motion(void){
     DcMotion m={0};
     assert(dc_motion_input(&m,false,7,0,0)==7 && !starts);
@@ -313,6 +422,11 @@ static void verify_controls(void){
     int16_t src[256],pcm[256];
     char key[16];audio_key(key,sizeof key,"one.bin");save_flag(key,CL_AUDIO_ORIGINAL);
     s_dmc_active=true;audio_mode_load("one.bin");assert(s_audio_mode==AU_PIEZO);
+    assert(!s_clock_sync);
+    clock_sync_toggle();assert(s_clock_sync && s_clk_resync);
+    audio_mode_load("two.bin");assert(!s_clock_sync && !s_clk_resync);
+    audio_mode_load("one.bin");assert(s_clock_sync);
+    clock_sync_toggle();audio_mode_load("one.bin");assert(!s_clock_sync);
     render_tone(3948,pcm);
     int changes=0;
     for(int i=1;i<256;i++)if(pcm[i]!=pcm[i-1])++changes;
@@ -327,7 +441,7 @@ static void verify_controls(void){
     s_dmc_active=false;audio_mode_load("one.bin");assert(!s_audio_mode);
     audio_mode_load("two.bin");assert(s_audio_mode==2);
     puts("PASS audio: DMC PIEZO default, 3948 Hz synthesis, envelope, Original, per-ROM NVS");
-    static uint16_t lut[65536];s_col_lut=lut;
+    static uint16_t lut[65536];s_col_lut=s_grid_lut=lut;
     for(int i=0;i<65536;++i)lut[i]=(uint16_t)~i;
     esp_lv_adapter_set_dummy_draw(s_disp,true);
     for(int y=0;y<96;y++)for(int x=0;x<96;x++)s_ready[y][x]=(uint16_t)(101*y+x*31);
@@ -405,6 +519,37 @@ static void verify_controls(void){
         s_shell_pic=s_bars_on=false;
     }
     dc_lcd=false;dc_sat=100;dc_colours();
+    // A/B travel over all 16 saturation levels. Returning to the first
+    // value must restore an unmodified picture and avoid an NVS write.
+    s_vlcd_direct=true;
+    int before=used;
+    edit_keys="aaaaa" "bbbbbbbbbbbbbbb" "aaaaaaaaaa" "c";
+    dc_saturation_edit();
+    assert(!edit_keys && !dc_lut && dc_sat==100 && editor_frames==31 && used==before);
+    editor_frames=0;
+    dc_lcd=true;dc_sat_set(150);
+    assert(dc_lut);
+    for(int z=1;z<=5;z++){
+        dc_zoom=z;
+        for(int fx=0;fx<4;fx++){
+            dc_effect=fx;
+            dc_show_sample=true;check_display_list();dc_show_sample=false;
+            s_shell_pic=true;dc_shell_preview();
+            assert(dc_zoom==z);
+            dc_zoom=z==5 ? 4 : z;
+            assert(s_fb[21*480+43]==dc_border_px(shell_at(43,21),43,21));
+            dc_zoom=z;
+            s_shell_pic=false;
+        }
+    }
+    dc_preview_frame();memcpy(split,s_fb,sizeof split);
+    free(dc_lut);dc_lut=NULL; // force the low-PSRAM fallback
+    dc_preview_frame();assert(!memcmp(split,s_fb,sizeof split));
+    dc_lcd=false;dc_sat_set(100);
+    s_dmc_active=false;vlcd_clear(0);vlcd_present();
+    assert(s_fb[0]==lut[PAL[0]] && s_fb[2]==lut[PAL[0]]);
+    s_vlcd_direct=false;
+    puts("PASS live menu: 16 levels, full scale/FX sweep, borders, low PSRAM and palette isolation");
     char name[80],path[128];
     for(int mode=0;mode<2;mode++){
         s_dmc_active=mode;
@@ -423,10 +568,106 @@ static void verify_controls(void){
     puts("PASS panel: 60 scale/effect/strength combinations, RGB565, clipping, retry and wake");
 }
 
+static void expect_bc(Dmc *d, bool idle){
+    DcChords c={0};
+    int requests=0;
+    assert((dmc_key_mode(d)==DMC_KEYS_IDLE)==idle);
+    for(int us=0;us<=40000;us+=5000){
+        uint8_t k=dc_chord_keys(&c,dmc_key_mode(d),6,us);
+        if(idle){assert(!k || k==DMC_SETTINGS);requests+=k==DMC_SETTINGS;}
+        else if(us==40000)assert(k==6);
+    }
+    assert(requests==idle);
+}
+static void verify_shortcuts(Dmc *d){
+    assert(dmc_save(d,"test.sav")==DMC_OK);
+    expect_bc(d,true);
+    // Reference only: drive the raw emulated pins directly, bypassing the
+    // launcher. Compare BC against the cartridge's original long-C screen.
+    assert(dmc_step(d,2600000,4) && dmc_step(d,500000,0));
+    assert(dmc_key_mode(d)==DMC_KEYS_GAME);
+    memcpy(native_settings,dmc_screen(d),sizeof native_settings);
+    expect_bc(d,false);
+    const int duration[]={15,80,2600};
+    for(int i=0;i<3;i++){
+        assert(dmc_resume(d,"test.sav")==DMC_OK);
+        DcChords c={0};
+        DcHostKeys host={0};
+        int requests=0;
+        for(int ms=0;ms<duration[i]+700;ms+=5){
+            const uint8_t raw=dc_game_keys(&host,ms<duration[i] ? 6 : 0,ms*1000);
+            const uint8_t k=dc_chord_keys(&c,dmc_key_mode(d),raw,ms*1000);
+            assert(!k || k==DMC_SETTINGS);
+            requests+=k==DMC_SETTINGS;
+            assert(dmc_step(d,5000,k));
+            if(ms==195)assert(dmc_key_mode(d)==DMC_KEYS_GAME);
+        }
+        assert(requests==1 && !memcmp(native_settings,dmc_screen(d),sizeof native_settings));
+        // A short C still backs out, without opening the TamaNest menu.
+        for(int ms=0;ms<900;ms+=5){
+            const uint8_t raw=dc_game_keys(&host,ms<100 ? 4 : 0,ms*1000);
+            const uint8_t k=dc_chord_keys(&c,dmc_key_mode(d),raw,ms*1000);
+            assert(dmc_step(d,5000,k));
+        }
+        assert(dmc_key_mode(d)==DMC_KEYS_IDLE);
+    }
+    assert(dmc_resume(d,"test.sav")==DMC_OK);
+    // The seven selectable icons all share the home screen's scene ID.
+    for(int i=0;i<8;i++){
+        assert(dmc_step(d,125000,1) && dmc_step(d,475000,0));
+        expect_bc(d,i==7);
+    }
+    assert(dmc_resume(d,"test.sav")==DMC_OK);
+    assert(dmc_step(d,125000,2) && dmc_step(d,475000,0));
+    expect_bc(d,false); // clock
+    assert(dmc_resume(d,"test.sav")==DMC_OK);
+    assert(dmc_step(d,150000,7) && dmc_step(d,800000,0));
+    expect_bc(d,false); // waiting for BC after ABC
+    assert(dmc_step(d,2800000,0));
+    expect_bc(d,true);  // native sequence timed out
+    assert(dmc_resume(d,"test.sav")==DMC_OK);
+}
+static void verify_rom_display(Dmc *d,uint32_t fp){
+    static uint16_t shown[480*480];
+    const uint16_t *src=dmc_screen(d);
+    for(int y=0;y<96;y++)memcpy(s_ready[y],src+y*DMC_PITCH,96*2);
+    esp_lv_adapter_set_dummy_draw(s_disp,true);
+    s_dmc_active=dc_light=true;
+    dc_effect=FX_OFF;dc_strength=1;dc_zoom=4;
+    int different[4]={0};
+    for(int i=0;i<4;i++){
+        dc_lcd=i==1;
+        dc_sat=(int[]){100,100,50,200}[i];
+        dc_colours();
+        bool full=true;dc_picture=true;
+        dc_present(&full);
+        assert(dc_has_frame && !full && !dc_picture);
+        for(int y=0;y<96;y++)for(int x=0;x<96;x++){
+            const uint16_t raw=src[y*DMC_PITCH+x];
+            const uint16_t p=s_fb[(48+y*4)*480+48+x*4];
+            assert(s_shown[y][x]==raw && p==dc_rgb(raw));
+            different[i]+=raw!=p;
+        }
+        assert(i ? different[i]>0 : !different[i]);
+        memcpy(shown,s_fb,sizeof shown);
+        s_vlcd_direct=dc_show_sample=true;
+        check_display_list();
+        dc_show_sample=false;
+        dc_preview_frame();
+        assert(!memcmp(shown,s_fb,sizeof shown) && !dc_picture);
+        s_vlcd_direct=false;
+    }
+    printf("PASS colour %08x changed/9216 LCD=%d 50%%=%d 200%%=%d\n",
+           (unsigned)fp,different[1],different[2],different[3]);
+    dc_lcd=false;dc_sat=100;dc_colours();
+    dc_has_frame=s_dmc_active=dc_light=false;
+    esp_lv_adapter_set_dummy_draw(s_disp,false);
+}
 static void verify_thumbnail(const char *file,uint32_t fp){
     Dmc *d=NULL;
     assert(dmc_open(&d,image_path,dmc_is_penc(fp)?"/sdcard/bios/internal_rom_231024A.bin":
         "/sdcard/bios/internal_rom_221017A.bin",fp,dc_alloc,free)==DMC_OK);
+    expect_bc(d,false); // cold boot
     bool existing=fp==0xc0f1c9a2u || fp==0xe05f1c5cu || fp==0xd6171aa0u || fp==0x004b3989u || fp==0x8b67f6fbu;
     const char *keys=existing?"..babbaaaaaaaaac..........":"..baaaaaaaaac..........";
     for(const char *k=keys;*k;k++){
@@ -434,9 +675,14 @@ static void verify_thumbnail(const char *file,uint32_t fp){
         assert(dmc_step(d,115000,b) && dmc_step(d,285000,0));
     }
     for(int t=0;t<880;t++)assert(dmc_step(d,100000,0));
-    if(!dmc_screen_on(d))assert(dmc_step(d,115000,1));
+    if(!dmc_screen_on(d)){
+        expect_bc(d,false);
+        assert(dmc_step(d,115000,1));
+    }
     for(int t=0;t<200;t++){assert(dmc_step(d,5000,0));dmc_take_rows(d);}
     assert(dmc_debug_screen(d));
+    verify_shortcuts(d);
+    verify_rom_display(d,fp);
     /* A highlights the icon while the pet still walks. Compare the last
      * eligible pose just before B opens the overlay. */
     assert(dmc_step(d,125000,1) && dmc_step(d,475000,0));
@@ -450,6 +696,7 @@ static void verify_thumbnail(const char *file,uint32_t fp){
     assert(transparent>0 && transparent<before.w*before.h);
     assert(dmc_step(d,125000,2) && dmc_step(d,475000,0));
     dmc_take_rows(d);
+    expect_bc(d,false); // Status
     remove("test.pet");
     dc_thumbnail(d,file);
     FILE *f=fopen("test.pet","rb");assert(f);
@@ -480,7 +727,7 @@ int main(int argc,char **argv){
     puts("PASS launcher: header, title, group, folder and RIX1 cache upgrade");
     verify_motion();
     verify_controls();
-    remove("test.sav");
+    puts("PASS BC matches native settings, C tap returns, icons, clock, Status and ABC timeout");
     for(pass=0;pass<2;pass++){
         presents=0;
         dmc_session(file);
@@ -492,6 +739,7 @@ int main(int argc,char **argv){
         assert(!dc_lut && dc_sat==160 && dc_lcd && s_flip==1 && s_time_warp==1);
         if(!pass)assert(menu_calls==14 && seen_border && seen_game);
     }
-    assert(menu_calls==15 && notes>0 && !pet.magic); // no pet at the title screen
-    puts("PASS session: 2 launches, C hold, display, save, resume, exit, no title screen thumbnail");
+    // Resume, Save Now, Save and Exit, then Save and Exit on the second launch.
+    assert(menu_calls==15 && opens==4 && notes>0 && pet.magic==PET_MAGIC && editor_frames>=7);
+    puts("PASS session: C hold at 2s, resume, reopen, display, save, exit and relaunch");
 }

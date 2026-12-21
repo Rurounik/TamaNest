@@ -3,13 +3,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Rurounik/TamaNest/archive/refs/heads/release-amoled-r26.zip"><strong>Download source ZIP ↓</strong></a> &nbsp; · &nbsp;
+  <a href="#build-on-windows"><strong>Build on Windows</strong></a> &nbsp; · &nbsp;
   <a href="docs/RELEASE.md">Release notes</a> &nbsp; · &nbsp;
   <a href="docs/LEIA_ME_DigiNOW2.md">Guia em português</a> &nbsp; · &nbsp;
   <a href="https://github.com/Rurounik/TamaNest/tree/release-r45">LCD 1.54″ edition</a>
 </p>
 
-# R26 DigiNOW2 · AMOLED 2.16″
+# R26 DigiNOW2.4 · AMOLED 2.16″
 
 **Waveshare ESP32-S3-Touch-AMOLED-2.16** &nbsp; · &nbsp; 480 × 480 &nbsp; · &nbsp; ESP-IDF 6.1 &nbsp; · &nbsp; 21 December 2026
 
@@ -17,7 +17,19 @@ Raise a virtual pet, save its progress to microSD and connect two handhelds from
 
 [Build on Windows](#build-on-windows) · [microSD](#set-up-your-microsd) · [Buttons](#digimon-controls) · [Wireless](#connect-two-handhelds) · [Tests](#verification)
 
-## What's in DigiNOW2
+## Tamagotchi Friends
+
+BUMP now keeps the same player name and friends through evolution. **Exchange → Give** opens the friend selector after you choose a gift. **Text** keeps the recipient selected in the game. The original limit of five daily BUMPs and the optional Unlimited setting remain available.
+
+Keep your existing microSD card and load your usual save. On first load, TamaNest can recover older virtual contacts when their IDs and full names still match the native friend list. It leaves the old files in place.
+
+## Digimon menus
+
+Hold **C** alone for **2 seconds** to open the **TamaNest Quick Menu**. To open the **Digimon settings**, tap **B+C** together at home with no icon selected. A short **C** still goes back. The native **A+B+C → B+C** debug sequence keeps priority.
+
+Open **Display** to see the current picture and colour samples. **LCD Colours** updates the preview immediately. In **Saturation**, use **A** to decrease, **B** to increase and **C** to keep the setting. The game stays paused. **Border** previews the shell at 4× when the game uses 5× full screen.
+
+## What's in DigiNOW2.4
 
 | Family | Supported editions |
 | --- | --- |
@@ -28,10 +40,10 @@ The game list shows the current Digimon with a transparent background. The Quick
 
 ## Build on Windows
 
-1. Install **Git** and **Python 3**. [Download the source](https://github.com/Rurounik/TamaNest/archive/refs/heads/release-amoled-r26.zip) and extract it into a separate folder for AMOLED.
+1. Install **Git** and **Python 3**. Extract the complete DigiNOW2.4 source into a separate AMOLED folder. For an existing DigiNOW2, DigiNOW2.1, DigiNOW2.2 or DigiNOW2.3 build, extract the incremental ZIP over the project root and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd` on one compatible device.
 2. Open that folder and run `MULTIBOOT_BUILD.cmd`. The first build installs ESP-IDF 6.1 if needed. Keep the generated SDK and build folders for subsequent builds.
 3. Close the serial monitor and connect **one board** with a USB data cable. Run `MULTIBOOT_CHECK.cmd` to inspect the installation and partition layout without writing.
-4. If the check passes, run `MULTIBOOT_UPDATE_FAST.cmd`. Confirm **R26 DIGINOW2** in **Settings → Update**. Repeat the check and update for the other board.
+4. If the check passes, run `MULTIBOOT_UPDATE_FAST.cmd`. Confirm **R26 DIGINOW2.4** in **Settings → Update**. Repeat the check and update for the other board.
 
 > [!IMPORTANT]
 > The USB updater requires an existing compatible AMOLED installation. If the check fails, stop and read the reported error. Blank boards need an initial installation. Keep the LCD and AMOLED builds in separate folders.
@@ -68,7 +80,9 @@ Choose **COLOUR TMGC** to open a Digimon game. Saves live in `saves/`. To refres
 
 | Action | Buttons |
 | --- | --- |
-| Open the Quick Menu | Hold **C** alone for two seconds. |
+| Open the TamaNest Quick Menu | Hold **C** alone for **2 seconds**. |
+| Open the Digimon settings | Tap **B+C** together at home with no icon selected. |
+| Go back in the game | Tap and release **C**. |
 | Speed up the game clock | At home with the clock closed, press **A+B+C**, release, then press **B+C**. |
 | Open the native debug menu | Repeat the sequence on **Status → Age / Weight** with the weight visible. |
 | Register a manual swing | During **COUNT!** on Pendulum Color, press and release **A+B+C**. |
@@ -79,7 +93,7 @@ For a clean image, set **LCD Colours** and **LCD Effect** to **Off** and **Satur
 
 ## Connect two handhelds
 
-Run DigiNOW2 on both devices. Open the matching activity, wait for both screens to be ready and **tap B on one device**. For a Digimon battle, make sure both pets are eligible and have enough DP.
+Use matching versions on both devices. Open the matching activity, wait for both screens to be ready and **tap B on one device**. For a Digimon battle, make sure both pets are eligible and have enough DP.
 
 | Pair | Select in the game |
 | --- | --- |
@@ -93,6 +107,8 @@ The handhelds communicate directly over ESP-NOW on channel 6. The local link is 
 ## Verification
 
 [Current test report](docs/TESTES_DigiNOW2.txt) · [Source audit](SOURCE_AUDIT.json) · [Test programs](tests/)
+
+Friends passed 324 simulated connections across 36 character IDs. A separate growth test reconnected the same friend as a child, teen and adult after reloading the save.
 
 Linux replay tests covered **472 paired cases** with normal growth and the same **472** with the debug timer. The radio and panel were simulated. Physical RF performance and a final ESP-IDF build still need verification. Collaboration editions use experimental compatibility mappings.
 
@@ -114,7 +130,7 @@ The [test report](docs/TESTES_DigiNOW2.txt) lists additional replay commands for
 
 This **Rurounik** edition is an independent modification of [TamaNest 1.12.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest). It builds on [TamaEmu by maragotchi](https://github.com/maragotchi/tamaemu), [Paramix Studio by mameise](https://github.com/mameise/Paramix-Studio) and [R45 Classics](https://github.com/Rurounik/TamaNest/tree/release-r45).
 
-[Source for this edition](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) · [GPL-3.0](LICENSE) · [Notices](NOTICE.md) · [Digimon core credits](components/dmc/ORIGIN.md)
+[DigiNOW2 base source](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) · [GPL-3.0](LICENSE) · [Notices](NOTICE.md) · [Digimon core credits](components/dmc/ORIGIN.md)
 
 <details>
 <summary>Full credits and licence terms</summary>

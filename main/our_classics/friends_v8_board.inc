@@ -92,6 +92,12 @@ static bool f8_cpu_service(cx_session *g,uint64_t cycles){
             }
             vintage_t7_set_buttons(0);
             d->checkpoint_valid=vintage_tn_friends_local_roster(&d->checkpoint_roster,&d->checkpoint_profile);
+            /* An invalid roster can reject the selector before any exchange.
+             * After the native cancel, close the overlay without authorizing
+             * a save or turning a declined connection into a fatal write error. */
+            if(!d->applied&&!d->checkpoint_valid){
+                f8_phase_set(g,F8_SAVE);return true;
+            }
             if(d->applied){
                 if(d->exchange.op)d->after_count=vintage_t7_ram_read(fp_addr(d->exchange.item));
                 if(d->op==0x11)d->has_receipt=vintage_tn_friends_local_text_receipt(d->receipt);
@@ -201,6 +207,10 @@ static bool f8_ui_service(cx_session *g,uint8_t keys,bool *save_pending,bool *sa
                           int64_t *last_save){
     f8_device *d=g->fv8;f8_phase p=f8_phase_get(g);
     if(p==F8_SAVE){
+        if(!d->applied&&!d->checkpoint_valid){
+            d->ui_open=d->ui_armed=false;d->post_save_ok=false;
+            f8_phase_set(g,F8_IDLE);return false;
+        }
         ESP_LOGI(TAG,"[FV8_FIX06] checkpoint begin UI stack free=%u",(unsigned)uxTaskGetStackHighWaterMark(NULL));
         /* Prepare a peer-side change only after the native outcome is observed.
          * Bind it to the exact next guest checkpoint before writing the save. */

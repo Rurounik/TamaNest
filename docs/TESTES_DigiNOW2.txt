@@ -1,8 +1,27 @@
-TamaNest AMOLED 2.16 · R26 DigiNOW2 · 21/12/2026
+Rurounik AMOLED 2.16 · R26 DigiNOW2.4 · 21/12/2026
 
 Ambiente e limites
 
 Testes no Linux com as imagens e ROMs internas fornecidas. O emulador executou o código dos jogos. O painel, os botões físicos, as chamadas de sistema da placa e o enlace de rádio foram simulados. A bancada não tinha o SDK ESP-IDF, o compilador Xtensa ou as duas placas. Ficam por medir a resposta dos botões reais, o uso de memória, o som, a aparência no painel e o alcance do ESP-NOW no hardware.
+
+Tamagotchi Friends · DigiNOW2.4
+
+• A ROM E9B7AB38 envia o nome completo pelos endereços 0308 a 030F. O byte 0310 identifica o personagem. A 2.3 pulava a primeira letra e incluía o personagem. Isso mudava o perfil após evoluir. Os códigos acima de 26 também falhavam na validação do alfabeto.
+• Em uma cópia em memória de um save anterior, o EZGROW acionou as evoluções 6 → 10 → 34 da própria ROM. A versão anterior perdeu a chave do perfil na primeira evolução e recusou o perfil adulto. Na 2.4, o BFF BUMP funcionou nas três fases. A amizade com o mesmo contato passou de 1 a 2 e depois a 3, inclusive com a restauração de um índice antigo simulado. O outro contato manteve sua pontuação.
+• Foram 324 conexões no núcleo 6502 compilado no PC. Para isolar a leitura do perfil, variamos o código do personagem em cópias na memória, de 1 a 36. Para cada código, testamos BFF nos dois sentidos, Visit e Host, envio e recebimento de presente, Special e os dois sentidos de Text. Cada caso incluiu restauração do estado serializado. O seletor, o protocolo e os arquivos auxiliares usaram o código do projeto. O teste simulou a placa e a gravação do save principal.
+• Mais 28 casos cobriram cancelamento, nome de uma letra, perfil inválido, presentes, cartas com os códigos 37 e 38 da agenda, quinto BUMP, bloqueio do sexto no modo Original e liberação em Unlimited. Os 28 e uma série de nove conexões passaram também com AddressSanitizer e UndefinedBehaviorSanitizer.
+• Os testes sintéticos em tests/friends_v8.c verificam de uma a oito letras, agenda cheia e remoção, os 120 itens, proteção contra repetição de troca, recuperação de vínculos e verificação de transações pelo número e CRC do save. Rodam sem ROM ou save pessoal.
+• O teste usou dados anteriores fornecidos pelo usuário. A ROM e o save de entrada permaneceram idênticos e estão fora dos pacotes. Falta validar o microSD, a compilação ESP-IDF e o aparelho físico.
+
+Menus do TamaNest e do Digimon na DigiNOW2.4
+
+• 960 combinações de ordem, defasagem, duração e soltura de B+C na rotina de botões. Toques de 5 a 100 ms após a detecção de ambos os botões. A janela de 35 ms distingue A+B+C em qualquer ordem. B+C não precisa ficar pressionado durante essa janela.
+• Testes das 17 edições e três variantes PenC. O atalho ficou restrito à tela inicial sem ícone. Houve bloqueio nos sete ícones selecionáveis, no relógio, em Status, nas configurações do jogo e durante a sequência de debug.
+• B+C por 15 ms, 80 ms ou 2,6 s gerou uma única abertura das configurações do Digimon. A tela coincidiu pixel a pixel com a obtida pelo C longo na entrada direta da ROM. Um toque curto em C voltou à tela inicial.
+• Em 50 variações de tempo por edição (850 ao todo), a ROM entrou nas configurações entre 80 e 115 ms após o início de B+C no simulador. Esse intervalo mede a mudança de estado, sem o tempo de desenho do painel.
+• No teste com duas threads, segurar C sozinho por 2 s abriu o Quick Menu do TamaNest com C ainda pressionado, tanto sobre as configurações do Digimon quanto na tela inicial.
+• Os testes com AddressSanitizer e UndefinedBehaviorSanitizer passaram. O ambiente não permitiu o rastreamento pelo LeakSanitizer, que foi desativado na repetição.
+• O tempo real entre pressionar os botões e ver o menu na placa ainda não foi medido.
 
 Comandos físicos reproduzidos em 17 edições
 
@@ -25,14 +44,22 @@ Total                                 472/472          472/472
 
 O primeiro dispositivo inicia. Contam-se as duas direções e as combinações de unidades da mesma edição. A matriz usa atraso, perda inicial, confirmações descartadas e retransmissões. Os casos adicionais incluem acionamento simultâneo, modos incompatíveis, cancelamento, reconexão e comunicação sem perdas. São 472 cenários executados com dois preparos. As medições do simulador não representam a latência de rádio física.
 
+Display e cor na DigiNOW2.4
+
+• Nas 17 edições e em mais três imagens alternativas PenC, a comparação usou 9.216 pixels de cada tela inicial. Com LCD Colours desligado, Saturation em 100% e LCD Effect desligado, todos os pixels mantiveram a cor original.
+• Com os demais ajustes neutros, LCD Colours mudou de 7.778 a 9.071 pixels por tela. Saturation em 50% mudou de 5.592 a 8.486 pixels e em 200% mudou de 7.263 a 9.141 pixels. Os valores medem as diferenças digitais nos quadros testados.
+• O teste comparou a prévia integral com o quadro enviado ao painel simulado, percorreu os 16 níveis de saturação e verificou a paleta do Quick Menu. A sessão simulada mudou para 160%, LCD Colours ligado, Stripe 3× e tela 5×. Os pixels foram conferidos após retomar e reabrir a ROM.
+• Testes do recorte e da moldura em cinco tamanhos com quatro efeitos, incluindo a prévia em 4× para o modo 5×. A bancada usa uma imagem de teste no lugar da leitura de PNG da placa. O caminho sem tabela de cores, com pouca memória, reproduziu a mesma imagem.
+• Os testes incluíram as preferências de áudio e Clock Sync por ROM. Os botões e a memória NVS da placa foram simulados. A prévia de saturação usa a rotina real de edição e a fonte do firmware.
+
 Painel, áudio e persistência
 
 • 76 capturas DMC e 87 PenC idênticas às referências de regressão. A bateria PenC inclui as três imagens alternativas 231107A.
 • 60 combinações de tamanho, padrão e intensidade. 20 comparações de atualizações parciais com a tela completa. Retentativa de DMA, desligamento e retorno do painel.
 • Cor e saturação independentes, moldura colorida e fundo de teste, barras laterais, ausência de sobreposição em 5×, BMP de 384 e 512 pixels.
 • Arquivo PET1 com transparência. A mesma pose da tela inicial foi gravada ao abrir Status. Teste adicional em 17 edições comparou a camada do recém-evoluído à camada retida na tela de batalha.
-• Verificações de voz e piezo, três botões, gesto de C, movimento, pausa, gravação, reabertura, entradas do índice e versões alternativas. O estado da partida continua com o formato anterior.
-• 23 testes gerais, 9 do atualizador e verificações de compatibilidade M!X e ON/Meets. Scripts do Windows e mapa de partições preservados.
+• Verificações de voz e piezo, três botões, C curto, C longo e B+C, movimento, pausa, gravação, reabertura, entradas do índice e versões alternativas. O estado da partida continua com o formato anterior.
+• 25 testes gerais, 9 do atualizador e verificações de compatibilidade M!X e ON/Meets. Scripts do Windows e mapa de partições preservados.
 
 Como reproduzir em Linux
 

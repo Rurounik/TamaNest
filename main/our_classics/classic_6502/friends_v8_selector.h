@@ -70,7 +70,7 @@ static inline bool fs_random_sender(fs_selector *s,uint32_t seed){
     unsigned first=seed%s->known_count;
     for(unsigned j=0;j<s->known_count;j++){
         const fv8_record *r=&s->list.row[s->known[(first+j)%s->known_count]];
-        if(!r->character||r->character>36)continue;
+        if(!fv8_stored_character(r->character))continue;
         s->candidate=(fv8_candidate){.identity=r->identity,.character=r->character};
         s->new_peer=false;s->state=FS_CHECK;return true;
     }

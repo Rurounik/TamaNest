@@ -21,10 +21,17 @@ class PortTests(unittest.TestCase):
         spec=json.loads((ROOT/'SOURCE_AUDIT.json').read_text())
         for name,digest in spec['wavie_nonclassic_sha256'].items():
             self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
+        friends=spec['r26_diginow2_4']
+        def verify_provider(path,digest):
+            key=path.relative_to(ROOT).as_posix()
+            if key in friends['adapted_from_sha256']:
+                self.assertEqual(friends['adapted_from_sha256'][key],digest,key)
+                digest=friends['changed_and_new_sha256'][key]
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),digest,key)
         for name,digest in spec['r45_unchanged_provider_sha256'].items():
-            self.assertEqual(hashlib.sha256((PROVIDER/name).read_bytes()).hexdigest(),digest,name)
+            verify_provider(PROVIDER/name,digest)
         fix=spec['r02_render_transport_fix']
-        self.assertEqual(hashlib.sha256((ROOT/fix['file']).read_bytes()).hexdigest(),fix['r02_sha256'])
+        verify_provider(ROOT/fix['file'],fix['r02_sha256'])
     def test_compatibility_headers(self):
         src='''
 #include "classic_game.h"

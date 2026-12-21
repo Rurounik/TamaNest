@@ -85,21 +85,32 @@ static inline bool fp_stage(const char *dir,const fp_state *next,uint32_t native
     if(rename(tmp,path)!=0)return false;
     return fp_read_bytes(path,previous,sizeof previous)==1&&!memcmp(b,previous,sizeof b);
 }
+/* Read-only validation, also used when importing a pre-fix profile.
+ * 0 absent, 1 valid proposal, -1 corrupt/unreadable. */
+static inline int fp_read_pending(const char *path,const fv8_id *profile,fp_state *proposed,
+                                  uint32_t *target,uint32_t *crc){
+    FV8_DISK_TMP uint8_t b[FP_TX_BYTES];
+    int rr=fp_read_bytes(path,b,sizeof b);
+    if(rr!=1)return rr;
+    if(memcmp(b,"FVP1",4)||!fs_rd32(b+4)||
+       fs_rd32(b+FP_TX_BYTES-4)!=fv8_crc(b,FP_TX_BYTES-4))return -1;
+    fv8_id peer;memcpy(&peer,b+12+22,sizeof peer);
+    if(!fp_unpack(proposed,b+12,FP_PACKED,profile,&peer))return -1;
+    *target=fs_rd32(b+4);*crc=fs_rd32(b+8);
+    return 1;
+}
 /* Run at boot BEFORE any new native checkpoint, and immediately after a
  * verified native save.  Never infer success from animation or reboot.
  * If the exact checkpoint is absent, roll back the proposal. If sequence
  * has advanced with a different payload, refuse rather than replay. */
 static inline bool fp_recover(const char *dir,const fv8_id *profile,uint32_t native_seq,uint32_t native_crc){
-    char path[FS_PATH_CAP];FV8_DISK_TMP uint8_t b[FP_TX_BYTES];
+    char path[FS_PATH_CAP];FV8_DISK_TMP fp_state proposed;
     if(!fp_path(path,dir,profile,NULL,0))return false;
-    int rr=fp_read_bytes(path,b,sizeof b);if(!rr)return true;if(rr!=1)return false;
-    if(memcmp(b,"FVP1",4)||!fs_rd32(b+4)||
-       fs_rd32(b+FP_TX_BYTES-4)!=fv8_crc(b,FP_TX_BYTES-4))return false;
-    fv8_id peer;memcpy(&peer,b+12+22,10);FV8_DISK_TMP fp_state proposed;
-    if(!fp_unpack(&proposed,b+12,FP_PACKED,profile,&peer))return false;
-    uint32_t target=fs_rd32(b+4);
+    uint32_t target,crc;
+    int rr=fp_read_pending(path,profile,&proposed,&target,&crc);
+    if(rr!=1)return rr==0;
     if(native_seq==target){
-        if(native_crc!=fs_rd32(b+8)||!fp_disk_commit(dir,&proposed))return false;
+        if(native_crc!=crc||!fp_disk_commit(dir,&proposed))return false;
     }else if(native_seq>target)return false;
     return unlink(path)==0;
 }

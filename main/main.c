@@ -277,6 +277,12 @@ static void clock_sync_load(const char *filename);   /* (2026-12-16) per-game CL
  * PIEZO on ON/Meets and M!X, ENHANCED on other games. Menus return to ORIGINAL. */
 static volatile uint8_t s_audio_mode;
 static volatile bool s_dmc_active;  /* GPCE4 owns its CPU, so s_emu stays NULL */
+/* The DMC/PenC worker is paused throughout the Quick Menu. These hooks
+ * only read the last complete panel image and the Digimon colour profile. */
+static bool dc_has_frame, dc_show_sample;
+static void dc_menu_ink(uint16_t colour, uint16_t *ink, uint16_t *gap);
+static void dc_sample_row(uint16_t *row, int y);
+static void dc_shell_preview(void);
 #if TN_OUR_CLASSICS
 /* Only the independent vintage menu owns these session flags. */
 static volatile bool s_vintage_active;
@@ -1100,13 +1106,14 @@ static void vlcd_present(void)
     /* with LCD LOOK / COLOUR on, the menu goes through the same colour tables as the games */
     uint16_t pal[XPAL_END], grid[XPAL_END];
     const bool fx = colour_fx_on() && s_col_lut && s_grid_lut;
-    for (int i = 0; i < 4; i++) {
-        pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
-        grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
-    }
-    for (int i = 4; i < XPAL_END; i++) {           /* extra colours; grid line 7/8 like PAL_GRID */
-        uint16_t c = XPAL[i - 4];
-        uint16_t d = (uint16_t)(((((c >> 11) & 31) * 7 / 8) << 11) | ((((c >> 5) & 63) * 7 / 8) << 5) | ((c & 31) * 7 / 8));
+    const bool digimon = s_dmc_active && s_vlcd_direct;
+    for (int i = 0; i < XPAL_END; i++) {
+        const uint16_t c = i < 4 ? PAL[i] : XPAL[i - 4];
+        if (digimon) {
+            dc_menu_ink(c, &pal[i], &grid[i]);
+            continue;
+        }
+        uint16_t d = i < 4 ? PAL_GRID[i] : (uint16_t)(((((c >> 11) & 31) * 7 / 8) << 11) | ((((c >> 5) & 63) * 7 / 8) << 5) | ((c & 31) * 7 / 8));
         pal[i] = fx ? s_col_lut[c] : c;
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[c] : fx ? s_col_lut[d] : d;
     }
@@ -1186,6 +1193,7 @@ static void vlcd_panel_present(const uint16_t *pal, const uint16_t *grid)
                 for (int X = 0; X < SCR_W; X++) { int ov = ov_pixel(X, yy); if (ov) row[X] = ov == 1 ? ci : gi; }
             }
             if (s_ovpic_n) ovpic_row(o - SCR_W, yy, colour_fx_on() && s_col_lut, true);
+            if (dc_show_sample) dc_sample_row(o - SCR_W, yy);
         }
         esp_lv_adapter_dummy_draw_blit(s_disp, 0, Y, SCR_W, Y + 12, s_strip, true);
     }
@@ -1299,7 +1307,7 @@ static uint16_t dc_border_px(uint16_t c, int x, int y);
 static bool dc_gap(int x, int y);
 static inline uint16_t lcd_fx_px(uint16_t c, int x, int y)
 {
-    if (s_dmc_active && !s_vlcd_direct) return dc_border_px(c, x, y);
+    if (s_dmc_active) return dc_border_px(c, x, y);
     if (!s_col_lut) return c;
     const uint16_t n = colour_fx_on() ? s_col_lut[c] : c;
 #if !CONFIG_TAMANEST_BOARD_LCD154
@@ -9749,6 +9757,7 @@ static void shell_save(void)
 }
 static void shell_redraw_border(void)              /* shell changed while the game is shown: border again */
 {
+    if (s_dmc_active) { dc_shell_preview(); return; }
     if (s_size_q > 12) return;
     if (!s_bezel_col) {                            /* OFF: black where the shell was */
         const int g0 = s_ax, ge = s_ax + s_area;
@@ -9774,6 +9783,7 @@ static void live_box_draw(const char *l1, const char *r1, const char *l2)
     for (int i = 0; i < 4; i++) {
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
+        if (s_dmc_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int Y = 0; Y < SH * 3; Y += 14) {
@@ -9809,6 +9819,17 @@ static bool game_scr_on(void)
     return s_emu ? (s_emu->lcd.disp_on && s_emu->lcd.sleep_out) : s_cls ? s_cls_scr_on : (s_t18 && s_t18_scr_on);
 }
 static bool live_ok(void) { return s_size_q <= 12 && game_scr_on(); }   /* a live picker can show the game + its box */
+static bool shell_preview_ready(void)
+{
+    return s_dmc_active ? dc_has_frame : live_ok();
+}
+static void shell_preview_finish(void)
+{
+    if (s_dmc_active) return;   /* The Digimon preview already drew the paused frame. */
+    s_clock_redraw = true; s_bars_redraw = true; s_bat_redraw = true; s_show_all = true;
+    s_present_on = true;
+    xSemaphoreGive(s_present_req);
+}
 static void live_pick_end(void)
 {
     s_present_on = false;
@@ -9861,7 +9882,7 @@ static void shell_pick(void)
     bool gave_up = !s_shell_custom;                /* (a custom picture is given up at the first change) */
     const int start = s_shell_sel;
     const uint16_t start_col = s_bezel_col;
-    if (s_size_q > 12 || !game_scr_on()) {                /* shell not visible now: a plain list */
+    if (!shell_preview_ready()) {
         static EXT_RAM_BSS_ATTR char rows[SHELL_NB + SHELL_CUST_MAX][24];
         const char *it[SHELL_NB + SHELL_CUST_MAX];
         for (int i = 0; i < SHELL_N; i++) { snprintf(rows[i], sizeof rows[i], "%s%s", i == s_shell_sel ? "*" : " ", shell_name(i)); it[i] = rows[i]; }
@@ -9882,9 +9903,7 @@ static void shell_pick(void)
                 if (first) { panel_fill_black(0, 0, SCR_W, SCR_H); first = false; }
                 shell_redraw_border();
                 shell_box_draw(s_shell_sel);
-                s_clock_redraw = true; s_bars_redraw = true; s_bat_redraw = true; s_show_all = true;
-                s_present_on = true;
-                xSemaphoreGive(s_present_req);
+                shell_preview_finish();
             }
             uint8_t down = keys_poll();
             if (down) last_key = esp_timer_get_time();
@@ -9928,7 +9947,7 @@ static void custom_shell_pick(void)
     for (int i = 0; i < nf; i++) if (s_shell_custom && !strcmp(files[i], s_shell_file)) cur = i + 1;
     const int N = nf + 1;
     #define CS_SET(i) do { if ((i) == 0) s_shell_file[0] = 0; else snprintf(s_shell_file, sizeof s_shell_file, "%s", files[(i) - 1]); shell_reload(); } while (0)
-    if (s_size_q > 12 || !game_scr_on()) {         /* shell not visible now: a plain list */
+    if (!shell_preview_ready()) {
         static EXT_RAM_BSS_ATTR char rows[MAXF + 1][24];
         const char *it[MAXF + 1];
         for (int i = 0; i < N; i++) {
@@ -9981,9 +10000,7 @@ static void custom_shell_pick(void)
                 } else snprintf(t, sizeof t, "NONE");
                 snprintf(c, sizeof c, "%d/%d", cur + 1, N);
                 live_box_draw(t, c, NULL);
-                s_clock_redraw = true; s_bars_redraw = true; s_bat_redraw = true; s_show_all = true;
-                s_present_on = true;
-                xSemaphoreGive(s_present_req);
+                shell_preview_finish();
             }
             uint8_t down = keys_poll();
             if (down) last_key = esp_timer_get_time();
@@ -10663,7 +10680,8 @@ static void lcd_fx_apply(void)
 /* Level editor (2026-11-21, owner's choice for SOUND and BRIGHTNESS): A = lower, B = higher (hold to repeat),
  * C = back. No wrap-around, so turning the sound down at night never passes 100%. The new level applies at
  * once (sound: the select chime plays at it); saved to NVS once when leaving. */
-static int level_edit(const char *title, const int *steps, int n, int cur, void (*apply)(int))
+static int level_edit_preview(const char *title, const int *steps, int n, int cur,
+                              void (*apply)(int), void (*preview)(int, int, int))
 {
     int k = 0;
     while (k < n - 1 && steps[k] < cur) k++;
@@ -10672,6 +10690,10 @@ static int level_edit(const char *title, const int *steps, int n, int cur, void 
     uint8_t held = 0;
     bool redraw = true;
     while (1) {
+        if (redraw && preview) {
+            redraw = false;
+            preview(k, n, steps[k]);
+        }
         if (redraw) {
             redraw = false;
             vlcd_clear(0);
@@ -10727,6 +10749,10 @@ static int level_edit(const char *title, const int *steps, int n, int cur, void 
     }
     return k != start ? steps[k] : -1;               /* -1: unchanged */
 }
+static int level_edit(const char *title, const int *steps, int n, int cur, void (*apply)(int))
+{
+    return level_edit_preview(title, steps, n, cur, apply, NULL);
+}
 static void save_flag(const char *key, int v);
 static void bright_apply(int v) { s_brightness = v; bsp_display_brightness_set(v); }
 static void sound_apply(int v) { s_sound = v; if (v) s_chime_req = true; }
@@ -10746,7 +10772,7 @@ static void sat_slider_draw(int k, int n, int val)
     vlcd_rect(1, 0, SW - 2, 1, 2); vlcd_rect(1, SH - 1, SW - 2, 1, 2);
     vlcd_rect(0, 1, 1, SH - 2, 2); vlcd_rect(SW - 1, 1, 1, SH - 2, 2);
     char t[24];
-    snprintf(t, sizeof t, "SATURATION %d%%", val);
+    snprintf(t, sizeof t, n > 10 ? "SAT %d%%" : "SATURATION %d%%", val);
     vlcd_text_small(5, 4, t, 2, false);
     const int segw = 3, gap = 1, x0 = SW - 5 - (n * (segw + gap) - gap);
     for (int i = 0; i < n; i++) {                    /* rising level bars, like the level screens */
@@ -10759,6 +10785,7 @@ static void sat_slider_draw(int k, int n, int val)
     for (int i = 0; i < 4; i++) {
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
+        if (s_dmc_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int Y = 0; Y < SH * 3; Y += 14) {           /* 288 x 14 panel rows per strip */
@@ -13921,7 +13948,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R26 DIGINOW2");
+        snprintf(vv, sizeof vv, "R26 DIGINOW2.4");
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -14225,7 +14252,7 @@ static void about_screen(void)
     char title[32];
     snprintf(title, sizeof title, IC_ABOUT " RUROUNIK R45");
     static const char *const P1[] = { "RUROUNIK R45 AMOLED", "BASED ON TAMANEST 1.12.0", "BY WAVIEGOTCHI", "FREE SOFTWARE - GPL-3.0",
-                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R26", "R26 DIGINOW2 MOD", "NOT AN OFFICIAL BUILD" };
+                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R26", "R26 DIGINOW2.4 MOD", "NOT AN OFFICIAL BUILD" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
@@ -14236,7 +14263,7 @@ static void about_screen(void)
     static const char *const P5[] = { "SPECIAL THANKS TO", "RUROUNIK", "", "FOR THE CLASSIC TOYS,", "THE MYMEETS BLUETOOTH",
                                       "DESIGN, THE LCD 1.54", "PORT AND MANY MEETS/ON", "SPEED-UP IDEAS" };
     static const char *const P6[] = { "DIGIMON COLOR CORE", "MAME AND FAKONOV", "UNSP CPU BY", "S. BOESSENKOOL",
-                                      "R. HOLTZ, D. HAYWOOD", "R26 DIGINOW2 SOURCE", "COMPONENTS/DMC" };
+                                      "R. HOLTZ, D. HAYWOOD", "R26 DIGINOW2 BASE", "COMPONENTS/DMC" };
     enum { NPG = 6 };
     int pg = 0;
     while (1) {
@@ -14249,7 +14276,7 @@ static void about_screen(void)
             for (int r = 0; r < n; r++)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (UINT64_C(1) << (n - 1 - c))) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
-            vlcd_text_small_center(y0 + w + 10, "R26 DIGINOW2 SOURCE", 2);
+            vlcd_text_small_center(y0 + w + 10, "R26 DIGINOW2 BASE", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),

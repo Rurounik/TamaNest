@@ -31,6 +31,11 @@ static inline bool fv8_identity_valid(const fv8_id *p){
     return p->id[0]<64&&p->id[1]<64&&(p->id[0]||p->id[1])&&
         !(p->id[0]==1&&p->id[1]==2)&&fv8_name_valid(p->name);
 }
+/* Native records may contain the two special representations. They are
+ * valid for addressed letters but must never enter new friend discovery. */
+static inline bool fv8_stored_character(unsigned character){
+    return character>=1&&character<=0x26;
+}
 static inline int fv8_find(const fv8_list *l,const fv8_id *id){
     if(!l||l->count>FV8_MAX)return -1;
     for(unsigned i=0;i<l->count;i++)if(fv8_equal(&l->row[i].identity,id))return (int)i;
@@ -58,7 +63,7 @@ static inline bool fv8_snapshot_records(fv8_list *out,const uint8_t *ee,size_t e
         r->identity.id[0]=p[0]&63;r->identity.id[1]=p[1]&63;
         memcpy(r->identity.name,p+3,8);
         r->character=p[2];r->interaction=p[11];
-        if(!fv8_identity_valid(&r->identity)||!r->character||r->character>0x26||r->interaction>20||
+        if(!fv8_identity_valid(&r->identity)||!fv8_stored_character(r->character)||r->interaction>20||
            (ram[0x590+3*i]&63)!=r->identity.id[0]||
            (ram[0x591+3*i]&63)!=r->identity.id[1]||fv8_find(&tmp,&r->identity)>=0)return false;
         tmp.count++;

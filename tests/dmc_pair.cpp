@@ -75,14 +75,17 @@ static void raise_pet(Dmc*d){
 static void debug_command(Dmc *d,bool roll){
     assert(dmc_debug_screen(d));
     DcChords c{};
+    DcHostKeys host{};
     int64_t now=1000;
     auto press=[&](int ms,unsigned raw){
         for(int t=0;t<ms;t+=5,now+=5000){
-            uint8_t k=dc_chord_keys(&c,dmc_debug_screen(d),raw,now);
+            uint8_t k=dc_chord_keys(&c,dmc_key_mode(d),dc_game_keys(&host,raw,now),now);
+            assert(!(k&DMC_SETTINGS));
             step(d,5,k);
         }
     };
     press(15,1); press(15,3); press(155,7);
+    assert(dmc_key_mode(d)==DMC_KEYS_DEBUG);
     if(!roll){press(15,3);press(150,0);press(30,2);}
     press(225,6);press(10,2);press(200,0);
 }

@@ -188,3 +188,7 @@ Rurounik R45 AMOLED R26 DigiNOW1 (2026-12-21) adds a virtual Digimon data contac
 Rurounik R45 AMOLED R26 DigiNOW2 (2026-12-21) adds native Digimon debug input, independent colour controls, shell and screenshot support, per-pet previews and host tests. The GPCE4/unSP and display code retain their respective licensing and credits.
 
 The R26 DigiNOW2 About page and QR code point to the corresponding source at https://github.com/Rurounik/TamaNest/tree/release-amoled-r26
+
+Rurounik AMOLED R26 DigiNOW2.3 (2026-12-21) updates Digimon colour processing in the Quick Menu, game previews, shell selection and host tests. Long C opens the TamaNest Quick Menu. BC at idle opens the cartridge settings. The About QR identifies the published DigiNOW2 base. The full source for this revision is included in the DigiNOW2.3 source package. Original credits and licence terms remain in effect.
+
+Rurounik AMOLED R26 DigiNOW2.4 (2026-12-21) fixes Friends V8 profile identification, virtual contact recovery, gift selection, letter handling and cancellation. The included host fixtures contain synthetic data. Existing attributions and license terms apply.

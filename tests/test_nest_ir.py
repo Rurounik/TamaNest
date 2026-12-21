@@ -188,8 +188,12 @@ int main(void){
         for name, digest in docs['retired_document_sha256'].items():
             self.assertRegex(name, r'^(?:LEIA_ME_[a-zA-Z0-9_]+\.md|TESTES_[a-zA-Z0-9_]+\.(?:txt|csv)|R(?:09|10|11)_SHA256\.json)$')
             self.assertEqual(expected.pop(name), digest, name)
-            self.assertFalse((ROOT/name).exists(), name)
+            # Applying the incremental ZIP to the original DigiNOW2 folder
+            # may leave the old reports in place. Verify them if present.
+            if (ROOT/name).exists():
+                self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
         expected.update(docs['changed_and_new_sha256'])
+        expected.update(a['r26_diginow2_4']['changed_and_new_sha256'])
         for k,v in expected.items():
             self.assertEqual(hashlib.sha256((ROOT/k).read_bytes()).hexdigest(),v,k)
 if __name__=='__main__':unittest.main(verbosity=2)

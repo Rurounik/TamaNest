@@ -12,6 +12,7 @@
 #include "classic_6502/friends_v8_disk.h"
 #include "classic_6502/friends_v8_local_api.h"
 #include "classic_6502/friends_v8_peer_disk.h"
+#include "classic_6502/friends_v8_legacy.h"
 #include "classic_6502/friends_v8_policy.h"
 extern uint8_t vintage_t7_ram_read(uint16_t);
 extern void vintage_t7_ram_write(uint16_t,uint8_t);
@@ -752,12 +753,15 @@ static bool cx_play_once(int game,bool restart){
             if(restored&&!restart){
                 fv8_list list;fv8_id id;fs_disk d;fs_journal next;
                 bool native_ok=vintage_tn_friends_local_roster(&list,&id);
-                if(native_ok&&!fp_recover(CL_BASE "saves",&id,g->seq,cl_crc32(g->state,g->state_size))){
+                uint32_t native_crc=cl_crc32(g->state,g->state_size);
+                if(native_ok&&!fp_recover(CL_BASE "saves",&id,g->seq,native_crc)){
                     err="FRIENDS PEER CHECK - SAVE KEPT";goto done;
                 }
-                if(native_ok&&fs_disk_open(&d,CL_BASE "saves",&id)&&
-                   fs_journal_reconcile(&next,&d.journal,&list)){
-                    if(!fs_disk_commit(&d,CL_BASE "saves",&next))ESP_LOGW(TAG,"[FV8] metadata recover failed");
+                if(native_ok&&fs_disk_open(&d,CL_BASE "saves",&id)){
+                    if(!fv8_import_legacy(&d,CL_BASE "saves",&list,g->seq,native_crc))
+                        ESP_LOGW(TAG,"[FV8] incomplete legacy friend import, old data kept");
+                    if(fs_journal_reconcile(&next,&d.journal,&list)&&
+                       !fs_disk_commit(&d,CL_BASE "saves",&next))ESP_LOGW(TAG,"[FV8] metadata recover failed");
                 }
             }
             vintage_tn_friends_local_gate_enable(true);

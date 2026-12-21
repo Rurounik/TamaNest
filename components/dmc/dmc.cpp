@@ -87,6 +87,7 @@ struct Dmc {
     uint64_t deadline;
     uint64_t draw_at;
     uint32_t writes;
+    uint32_t settings_us; // transient key pulse, never part of a checkpoint
     // UI metadata only. Never change the version 1 checkpoint layout.
     uint32_t pet_addr;
     uint16_t pet_species;
@@ -173,7 +174,7 @@ struct Dmc {
             : ed->calls==3 ? 0xd35 : ed->calls==2 ? 0xcc8 : ed->calls==1 ? 0xcbc : 0xcb3;
         c.debug_power=c.debug_jumper-(ed->pendulum || ed->calls==3 ? 27u : 26u);
         egg_tables();
-        deadline=draw_at=writes=pet_addr=0;
+        deadline=draw_at=writes=pet_addr=settings_us=0;
     }
     bool good() const {return !c.fault && !rom.fault;}
     void capture(Saved &s) const;
@@ -320,11 +321,13 @@ uint32_t dmc_voice(const Dmc *d) {
     const uint32_t pos=ram[0xd15] | (uint32_t(ram[0xd16])<<16);
     return hz | (xros_penc(pos) ? uint32_t(DMC_TONE_PENC) : 0u);
 }
+static uint8_t settings_key(Dmc *d,uint8_t keys,uint32_t us);
 bool dmc_step(Dmc *d,uint32_t us,uint8_t keys) {
     return dmc_step_audio(d,us,keys,0,nullptr);
 }
 bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSink emit) {
     auto &g=d->g; auto &c=d->c;
+    if(d->settings_us || (keys&DMC_SETTINGS))keys=settings_key(d,keys,us);
     // The three keys are active low. IOA1 is active HIGH and stays
     // low at rest, or the original BIOS keeps counting phantom shakes.
     uint16_t ioa=uint16_t(~((keys&7u)<<3));
@@ -362,18 +365,18 @@ bool dmc_screen_on(const Dmc *d) {return d->g.lcd.display_on && !d->g.lcd.sleep;
 // The home state is followed by its previous state and the current page.
 namespace {
 struct PetLayout {
-    unsigned home, pet, flag, food, power, status;
+    unsigned home, pet, flag, food, power, status, cursor, debug_pending;
 };
 PetLayout layout(const Edition &e) {
     if(e.pendulum){
-        if(e.calls==4) return {0xd04,0x882,6,0xd5d,0xd5e,7};
-        return {0xc9c,0x822,5,0xcf5,0xcf6,7};
+        if(e.calls==4) return {0xd04,0x882,6,0xd5d,0xd5e,7,0xd5b,0xd95};
+        return {0xc9c,0x822,5,0xcf5,0xcf6,7,0xcf3,e.calls==5 ? 0xd27u : 0xd22u};
     }
     switch(e.calls){
-        case 1: return {0xc91,0x822,5,0xce8,0xcea,6};
-        case 2: return {0xc9d,0x822,5,0xcf4,0xcf6,6};
-        case 3: return {0xd08,0x882,6,0xd66,0xd67,7};
-        default:return {0xc88,0x822,5,0xcdf,0xce1,6};
+        case 1: return {0xc91,0x822,5,0xce8,0xcea,6,0xce6,0xd0d};
+        case 2: return {0xc9d,0x822,5,0xcf4,0xcf6,6,0xcf2,0xd1f};
+        case 3: return {0xd08,0x882,6,0xd66,0xd67,7,0xd64,0xdb1};
+        default:return {0xc88,0x822,5,0xcdf,0xce1,6,0xcdd,0xd04};
     }
 }
 // Slot 9 follows the background and the eight icons on the home screen.
@@ -429,12 +432,39 @@ DmcMeters dmc_meters(const Dmc *d){
     if(r[m.pet]!=0x9876 || r[m.pet+m.flag] || r[m.food]>4 || r[m.power]>4)return {};
     return {true,uint8_t(r[m.food]),uint8_t(r[m.power])};
 }
-bool dmc_debug_screen(const Dmc *d){
+DmcKeyMode dmc_key_mode(const Dmc *d){
+    if(!dmc_screen_on(d))return DMC_KEYS_GAME;
     const auto m=layout(*d->ed);
-    auto a=d->g.ram+m.home;
-    const bool idle=a[0]==4 && !a[2];
+    const auto r=d->g.ram, a=r+m.home;
+    if(a[0]!=a[1])return DMC_KEYS_GAME;
+    if(a[0]==4 && !a[2]){
+        // Home remains state 4 while an icon is highlighted. After ABC the
+        // cartridge itself owns the next BC, including across a key-up gap.
+        if(!a[3] && !r[m.cursor] && !r[m.debug_pending])return DMC_KEYS_IDLE;
+        return DMC_KEYS_DEBUG;
+    }
     const bool age=a[0]==m.status && a[2]==(d->ed->calls==2 ? 1 : 0);
-    return (idle || age) && a[0]==a[1] && dmc_screen_on(d);
+    return age ? DMC_KEYS_DEBUG : DMC_KEYS_GAME;
+}
+bool dmc_debug_screen(const Dmc *d){
+    return dmc_key_mode(d)!=DMC_KEYS_GAME;
+}
+static uint8_t settings_key(Dmc *d,uint8_t keys,uint32_t us){
+    // Every supported edition puts its C countdown 0x406 words before the
+    // home state. Wait for the native key scanner to arm it (133 ticks at
+    // 64 Hz), then leave the final tick and the transition to the game.
+    // Never advance the clock or force a scene. Release C on leaving IDLE.
+    const auto m=layout(*d->ed);
+    auto &ticks=d->g.ram[m.home-0x406];
+    if(dmc_key_mode(d)!=DMC_KEYS_IDLE){
+        d->settings_us=0;
+        return keys&7u;
+    }
+    if(keys==DMC_SETTINGS && !ticks)d->settings_us=180000;
+    if(!d->settings_us)return keys&7u;
+    if(ticks>1 && ticks<=133)ticks=1;
+    d->settings_us=d->settings_us>us ? d->settings_us-us : 0;
+    return 4;
 }
 bool dmc_sync_clock(Dmc *d,uint32_t seconds){
     const auto m=layout(*d->ed);
@@ -527,6 +557,7 @@ DmcResult dmc_resume(Dmc *d,const char *path) {
     bool ok=exact(f,d->save,sizeof(Saved));
     std::fclose(f);
     if(!ok || !d->restore(*d->save)) return DMC_BAD_SAVE;
+    d->settings_us=0;
     d->pet_addr=0;
     remember_pet(d);
     if(recovery && std::rename(tmp,path)!=0) return DMC_IO;

@@ -124,7 +124,8 @@ static void dc_worker(void *unused)
         if (dc_state() == DC_REQUEST) {
             dc_radio_abort(&wire);
             dc_motion_off(&motion);
-            chord=(DcChords){0};
+            // An autosave can land between BC and release. Keep the latch
+            // so a held button never becomes a fresh press in settings.
             debt=0;
             dc_set(DC_PAUSED);
             while (dc_state() == DC_PAUSED) vTaskDelay(1);
@@ -151,8 +152,11 @@ static void dc_worker(void *unused)
         debt-=us;
         const uint8_t raw=dc_motion_input(&motion,motion_on_now,s_btn_mask,now,ns);
         uint8_t keys=raw;
-        if(real)chord=(DcChords){0};
-        else keys=dc_chord_keys(&chord,(raw || chord.pending || chord.down) && dmc_debug_screen(d),raw,now);
+        if(real)chord=(DcChords){.held=raw!=0};
+        else {
+            const DmcKeyMode mode=(raw || chord.pending || chord.down) ? dmc_key_mode(d) : DMC_KEYS_GAME;
+            keys=dc_chord_keys(&chord,mode,raw,now);
+        }
         const uint8_t buttons=dc_wire_keys(&wire,keys,now);
         // One sync on launch or opt-in. Do not undo the native debug clock.
         if(sync && !real && speed==1 && !keys && now>=next_clock){
@@ -264,11 +268,25 @@ static void dc_display_load(void)
     if(lcd!=dc_lcd)save_flag("dmc_lcd",dc_lcd);
     dc_colours();
 }
-static void dc_sat_set(int value){dc_sat=value;}
+static void dc_sat_preview(int k,int n,int value);
+static void dc_sat_set(int value)
+{
+    if(dc_sat==value)return;
+    dc_sat=value;
+    dc_colours(); // ready for the next draw, before the editor closes
+}
+static void dc_saturation_edit(void)
+{
+    static const int levels[]={50,60,70,80,90,100,110,120,130,140,150,160,170,180,190,200};
+    const int was=dc_sat;
+    const int chosen=level_edit_preview(IC_SATUR " SATURATION",levels,16,was,dc_sat_set,
+                                        dc_has_frame ? dc_sat_preview : NULL);
+    dc_sat_set(chosen<0 ? was : chosen);
+    if(dc_sat!=was)save_flag("dmc_sat",dc_sat);
+}
 static void dc_display_menu(void)
 {
-    static const char *const sizes[]={"1X  NATIVE","2X","3X","4X","5X  FULL"};
-    static const int levels[]={50,60,70,80,90,100,110,120,130,140,150,160,170,180,190,200};
+    static const char *const sizes[]={"1X  NATIVE","2X","3X","4X","5X  FULL, NO BORDER"};
     int sel=0;
     for(;;){
         char size[24],fx[24],intensity[24],value[12],lcd[24],sat[24],btn[24];
@@ -291,7 +309,9 @@ static void dc_display_menu(void)
         items[count]=sat;ids[count++]=DC_OPT_SAT;
         items[count]=btn;ids[count++]=DC_OPT_BUTTONS;
         if(sel>=count)sel=count-1;
+        dc_show_sample=true;
         sel=run_list(IC_SCREEN " DISPLAY",items,count,sel);
+        dc_show_sample=false;
         if(sel<0)return;
         switch(ids[sel]){
         case DC_OPT_SIZE:{
@@ -306,12 +326,7 @@ static void dc_display_menu(void)
             break;
         }
         case DC_OPT_STRENGTH:dc_strength=dc_strength%3+1;save_flag("dmc_strength",dc_strength);break;
-        case DC_OPT_SAT:{
-            int was=dc_sat;
-            if(level_edit(IC_SATUR " SATURATION",levels,16,dc_sat,dc_sat_set)<0)dc_sat=was;
-            if(dc_sat!=was){save_flag("dmc_sat",dc_sat);dc_colours();}
-            break;
-        }
+        case DC_OPT_SAT:dc_saturation_edit();break;
         case DC_OPT_BUTTONS:flip_toggle();break;
         }
     }
@@ -321,7 +336,12 @@ static inline uint16_t dc_dim(uint16_t p,int z)
     unsigned g=(z<=3?13:15)-2*(dc_strength-1);
     return (uint16_t)((((p>>11)*g)>>4)<<11 | (((((p>>5)&63)*g)>>4)<<5) | (((p&31)*g)>>4));
 }
-/* Only called with the panel awake and the Quick Menu closed. */
+static void dc_menu_ink(uint16_t colour,uint16_t *ink,uint16_t *gap)
+{
+    *ink=dc_tint(colour);
+    *gap=dc_dim(*ink,3);
+}
+/* Shell and preview use the same post-processing as the game. */
 static uint16_t dc_border_px(uint16_t c,int x,int y)
 {
     const int z=dc_zoom;
@@ -331,6 +351,32 @@ static uint16_t dc_border_px(uint16_t c,int x,int y)
     if(dc_effect==FX_GRID)return a==z-1 || b==z-1 ? dc_dim(p,z) : p;
     return r02_lcd_mask(p,a>=(z+1)/2,dc_effect==FX_MATRIX && b>=(z+1)/2,
                         dc_effect==FX_MATRIX?2:1,dc_strength);
+}
+/* The six Display rows end at panel Y=306. Show a native-scale centre
+ * crop below them, inside the existing menu blit. The colour samples
+ * stay useful even on a black-and-white clock or before the first frame. */
+static void dc_sample_row(uint16_t *row,int y)
+{
+    if(y<318 || y>=442)return;
+    static const uint16_t samples[]={
+        0x0000,0x4208,0x8410,0xffff,0xe328,0xf568,0xeec9,0x45ed,0x54bb,0x9b79
+    };
+    const int bar=dc_has_frame ? 426 : 354;
+    if(y>=bar && y<bar+(dc_has_frame ? 16 : 48)){
+        for(int i=0;i<10;i++){
+            const uint16_t px=__builtin_bswap16(dc_tint(samples[i]));
+            for(int x=0;x<32;x++)row[80+i*32+x]=px;
+        }
+        return;
+    }
+    if(!dc_has_frame)return;
+    const int z=dc_zoom, h=z==5 ? 100 : 96;
+    if(y>=318+h)return;
+    const int cols=z<=3 ? DMC_WIDTH : (320/z);
+    const int x0=(SCR_W-cols*z)/2;
+    const uint16_t *src=s_shown[(DMC_HEIGHT-h/z)/2+(y-318)/z]+(DMC_WIDTH-cols)/2;
+    for(int x=0;x<cols*z;x++)
+        row[x0+x]=__builtin_bswap16(dc_border_px(src[x/z],x,y-318));
 }
 static bool dc_gap(int x,int y)
 {
@@ -442,6 +488,34 @@ static bool dc_send(const DcRegion *windows,unsigned count,bool dual)
     return !dual || panel_cmd(0x00)==ESP_OK;
 }
 
+static bool dc_flush(const DcRegion *windows,unsigned count)
+{
+    if(dc_send(windows,count,dc_extra!=NULL))return true;
+    ESP_LOGW(TAG,"[DMC] panel retry, single DMA buffer");
+    free(dc_extra); dc_extra=NULL;
+    const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
+    return dc_send(&full,1,false);
+}
+/* Paused menu previews never consume dirty rows, run the guest or
+ * overwrite the unfiltered pixels used by screenshots and resume. */
+static void dc_preview_frame(void)
+{
+    const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
+    dc_border();
+    dc_flush(&full,1);
+}
+static void dc_shell_preview(void)
+{
+    const int saved=dc_zoom;
+    if(dc_zoom==5)dc_zoom=4; // leave room for the shell only inside the picker
+    dc_preview_frame();
+    dc_zoom=saved;
+}
+static void dc_sat_preview(int k,int n,int value)
+{
+    dc_preview_frame();
+    sat_slider_draw(k,n,value);
+}
 static void dc_present(bool *force)
 {
     xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
@@ -481,17 +555,14 @@ static void dc_present(bool *force)
         dc_border();
         windows[0]=full;
     } else count=dc_windows(&damage,dc_zoom,windows);
-    if(!dc_send(windows,count,dc_extra!=NULL)){
-        ESP_LOGW(TAG,"[DMC] panel retry, single DMA buffer");
-        free(dc_extra); dc_extra=NULL;
-        if(!dc_send(&full,1,false)){
-            *force=true;
-            xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
-            dc_picture=true;
-            xSemaphoreGive(s_ready_mtx);
-            return;
-        }
+    if(!dc_flush(windows,count)){
+        *force=true;
+        xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
+        dc_picture=true;
+        xSemaphoreGive(s_ready_mtx);
+        return;
     }
+    dc_has_frame=true;
     if(s_lcd_off_shown){bsp_display_brightness_set(s_brightness);s_lcd_off_shown=false;}
     *force=false;
     unsigned us=(unsigned)(esp_timer_get_time()-begin);
@@ -590,7 +661,8 @@ static bool dc_menu(Dmc *d, const char *save)
         list_item(light,sizeof light,IC_SUN " BRIGHTNESS",value);
         snprintf(value,sizeof value,"%d%%",s_sound);
         list_item(volume,sizeof volume,IC_SOUND " SOUND",s_sound ? value : "OFF");
-        const char *items[]={"RESUME",light,volume,IC_SCREEN " DISPLAY",IC_SHELL " BORDER",
+        const char *border=dc_zoom==5 ? IC_SHELL " BORDER  1X-4X" : IC_SHELL " BORDER";
+        const char *items[]={"RESUME",light,volume,IC_SCREEN " DISPLAY",border,
             IC_EXTRAS " GAME",IC_CAMERA " SCREENSHOT IN 3S","SAVE NOW",IC_RESTART " RESTART ROM",
             IC_EXPORT " EXPORT SAVE",IC_HOME " SAVE AND EXIT"};
         int r=run_list(IC_QUICK " QUICK MENU",items,sizeof items/sizeof items[0],sel);
@@ -605,7 +677,7 @@ static bool dc_menu(Dmc *d, const char *save)
         else if(r==8){
             const char *ask[]={"CANCEL","RESTART ROM"};
             if(run_list("KEEP FLASH DATA",ask,2,0)==1){
-                dmc_restart(d);s_clk_resync=s_clock_sync;return false;
+                dmc_restart(d);dc_has_frame=false;s_clk_resync=s_clock_sync;return false;
             }
         }else if(r==9){
             if(dc_export(d))tool_msg(IC_EXPORT " EXPORT SAVE","SAVE COPIED TO SD CARD IN EXPORTS.",NULL);
@@ -658,6 +730,7 @@ static void dmc_session(const char *filename)
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     s_low_exit = s_lcd_off_shown = false;
     dc_guest = d; dc_light = dc_picture = false; dc_rows=0;
+    dc_has_frame=dc_show_sample=false;
     dc_display_load();
     s_dmc_active = true;
     dc_sent=dc_blit_peak=0;
@@ -688,22 +761,13 @@ static void dmc_session(const char *filename)
 #endif
     esp_lv_adapter_set_dummy_draw(s_disp,true);
     int64_t display_at=esp_timer_get_time();
-    bool quit = false, force = true, combo = false;
-    int64_t c_start = 0, pulse = 0, low = 0, autosave = esp_timer_get_time() + 60000000;
+    bool quit = false, force = true;
+    DcHostKeys host={0};
+    int64_t low = 0, autosave = esp_timer_get_time() + 60000000;
     while (!quit && dc_state() != DC_FAULT) {
         keys_poll();
         int64_t now = esp_timer_get_time();
-        uint8_t keys = s_keys & 7;
-        /* Standalone C is sent once on release. A+C/B+C bypass the
-         * launcher gesture. A long menu press never confirms a guest UI. */
-        if (keys & 4) {
-            if (!c_start) { c_start = now; combo = false; }
-            if (keys & 3) combo = true;
-        } else if (c_start) {
-            if (!combo) pulse = now + 90000;
-            c_start = 0;
-        }
-        s_btn_mask = (keys & 3) | (((combo && (keys & 4)) || now < pulse) ? 4 : 0);
+        s_btn_mask = dc_game_keys(&host,s_keys&7,now);
         if(dc_radio_busy()){
             if(dc_extra){free(dc_extra);dc_extra=NULL;}
             __atomic_store_n(&dc_radio_loan,true,__ATOMIC_RELEASE);
@@ -724,7 +788,7 @@ static void dmc_session(const char *filename)
             if (!low) low = now;
             if (now - low >= 15000000) s_low_exit = true;
         } else low = 0;
-        bool menu = c_start && !combo && now - c_start >= MENU_HOLD_MS*1000LL;
+        bool menu = host.held && !host.combo && now - host.start >= MENU_HOLD_MS*1000LL;
         if (s_low_exit || menu || (now >= autosave && !dc_radio_busy())) {
             if (!dc_pause()) break;
             if (menu || s_low_exit) {
@@ -740,15 +804,20 @@ static void dmc_session(const char *filename)
                     else dc_thumbnail(d,filename);
                     quit = true;
                 } else {
-                    dc_release_keys();
+                    // The list accepts only new down edges. Show it before C is released.
                     quit = dc_menu(d, save);
                     dc_release_keys();
                 }
                 s_vlcd_direct=false;
                 display_at=esp_timer_get_time();
                 dc_sent=dc_blit_peak=0;
-                force = true; c_start = pulse = 0; combo = false;
-                if (!quit) { tone_reset(); s_emu_running = true; }
+                force = true; host=(DcHostKeys){0};
+                if (!quit) {
+                    // Publish a complete redraw while the worker is paused.
+                    // A static clock or menu may not write again for seconds.
+                    if(dc_has_frame && dc_light){dc_picture=true;dc_rows=0xffu;}
+                    tone_reset(); s_emu_running = true;
+                }
             } else if (dmc_save(d, save) != DMC_OK) {
                 ESP_LOGW(TAG, "[DMC] autosave failed, retry in 60 s");
             }
@@ -762,6 +831,7 @@ static void dmc_session(const char *filename)
     s_game_hz = 0; s_audio_mode = CL_AUDIO_ORIGINAL;
     s_btn_mask = 0; tone_reset();
     s_dmc_active=false;
+    dc_has_frame=dc_show_sample=false;
     esp_lv_adapter_set_dummy_draw(s_disp,false);
     free(dc_extra); dc_extra=NULL;
     free(dc_lut);dc_lut=NULL;

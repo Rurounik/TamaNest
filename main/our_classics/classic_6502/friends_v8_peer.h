@@ -57,7 +57,10 @@ static inline bool fp_plan_receive(const fp_state *s,const uint8_t local[FP_ITEM
         unsigned id=(k+i)%FP_ITEMS;
         if(s->stock[id]&&local[id]<fp_cap(id)){
             *plan=(fp_exchange){.op=2,.item=(uint8_t)id,.before=local[id],.expected_seq=s->seq};
-            payload[0]=id>=60?2:0;payload[1]=(uint8_t)(id%60);return true;
+            /* Match native Give: meals 0..29 and snacks 30..59 share
+             * global food IDs but have distinct categories on the wire. */
+            payload[0]=id<30?0:id<60?1:2;
+            payload[1]=(uint8_t)(id%60);return true;
         }
     }
     return false;

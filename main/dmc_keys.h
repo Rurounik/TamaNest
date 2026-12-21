@@ -1,19 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <stdbool.h>
-#include <stdint.h>
+#include "dmc.h"
 
-/* Condition only the two native debug screens. A staggered press must
- * not select the next status page before the guest sees all three keys.
- * The cartridge debouncer needs a short key-up interval between chords.
- * No synthetic second press: B+C must actually be held or pressed again. */
+/* Reserve a solo C for the TamaNest Quick Menu. Forward taps on release.
+ * Never join a synthetic tap to the next physical button. */
+typedef struct {
+    int64_t start, pulse;
+    bool held, combo;
+} DcHostKeys;
+
+static inline uint8_t dc_game_keys(DcHostKeys *c, uint8_t keys, int64_t now)
+{
+    if(keys)c->pulse=0;
+    if(keys&4){
+        if(!c->held){c->held=true;c->start=now;c->combo=false;}
+        if(keys&3)c->combo=true;
+        return c->combo ? keys : 0;
+    }
+    if(c->held){
+        c->held=false;
+        if(!c->combo && !keys)c->pulse=now+90000;
+    }
+    return now<c->pulse ? 4 : keys;
+}
+
+/* Resolve chords on the emulation worker, before injecting any button.
+ * The existing 35 ms stagger window admits ABC in any order. BC is
+ * latched even on a tap shorter than that window. No hold is required. */
 typedef struct {
     int64_t first, until, gap;
     uint8_t pending, down;
-    bool wait_up;
+    bool wait_up, held, idle;
 } DcChords;
-static inline uint8_t dc_chord_keys(DcChords *c, bool allowed, uint8_t keys, int64_t now)
+
+static inline uint8_t dc_chord_keys(DcChords *c, DmcKeyMode mode, uint8_t keys, int64_t now)
 {
+    // A gesture that began asleep, on an icon or in a game screen cannot
+    // become a menu shortcut just because the screen changed underneath it.
+    if(!c->held && keys)c->idle=mode==DMC_KEYS_IDLE;
+    c->held=keys!=0;
+    if(mode!=DMC_KEYS_IDLE || (keys&1))c->idle=false;
     if(!keys && !c->down && !c->pending && !c->gap && !c->wait_up)return 0;
     if(c->wait_up){
         if(!keys)c->wait_up=false;
@@ -32,26 +58,29 @@ static inline uint8_t dc_chord_keys(DcChords *c, bool allowed, uint8_t keys, int
         c->gap=0;
         if(keys && keys!=6 && keys!=7){c->wait_up=true;return 0;}
     }
-    if(!allowed){c->first=0;c->pending=c->down=0;return keys;}
-    if(keys==7 || (keys==6 && c->pending && now-c->first>=35000)){
-        c->first=0;
+    if(mode==DMC_KEYS_GAME){c->first=0;c->pending=c->down=0;return keys;}
+    if(keys==7){
         c->pending=0;
-        c->down=keys;
+        c->down=7;
         c->until=now+100000;
-        return keys;
+        return 7;
     }
     if(c->down){
         if(now<c->until)return c->down;
         if(!keys)c->down=0;
         return keys;
     }
-    if(!c->pending && (!keys || keys==4))return keys;
+    if(!c->pending && !keys)return 0;
     if(!c->pending)c->first=now;
-    if(keys)c->pending=keys;
-    if(now-c->first<35000 && keys)return 0;
-    c->down=c->pending;
-    c->until=now+85000; // more than four 60 Hz scans even on a quick tap
+    if(keys && c->pending!=6)c->pending=keys;
+    if(now-c->first<35000 && keys && !(c->pending==6 && keys!=6))return 0;
+    const uint8_t press=c->pending;
     c->pending=0;
-    c->first=0;
-    return c->down;
+    if(press==6 && c->idle){
+        c->wait_up=keys!=0;
+        return DMC_SETTINGS;
+    }
+    c->down=press;
+    c->until=now+(press==6 ? 100000 : 85000);
+    return press;
 }

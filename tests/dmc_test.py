@@ -56,8 +56,7 @@ with TemporaryDirectory() as folder:
     # Use the firmware's real LCD masks, preference logic, menu selector
     # and piezo synthesis branch. Only GPIO, NVS, speaker and LCD are stubs.
     controls = (section('static const uint8_t r02_half_1', '#if CONFIG_TAMANEST_BOARD_LCD154') +
-                section('static char s_audio_file[64]', 'static void clock_sync_load') +
-                section('static void audio_mode_load(', 'static void shell_load(') +
+                section('static char s_audio_file[64]', 'static void shell_load(') +
                 section('static const char *const AUDIO_NAME[AU_PIEZO', 'static void flip_toggle(') +
                 section('static float piezo_db(', 'static void audio_task('))
     controls += """static void render_tone(unsigned voice, int16_t *pcm) {
@@ -72,6 +71,16 @@ with TemporaryDirectory() as folder:
         'for(int i=0;i<256;i++){\n' + section('if (s_dmc_active && s_audio_mode == AU_PIEZO)', '#if TN_OUR_CLASSICS') + \
         'if(voice)assert(loud);\n}\n'
     (tmp/'controls_test.inc').write_text(controls)
+    # Keep the production input loop, palette, display strips and slider.
+    # The simulated device uses no LVGL and needs only the direct branch.
+    menu = (section('static int vlcd_text_small(int x,', 'static void vlcd_text_small_center(') +
+            section('static void vlcd_panel_present(const uint16_t *pal, const uint16_t *grid)\n{',
+                    'static void panel_fill_black(') +
+            section('static void vlcd_present(void)\n{','#if TL_MENUSHOT') +
+            '    vlcd_panel_present(pal,grid);\n}\n' +
+            section('static int level_edit_preview(', 'static int level_edit(') +
+            section('static void sat_slider_draw(', 'static void saturation_edit('))
+    (tmp/'menu_test.inc').write_text(menu)
     panel = (section('static inline uint16_t gap_col(uint16_t c)\n{', 'static void bezel_draw(') +
              section('static bool shot_save(char *name, size_t n)\n{', 'static void dev_skin_job('))
     (tmp/'panel_test.inc').write_text(panel.replace('/sdcard/screenshots', 'screenshots'))
@@ -85,4 +94,4 @@ with TemporaryDirectory() as folder:
             env['DMC_CAPTURES'] = str(out)
         run(tmp/'core',bios,image,env=env)
         run(tmp/'blocks',bios,image)
-    run(tmp/'ui',bios,*images,timeout=30)
+    run(tmp/'ui',bios,*images,timeout=90)

@@ -17,3 +17,7 @@ R26 DMC3 PenC1 (2026-12-21) extends the existing adapter with separate 231024A v
 R26 DigiNOW1 (2026-12-21) observes the IOB3 output gate and the native receiver state. The adapter transfers eight-word records through a separate ESP-NOW service per protocol. The guest remains responsible for constructing and processing the messages. Radio and queue state stay outside the save format. The paired replay requires separately supplied cartridges and internal ROMs.
 
 R26 DigiNOW2 (2026-12-21) modifies the unSP indirect-load handling and the AMOLED adapter. The two verified command readers see the test jumper and USB sense inputs only at their own sample sites. The three-button decoder, timer logic, menus and evolution decisions run from the supplied cartridge. The launcher reads sprite slot 9 from the home scene with the native transparency key and ROM addressing. The pose cache is host-only. No image data or ROMs are included.
+
+DigiNOW2.2 (2026-12-21) reserves a two-second solo C hold for the TamaNest Quick Menu. At idle with no selected icon or pending debug command, BC sends a short virtual C and reduces the active native C countdown to its last tick. The cartridge draws its own settings screen. No ROM bytes, virtual clock settings or checkpoint formats change.
+
+DigiNOW2.3 (2026-12-21) updates the AMOLED display adapter, paused previews and host tests. The GPCE4 core, firmware inputs and ROM images are unchanged.

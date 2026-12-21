@@ -16,7 +16,9 @@ enum { DMC_WIDTH=96, DMC_HEIGHT=96, DMC_PITCH=128, DMC_LCD_TOP=18 };
 const char *dmc_title(uint32_t fingerprint);
 /* True for the Pendulum Color cartridges using mask ROM 231024A. */
 bool dmc_is_penc(uint32_t fingerprint);
-/* The two native debug contexts. Input still goes to the guest. */
+/* Only the emulation worker can sample the live cartridge input state. */
+typedef enum { DMC_KEYS_GAME, DMC_KEYS_DEBUG, DMC_KEYS_IDLE } DmcKeyMode;
+DmcKeyMode dmc_key_mode(const Dmc *d);
 bool dmc_debug_screen(const Dmc *d);
 /* Sync only at home. Seconds since local midnight. */
 bool dmc_sync_clock(Dmc *d, uint32_t seconds);
@@ -26,6 +28,7 @@ DmcMeters dmc_meters(const Dmc *d);
 bool dmc_pet(Dmc *d, uint16_t *pixels, uint16_t key, uint8_t *w, uint8_t *h);
 bool dmc_motion_listening(const Dmc *d);
 enum { DMC_SHAKE=8 }; // bit 3 drives the separate PenC pendulum contact
+enum { DMC_SETTINGS=16 }; // one-shot request for the cartridge's own C menu
 /* Separate discovery groups for the on-cartridge protocols. The
  * service is selected by the guest, including on PenC and Xros Wars. */
 enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J', DMC_PACKET=16 };
