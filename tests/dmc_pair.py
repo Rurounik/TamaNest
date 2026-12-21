@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paired DMC/PenC test for Linux. See TESTES_DigiNOW1.txt for inputs."""
+"""Paired DMC/PenC test for Linux. See docs/TESTES_DigiNOW2.txt for inputs."""
 import argparse
 import itertools
 import subprocess as sp

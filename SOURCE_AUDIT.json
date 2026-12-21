@@ -1128,5 +1128,55 @@
       "main/about_qr.h": "ddf1e543899b6be2a37a2d0f9d6749114daf7bd93690ad46af6137efeb61c9f1"
     },
     "publication": "Rurounik/TamaNest release-amoled-r26. The About text, QR code and source references point to the published DigiNOW2 branch."
+  },
+  "r26_documentation": {
+    "base": "ec2cb1223d2cc905c3b0da6bd74f7b792f403b55",
+    "retired_document_sha256": {
+      "LEIA_ME_AMOLED_R09.md": "96f14ceed151f09359c973b6c0683a76014d43952d9ba5e496b18ee31c2a4957",
+      "LEIA_ME_AMOLED_R10.md": "1ea40c758686710fd482f2063cbbaab64ce06c85c34a5337dc21f2bae0372ee5",
+      "LEIA_ME_AMOLED_R11.md": "841e040ce2f52a328223fb4b492db23b270342087a58edd5cb79b785713e8756",
+      "LEIA_ME_AMOLED_R12.md": "ebcff8bd44785571f6f8480ff46ae601f1421d0e14134f365a9f654a42af3e9b",
+      "LEIA_ME_AMOLED_R13.md": "b0efbf48193df62f7f5403e837aad3f1c215214acc0dedac2fae4f50b6690fda",
+      "LEIA_ME_AMOLED_R14.md": "3ce69fb8dc0b66fc9644743e2debb76913c691d02f221ffd13ac480e53b6ab92",
+      "LEIA_ME_AMOLED_R15.md": "4ca9eab633c0e400c48fce57d52e4cfcbebb060f47e07b120afd4ac7bdaa07ce",
+      "LEIA_ME_AMOLED_R16.md": "dfd0c0de8f1d461a6ad206e2b7fa7104f1e5c5dd7b227219f2fffceea732f185",
+      "LEIA_ME_AMOLED_R17.md": "5eac0f5ad6a4a3334a7367b82f62a3331f8bfe82303ecc8985010baddbee5a07",
+      "LEIA_ME_AMOLED_R18.md": "7cd8210246dced2708aaa50dde0e9137e921e3d9830ac5a52f7d4621ee6aebed",
+      "LEIA_ME_AMOLED_R19.md": "16127ca89c0977b8e7bd9d8efedcc21c4972efabdeccf5756e0a58ab1a41c415",
+      "LEIA_ME_AMOLED_R20.md": "aa7c4abeddcfa8b2d28217ed8369a0e682dcdc8519c4503d5f2196773577e4f6",
+      "LEIA_ME_AMOLED_R21.md": "4e2295795abe765bd7a428d8af83f348e8b0c3df693b299bb1f50301ef0f5348",
+      "LEIA_ME_AMOLED_R22.md": "5d3bb44face29e7411b858bd0844d36e65b62ffad11dfa507dafcbe1cc4a1619",
+      "LEIA_ME_AMOLED_R23.md": "0cffecbb822d8ca39558e35bc6218fa389bd44d0b4a95bb184af6d0a598c2037",
+      "LEIA_ME_AMOLED_R24.md": "94471def9b13b1279882b4768137d116be5e398ef2b5ea1672bb80f72db43a93",
+      "LEIA_ME_AMOLED_R25.md": "dbd9c12059ad5d47982333368dcf3c1daa0ca37e464c0be54d191852d9b6f042",
+      "LEIA_ME_AMOLED_R26.md": "db61c845f186979aa425c9c4c0f7be0bf31f3578e78b3f9dc3bc450f8642111c",
+      "LEIA_ME_DMC1.md": "f99d07623fd29833c63481b7b92be3efdff52cc54d525396ea5e9ad4a99520da",
+      "LEIA_ME_DMC2.md": "7dcb392cd1c3d49c479eefbb4c187c00c29ea890a7d3f168e982b4bcdeeaf2d5",
+      "LEIA_ME_DMC3.md": "172480ff497388b2baae3167696a8933f5121d2e4dc451e0ea6aafd6102c3e7d",
+      "LEIA_ME_DigiNOW1.md": "759ffe74e0eb6a83f620d78b5a348d9efaef6f43e446c2cf5071adb1b3929d3a",
+      "LEIA_ME_DigiNOW2.md": "55fd931731ce7a83f48f8f1f0a405a6f25e46cb696ce7cf1c3898eea4b2d5d12",
+      "LEIA_ME_PenC1.md": "bbf5a292f0f34d96149b9cd2a5414ec00d853a93bbef5c306251cc28b91456de",
+      "R09_SHA256.json": "75e7fdc5eb6cc502b165f31ecfd948a9f39b0213b56c855d2734c2f124baa426",
+      "R10_SHA256.json": "af8d135ae1537c9d33b623bf58a33896aa023dea9e40640e984b72990aadceb4",
+      "R11_SHA256.json": "1740b843c4e8e57b1ccc12709d2984423f9126c46fecca816c153226dce9fea4",
+      "TESTES_DMC1.txt": "cb07c44557fdf9c4f3802d9e883f703d70bed04c08f43e4ff91d6dbd93787bc7",
+      "TESTES_DMC2.txt": "715d015e1a193413a7776e0afd41d1103d07466db0b2c40049ea7a363e51beb0",
+      "TESTES_DMC3.txt": "6c873c9195558a922d48143184c1b9bfc393d5f4b1919dd46e66901513c41f38",
+      "TESTES_DigiNOW1.csv": "bcad6497d0acbef02fc37b2d50c1c32fa8a5a1c1452d48f481c98cd1206dded5",
+      "TESTES_DigiNOW1.txt": "01296e4bbd15b15df26e22c491776681ad5098e8a367a163e80408928b4a2833",
+      "TESTES_DigiNOW2.txt": "6f8de53d8495a95a74395ec81877aae05ca1fd8cc52fbc8da695f8fe4e241b07",
+      "TESTES_PenC1.txt": "56a55bf27607da228ffe8982d9f7262c108d4f4b14bcd291f8a4c7afad131922",
+      "TESTES_R18.txt": "0be70df269a2c591cc8976da2ea02d143984d86c998cd86c360c07466801b46a"
+    },
+    "changed_and_new_sha256": {
+      "NOTICE.md": "b979bbcc1dc0a267c4efd06a4a9fd50526be6df029bf0f64b6677a75429b372d",
+      "README.md": "c81771567f127c18b7cfde9e9187855f878fdf21210ade922d6975bdc38bb211",
+      "docs/LEIA_ME_DigiNOW2.md": "fdf161e02b7674f90ca9e3b17bc83d6a309b49fe3b939420da2f1746e6bf6047",
+      "docs/RELEASE.md": "a04559cd853e03030fbf8a3aaab1639d662941e54f056e8aea3c9115cc860035",
+      "docs/TESTES_DigiNOW2.txt": "6f8de53d8495a95a74395ec81877aae05ca1fd8cc52fbc8da695f8fe4e241b07",
+      "docs/rurounik.svg": "2e0c730031911baad192ebde0bc9f9cb3e98fd18171d2e471789c23bc6c1278e",
+      "tests/dmc_pair.py": "4669f9d4e4f46f13be022050ff524cc254093fbfa572b96fdc985e6162ab59e0",
+      "tests/test_nest_ir.py": "296bd789fb84fd81ad3deee8b43baf33a0b7ead9c545ea983c037db52ad14ccd"
+    }
   }
 }

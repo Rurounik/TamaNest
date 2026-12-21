@@ -1,8 +1,0 @@
-{
-  "CMakeLists.txt": "912b9e28cdacfc21437cff3901fdacaeb6fbd7696a6230f683e28bad4f52ddc4",
-  "main/main.c": "6e3a81c2aebb8df86e29098a42b3fe2b6b6dee2d575f55334617591fe1f584f9",
-  "main/t18_ble.c": "577c924b6a32718a9d3fa12feb269e27dad65e06a0ef827a516373ec04e5455d",
-  "main/t18_nest_link.c": "ace075f71c6643f57e4adf6c07e77afeebc304048c4931d161b4a1f70098b1a6",
-  "update_auto_amoled.py": "a17c05b01e5529476fe165d61230cb3457706bfd541f90e9e1b9c8ca78c1ffa6",
-  "LEIA_ME_AMOLED_R09.md": "96f14ceed151f09359c973b6c0683a76014d43952d9ba5e496b18ee31c2a4957"
-}
