@@ -9,13 +9,51 @@
   <a href="https://github.com/Rurounik/TamaNest/tree/release-r45">LCD 1.54″ edition</a>
 </p>
 
-# R26 DigiNOW2.4 · AMOLED 2.16″
+# R26 PIX5 · AMOLED 2.16″
 
 **Waveshare ESP32-S3-Touch-AMOLED-2.16** &nbsp; · &nbsp; 480 × 480 &nbsp; · &nbsp; ESP-IDF 6.1 &nbsp; · &nbsp; 21 December 2026
 
-Raise a virtual pet, save its progress to microSD and connect two handhelds from the games' own menus. This edition pairs **R45 Classics** with colour Tamagotchi, M!X, ON/Meets, **Digimon Color** and **Pendulum Color**.
+Play **Tamagotchi Pix Wave 2** and **Pix Party** with the physical keys or the entire touch panel. This build also includes R45 Classics, colour Tamagotchi, M!X, ON/Meets, Digimon Color and Pendulum Color.
 
-[Build on Windows](#build-on-windows) · [microSD](#set-up-your-microsd) · [Buttons](#digimon-controls) · [Wireless](#connect-two-handhelds) · [Tests](#verification)
+[Build on Windows](#build-on-windows) · [microSD](#set-up-your-microsd) · [Pix](#pix-controls) · [Digimon](#digimon-controls) · [Wireless](#connect-two-handhelds) · [Tests](#verification)
+
+## Pix controls
+
+Put your extracted Wave 2 and Party images in `roms/PIX/` on the microSD card. You can use custom filenames with a `.bin` extension. Keep existing filenames for saved games. Open **COLOUR TMGC → TMGC PIX**. With only one game installed, select its name directly. PIX5 recognises these two Sonix releases. The original first-generation Pix is outside this build.
+
+| Action | Control |
+| --- | --- |
+| Press A, B or C | Use the physical keys or tap the left, middle or right third of the screen at any height. |
+| Scroll letters or icons | Hold physical **A** with the letter strip or icon grid open. **GAME → FAST MENUS** enables repeat. Touch and minigame controls keep their normal behaviour. |
+| Swipe | Slide across the screen in either direction. **Quick Menu → PIX FUNCTIONS** also offers **SWIPE LEFT** and **SWIPE RIGHT**. |
+| Open the Quick Menu | Hold physical **C** alone for 2 seconds. A short release sends C to the game. |
+| Take a picture | Press **A+B** together or choose **PIX FUNCTIONS → SHUTTER**. Press **A+B+C** together to send all three pads. |
+| Pick ingredients | With the camera live, tap a swatch above the picture. Each selection fills the virtual camera and takes one photo automatically. |
+
+Choose red, yellow, blue, white or black. For a second ingredient, wait for the camera to return and tap the next colour. Only the swatch strip takes priority over the three touch zones while the camera is active. **PIX FUNCTIONS → PIX CAMERA** also works with the physical keys. It offers the colour chart, individual colours and an optional `pix_camera.jpg` at the root of the card (baseline JPEG, up to 512 KiB, 320 × 240 recommended).
+
+### Pix Quick Menu
+
+Hold physical **C** for two seconds. Choose **PIX FUNCTIONS** for the camera, shutter and both swipe directions. Use **BRIGHTNESS** and **SOUND** to adjust the panel and speaker.
+
+| Menu | What it does |
+| --- | --- |
+| **DISPLAY** and **BORDER** | Choose 1× to 3× scale, saturation from 50% to 200%, LCD colours and a frame. At 2× and 3× you can also adjust pixel effects and their strength. |
+| **GAME → AUDIO** | Each game starts on **ENHANCED**. Choose **ORIGINAL**, **FILTERED**, **ENHANCED** or **PIEZO**. The handheld remembers the choice for each ROM. |
+| **GAME** | **FAST MENUS** defaults to on for Pix and honours a saved preference. Switch it off for native holds. Higher game speeds mute the speaker and advance the pet’s age. **CLOCK SYNC** starts off. Sync sets the time of day and keeps the game date. |
+| **EZTOOLS** | At 1×, return home with the pet awake and healthy. **EZCARE** refills food and happiness. **EZGOTCHI** edits points. **EZGROW** advances the next growth timer if a stage is available. |
+| **SCREENSHOT IN 3S** | Resume the game and capture the screen after three seconds. |
+| **RESTART ROM** | Reboot the toy with its flash data intact. Unsaved activity in RAM can be lost. |
+
+**SAVE NOW** and **SAVE AND EXIT** store the current session in `saves/`. After a clear view of the pet at home, saving also updates its transparent portrait in the game list. Menus and camera scenes keep the last good portrait. **EXPORT SAVE** writes a separate copy in `exports/`. Keep each ROM filename distinct and unchanged. Source images stay read-only.
+
+### Pix audio and USB diagnostics
+
+PIX5 shortens the wait for individual buttons and uses spare processing time to speed up quiet steps during menu input. It gives the emulator stack priority in internal RAM and preloads common pages for **Feed → Fridge** and **Go Out → Explore**. A pressure signal from the audio queue can defer a screen update. The speaker can sustain the current note for up to 80 ms during a short stall. Longer stalls can still cause a gap.
+
+**Go Out → Explore** reuses camera rows. If the emulator falls behind while the virtual picture is stationary, the sensor repeats it twice per second instead of four times. Input, a colour selection or a shutter request restores the normal sensor rate. The normal clock is 75 ticks per second with a 60 Hz display target.
+
+Close any other serial monitor. With one handheld connected by USB, run `TN4U_CHECK_R08.cmd` in the project folder. Play with the screen awake for 30–60 seconds, then press **Enter** to stop. The computer saves `PIX5_USB_*.log` next to the command. The microSD receives no diagnostic files. Look for `[PIX]` lines with `speed` near 100%, `gaps=0` and `drop=0`. The `hold_ms` field shows how much audio the timer supplied during a shortage. The `trim_ms` field counts excess silence removed during recovery. At launch, check `stack=internal` or `stack=psram`. During a short menu boost, `speed` may exceed 100% and `nav_ms` records the time gained.
 
 ## Tamagotchi Friends
 
@@ -29,7 +67,7 @@ Hold **C** alone for **2 seconds** to open the **TamaNest Quick Menu**. To open 
 
 Open **Display** to see the current picture and colour samples. **LCD Colours** updates the preview immediately. In **Saturation**, use **A** to decrease, **B** to increase and **C** to keep the setting. The game stays paused. **Border** previews the shell at 4× when the game uses 5× full screen.
 
-## What's in DigiNOW2.4
+## Digimon editions
 
 | Family | Supported editions |
 | --- | --- |
@@ -40,10 +78,12 @@ The game list shows the current Digimon with a transparent background. The Quick
 
 ## Build on Windows
 
-1. Install **Git** and **Python 3**. Extract the complete DigiNOW2.4 source into a separate AMOLED folder. For an existing DigiNOW2, DigiNOW2.1, DigiNOW2.2 or DigiNOW2.3 build, extract the incremental ZIP over the project root and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd` on one compatible device.
+If you already have **PIX4**, **PIX3**, **PIX2**, **PIX1** or **DigiNOW2.4** and a compatible device, extract the incremental ZIP over the project root. Keep the SDK and build cache. Close the serial monitor, connect one device and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. For a fresh source folder, follow these steps.
+
+1. Install **Git** and **Python 3**. Extract the complete PIX5 source into a separate AMOLED folder.
 2. Open that folder and run `MULTIBOOT_BUILD.cmd`. The first build installs ESP-IDF 6.1 if needed. Keep the generated SDK and build folders for subsequent builds.
 3. Close the serial monitor and connect **one board** with a USB data cable. Run `MULTIBOOT_CHECK.cmd` to inspect the installation and partition layout without writing.
-4. If the check passes, run `MULTIBOOT_UPDATE_FAST.cmd`. Confirm **R26 DIGINOW2.4** in **Settings → Update**. Repeat the check and update for the other board.
+4. If the check passes, run `MULTIBOOT_UPDATE_FAST.cmd`. Confirm **R26 PIX5** in **Settings → Update**.
 
 > [!IMPORTANT]
 > The USB updater requires an existing compatible AMOLED installation. If the check fails, stop and read the reported error. Blank boards need an initial installation. Keep the LCD and AMOLED builds in separate folders.
@@ -71,6 +111,7 @@ Use your own compatible game dumps. Keep both 64 KiB internal ROMs on the card w
 | Digimon Color | `roms/DMC/` | `bios/internal_rom_221017A.bin` |
 | Pendulum Color | `roms/PENC/` | `bios/internal_rom_231024A.bin` |
 | Tamagotchi M!X | `roms/MIX/` | — |
+| Tamagotchi Pix Wave 2 and Pix Party | `roms/PIX/` | — |
 | Other colour Tamagotchi and ON/Meets | `roms/` | — |
 | R45 Classics | `classics/roms/` | See [model filenames](main/our_classics/classic_runtime.inc) |
 
@@ -108,6 +149,8 @@ The handhelds communicate directly over ESP-NOW on channel 6. The local link is 
 
 [Current test report](docs/TESTES_DigiNOW2.txt) · [Source audit](SOURCE_AUDIT.json) · [Test programs](tests/)
 
+Both Pix images booted on Linux, generated audio, used the virtual camera and resumed a PIX4 save. See the [host tests](docs/TESTES_DigiNOW2.txt) for the camera and audio checks. The Party cooking replay reached **EAT / FRIDGE** with simulated swipes. Run `PIX_ROMS=/path/to/your/dumps python3 tests/test_pix.py` to exercise both images locally with test files named `spi_v3.BIN` and `spi_party.BIN`. These names are specific to the test script. ESP-IDF linking, hardware speed, touch response and speaker quality remain unverified.
+
 Friends passed 324 simulated connections across 36 character IDs. A separate growth test reconnected the same friend as a child, teen and adult after reloading the save.
 
 Linux replay tests covered **472 paired cases** with normal growth and the same **472** with the debug timer. The radio and panel were simulated. Physical RF performance and a final ESP-IDF build still need verification. Collaboration editions use experimental compatibility mappings.
@@ -135,6 +178,7 @@ This **Rurounik** edition is an independent modification of [TamaNest 1.12.0 by 
 <details>
 <summary>Full credits and licence terms</summary>
 
+- The Pix component adapts the [TamaCube Sonix machine by maragotchi](https://github.com/maragotchi/tamacube/tree/051a652308737c4a21d20c64f2577df758bd77bb/firmware/pix/pc_core) under GPL-3.0.
 - The Digimon Color component adapts Fakonov's GPCE4 emulator and code from MAME. The unSP CPU is credited to Segher Boessenkool, Ryan Holtz and David Haywood. [Source and licensing](components/dmc/ORIGIN.md).
 
 TamaNest by **WavieGotchi** (https://github.com/WavieGotchi). Copyright (C) 2026 WavieGotchi.

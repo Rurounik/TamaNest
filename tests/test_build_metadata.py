@@ -68,13 +68,20 @@ class Metadata(unittest.TestCase):
         paths=['C:/Nest/main/our_classics/'+n for n in b.REQUIRED]
         paths.extend('C:/Nest/main/'+n for n in shared)
         paths.extend('C:/Nest/components/dmc/'+n for n in b.DMC_UNITS)
+        paths.extend('C:/Nest/components/pix/'+n for n in b.PIX_UNITS)
         (self.build/'compile_commands.json').write_text(json.dumps([{'file':p} for p in paths]))
         m=self.build/(b.PROJECT+'.map')
         valid='\n'.join('libmain.a('+n+'.obj)' for n in b.REQUIRED+shared)
         for name in b.DMC_UNITS:
             valid+='\nlibdmc.a('+Path(name).name+'.obj)'
+        for name in b.PIX_UNITS:
+            valid+='\nlibpix.a('+Path(name).name+'.obj)'
         m.write_text(valid)
         b.verify_provider()
+        for name in b.PIX_UNITS:
+            m.write_text(valid.replace(Path(name).name+'.obj','removed'))
+            with self.assertRaisesRegex(RuntimeError,'Missing linked PIX'):
+                b.verify_provider()
         for name in b.DMC_UNITS:
             m.write_text(valid.replace(Path(name).name+'.obj','removed'))
             with self.assertRaisesRegex(RuntimeError,'Missing linked Digimon Color'):

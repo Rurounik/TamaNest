@@ -10,6 +10,8 @@ APP_SLOT_SIZE=0x300000
 CONFIG_SCHEMA=4
 DESCRIPTOR_OBJECT=Path("esp-idf/esp_app_format/CMakeFiles/__idf_esp_app_format.dir/esp_app_desc.c.obj")
 DESC_FLAGS=("CONFIG_APP_PROJECT_VER_FROM_CONFIG","CONFIG_APP_EXCLUDE_PROJECT_VER_VAR","CONFIG_APP_EXCLUDE_PROJECT_NAME_VAR")
+PIX_UNITS=('pix_cart.c','core/pix_cpu.c','core/pix_machine.c','core/pix_hw.c',
+           'core/pix_ppu.c','core/pix_audio.c','core/pix_state.c')
 DMC_UNITS=('dmc.cpp','gpce4.cpp','st7735.cpp','isa/unsp_amalgam.cpp')
 REQUIRED=('vintage_v3cpu.c','vintage_uracpu.c','vintage_t7.c','vintage_t7_cpu.c',
           'vintage_t7_memory.c','vintage_t7_eeprom.c','vintage_t7_sound.c',
@@ -130,6 +132,10 @@ def verify_provider():
         u.require(any(p.endswith('/components/dmc/'+name) for p in paths),
                   'Missing Digimon Color source: '+name)
         u.require(Path(name).name+'.obj' in m, 'Missing linked Digimon Color object: '+name)
+    for name in PIX_UNITS:
+        u.require(sum(p.endswith('/components/pix/'+name) for p in paths)==1,
+                  'Missing/duplicate PIX source: '+name)
+        u.require(Path(name).name+'.obj' in m, 'Missing linked PIX object: '+name)
     for name in REQUIRED:
         u.require(sum(p.endswith('/'+name.lower()) for p in ours)==1,
                   'Missing/duplicate Classics compile unit: '+name)

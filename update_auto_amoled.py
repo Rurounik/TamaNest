@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse, binascii, datetime, hashlib, json, os, re, struct, subprocess, sys, traceback
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build-amoled216"
-EXPECTED_APP_VERSION = "1.12.0-r45a26-diginow2.4"
+EXPECTED_APP_VERSION = "1.12.0-r45a26-pix5"
 FLASH_SIZE = 0x1000000
 USB_ID = (0x303A, 0x1001)
 PREFIX = [("nvs",1,2,0x9000,0x6000,0),("phy_init",1,1,0xf000,0x1000,0)]

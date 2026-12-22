@@ -1,8 +1,20 @@
-# R26 DigiNOW2.4 · AMOLED 2.16″
+# R26 PIX5 · AMOLED 2.16″
 
-**21 December 2026** · `1.12.0-r45a26-diginow2.4` · [DigiNOW2 base](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) · [Português](LEIA_ME_DigiNOW2.md)
+**21 December 2026** · `1.12.0-r45a26-pix5` · [DigiNOW2.4 base](https://github.com/Rurounik/TamaNest/tree/3c18ec6e628aa0cd4731c5e5c4ff8fc7a6863b88) · [Português](LEIA_ME_DigiNOW2.md)
 
-This Rurounik release targets the **Waveshare ESP32-S3-Touch-AMOLED-2.16**. It brings 17 Digimon Color and Pendulum Color editions to the same handheld as R45 Classics, M!X and ON/Meets.
+This Rurounik test release updates **Pix Wave 2** and **Pix Party** to the **Waveshare ESP32-S3-Touch-AMOLED-2.16**. Both use the Sonix machine adapted from TamaCube by maragotchi. The first-generation Pix is outside this release.
+
+## Tamagotchi Pix
+
+Hold **C** for two seconds and choose **PIX FUNCTIONS** for the shutter, camera and both swipe directions. See [Pix controls](../README.md#pix-controls) for the full-screen touch zones and the colour picker. Place your images in `roms/PIX/` and keep the existing filenames.
+
+The Quick Menu includes display filters, borders, status indicators, speed, optional clock sync, fast menus, EZTOOLS, timed screenshots, restart and save export. **GAME → AUDIO** defaults to **ENHANCED** per game. A save can update the game list with a transparent portrait of the current pet.
+
+**GAME → FAST MENUS** now defaults to on unless a preference is already saved. At 1×, hold physical **A** on the character strip or icon grid for repeat. The adapter uses short native taps on these screens. It leaves the full-screen touch gestures and camera shutter available. Turning the setting off restores native hold behaviour.
+
+The worker now gets priority for internal RAM. Pix reuses the idle colour emulator buffer for hot memory pages and display transfers, with separate allocations as a fallback. The renderer expands pairs of opaque background pixels together. Additional pages for Explore and meals load before play. The audio task rebuilds its reserve during longer silences after slow ticks. [USB diagnostics](../README.md#pix-audio-and-usb-diagnostics) report the stack placement and time spent in the input queue. Only the PC writes the log.
+
+The core reads the SPI file through a page cache. Saves include RAM, clock and modified flash sectors with integrity checks. A complete save replaces the previous one only after the write succeeds. Automatic checkpoints run when the toy goes to sleep or after five minutes if its flash has changed. Use **SAVE AND EXIT** to preserve the current frame before changing games.
 
 ## Tamagotchi Friends
 
@@ -29,12 +41,14 @@ Hold **C** alone for **2 seconds** to open the **TamaNest Quick Menu**. A short 
 
 ## Update an existing AMOLED installation
 
-Extract the incremental ZIP over DigiNOW2, DigiNOW2.1, DigiNOW2.2 or DigiNOW2.3, or start with the complete DigiNOW2.4 source. Follow the [Windows instructions](../README.md#build-on-windows). Build once, check each board separately and use the same version on both. DigiNOW1 users can keep their existing microSD setup and saves.
+Extract the incremental ZIP over PIX4, PIX3, PIX2, PIX1 or DigiNOW2.4 or start with the complete PIX5 source. Follow the [Windows instructions](../README.md#build-on-windows). Keep your existing microSD and saves.
 
 This source distribution excludes compiled firmware, game dumps, internal ROMs and saves. LCD 1.54″ owners should use [R45](https://github.com/Rurounik/TamaNest/tree/release-r45).
 
 ## Verification
 
-All 472 paired cases passed in each of two simulated runs, with normal growth and with the debug timer. The [host report](TESTES_DigiNOW2.txt) includes the commands and limitations. The ESP-IDF build and physical two-board radio tests remain outstanding.
+Both games resumed saves in both directions between PIX4 and PIX5. Their clocks, pictures and raw samples matched for 600 steps per game and direction. Tests covered button holds, fast menus, audio timing, saves, camera controls and touchscreen gestures. See [test conditions](TESTES_DigiNOW2.txt). ESP-IDF linking, performance and sound on the physical device still need verification.
+
+The [host report](TESTES_DigiNOW2.txt) also includes the previous DigiNOW2.4 results. The two simulated Digimon runs each covered 472 paired cases. Physical two-board radio tests remain outstanding.
 
 [Controls and microSD](../README.md#digimon-controls) · [Connection guide](../README.md#connect-two-handhelds) · [Credits](../README.md#credits)

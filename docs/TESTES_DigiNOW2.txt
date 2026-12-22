@@ -1,8 +1,56 @@
-Rurounik AMOLED 2.16 · R26 DigiNOW2.4 · 21/12/2026
+Rurounik AMOLED 2.16 · R26 PIX5 · 21/12/2026
 
 Ambiente e limites
 
 Testes no Linux com as imagens e ROMs internas fornecidas. O emulador executou o código dos jogos. O painel, os botões físicos, as chamadas de sistema da placa e o enlace de rádio foram simulados. A bancada não tinha o SDK ESP-IDF, o compilador Xtensa ou as duas placas. Ficam por medir a resposta dos botões reais, o uso de memória, o som, a aparência no painel e o alcance do ESP-NOW no hardware.
+
+Tamagotchi PIX · PIX5
+
+• Referência da PIX4 no Party. As 106 janelas de medição do USB somaram 318,063 s de jogo. A média ponderada ficou em 95,68% da velocidade nominal. A menor média de uma janela foi 69%. O contador gaps registrou um possível corte e drop ficou em zero. As duas inicializações recorreram à PSRAM para a pilha de 16 KiB. O maior bloco interno livre naquele momento tinha 15.360 bytes.
+• Teste com as ROMs Wave 2 e Party. Sem o adaptador, manter A pressionado por 150 passos e soltar não avançou na grade nem na faixa de letras. Com FAST MENUS, a mesma entrada gerou seis respostas em tempo de jogo. Foram verificadas também a interrupção ao mudar de tela, a ausência de repetição por toque, A+B, A+B+C e o C longo.
+• Simulação de resposta do A físico no PC. Custo fixo de 7 ms por passo, 4,5 ms para compor uma imagem alterada, controles a cada 2 ms e áudio em blocos de 256 amostras a 32 kHz. Foram testados dois jogos, duas telas, seis fases de entrada e toques de 55, 100 e 200 ms. Todos os 72 toques em cada versão produziram uma resposta individual. A mediana até a geração do primeiro bloco com som caiu de 322 ms na PIX4 padrão para 177 ms na PIX5 padrão. A mediana até o primeiro som na saída simulada caiu de 382 para 250 ms. A medição começa após a estabilização física. O resultado não mede o atraso real do botão, do painel ou do alto-falante.
+• Em 3.716 passos por jogo no caminho de Sair → Explorar, os resumos acumulados da imagem e do áudio bruto coincidiram com a PIX4. As leituras de página após retomar o save passaram de 8 para 0 no Party e de 13 para 0 no Wave 2 nesse roteiro. A carga extra ocorre ao abrir a ROM e depende da memória livre. O teste de Feed → Fridge também ficou em zero leituras durante a seleção.
+• Para cada ROM, a PIX5 retomou um save da PIX4 e a PIX4 retomou um save da PIX5. Relógio, imagem e áudio bruto coincidiram nos 600 passos seguintes em cada direção. Os testes alternaram o uso dos bancos internos e da alocação comum. A interface simulada percorreu os dois caminhos e o teste de toque do Party executou 52.130 passos.
+• Para validar na placa, abrir o monitor USB antes da ROM. Conferir stack, stack_bytes, banks_kib e fast na inicialização. Testar A curto e longo nos ícones e no teclado, A+B na câmera, Explorar e o menu de comida. Comparar os contadores gaps, empty, hold_ms, pages e lag_us. FAST MENUS pode fazer speed passar de 100% por alguns instantes.
+
+Tamagotchi PIX · PIX4
+
+• No PC, o Wave 2 completou 16.183 passos e o Party, 16.012. O teste incluiu suspensão, retorno, câmera, relógio, exportação, reinício e captura do pet. O carregamento de um save da PIX3 em cada jogo manteve os mesmos resultados de relógio, jogo e áudio bruto nos 600 passos seguintes.
+• O replay de Feed → Fridge começou após retomar a partida. A PIX3 precisou ler 17 páginas no Wave 2 e 19 no Party. A PIX4 antecipou as leituras e não precisou buscar páginas nesse trecho. O custo passou para a abertura da ROM.
+• Simulação a 32 kHz em blocos de 256 amostras, com custo de 7 ms por passo e oito fases de saída por jogo. Com mais 10 ms por leitura de página, o contador de cortes registrou um corte em cada uma das 16 execuções da PIX3 e zero nas 16 da PIX4. O teste variou o custo de leitura entre 0 e 14 ms em passos de 2 ms. O resultado não mede a latência real do cartão nem a qualidade do alto-falante.
+• Em Sair → Explorar, com o sensor no ritmo normal, os resumos acumulados de imagem e áudio bruto foram iguais aos da PIX3 nos dois jogos. Com atraso simulado e a imagem parada, a taxa do sensor caiu de 4 para 2 por segundo. A paleta continuou disponível e a escolha da cor acionou um único disparo em cada jogo.
+• O teste de interface simulou painel, teclas, áudio e toque nas duas ROMs, incluindo PIX FUNCTIONS e gravação dos retratos PET1. O replay de toque do Party percorreu 52.130 passos. Também foram conferidos os retratos de criança, adolescente e adulto, as barras de estado, a edição de pontos, os cuidados e o avanço de um estágio por vez.
+• Na placa, testar a abertura do menu de comida após carregar o save, Sair → Explorar e duas cores seguidas na cozinha. Conferir a miniatura após SAVE AND EXIT. Para diagnóstico, usar TN4U_CHECK_R08.cmd via USB e observar speed, lag_us, pages, gaps e drop. O log PIX4_USB fica no PC.
+
+Tamagotchi PIX · PIX3
+
+• O diagnóstico e a gravação de referência da PIX2 foram feitos em horários diferentes. O modelo de carga usa 41 janelas completas de Pix Party com 9.020 passos em 122,553 s. A captura somou 29 faltas de amostras, 7 delas próximas de som, e zero descartes por fila cheia. O pico de um passo chegou a 83,867 ms. O atraso acumulado atingiu 185,672 ms.
+• Simulamos 16 distribuições dos atrasos para cada jogo. A duração, o número de passos e os picos por janela orientaram a simulação. Os instantes exatos de cada passo não constam do log. As sequências de áudio dos jogos vieram de replays independentes. A carga aplicada ao Wave 2 também se baseou no registro do Party.
+• Com os mesmos cenários, a soma de gaps no Party passou de 41 na PIX2 para 0 na PIX3. No Wave 2, de 36 para 0. Houve faltas de amostras originais em ambas as versões. Na PIX3, os 32 cenários terminaram sem descarte por fila cheia e sem blocos de saída incompletos depois da partida. Uma verificação separada contou os trechos de som após o filtro, com limiar de 150 em PCM de 16 bits e separação de 8 ms. Na PIX3, os totais coincidiram com os dos replays sem atraso.
+• Com entregas regulares a 75 Hz, quatro trechos de cerca de 120 s de cada jogo produziram áudio de saída idêntico entre as duas versões. Os replays completos somaram 78.687 passos com os mesmos hashes de tela e as mesmas amostras antes do filtro. Um save da PIX2 de cada jogo foi retomado pela PIX3. Os 600 passos seguintes coincidiram em tela, relógio e áudio bruto.
+• Teste isolado de 45 s a 32 kHz com tom de 800 Hz e pausa de produção a cada 700 ms. Com pausas de 84, 100, 120 e 140 ms, a PIX2 teve dois cortes por execução e a PIX3 teve zero. Com pausas de 150 ms, a PIX3 ainda teve um corte. A proteção de até 80 ms se soma às amostras já disponíveis na fila e pode prolongar uma nota. O comportamento depende da quantidade de áudio disponível.
+• Verificamos continuidade de fase, parada do temporizador, botão de volume em zero, pausa, limite de sustentação, recuperação, passagem do contador por zero e medições USB. Os testes do PIX com AddressSanitizer e UndefinedBehaviorSanitizer passaram com LeakSanitizer desativado. Também exercitamos o menu rápido, a retomada do save, as cores e os gestos com painel e codec simulados.
+• Resultado no PC. A compilação ESP-IDF 6.1 e a avaliação de áudio e desempenho da PIX3 na placa real ainda precisam de confirmação.
+
+Tamagotchi PIX · PIX2
+
+• 30 testes de projeto e 9 do atualizador passaram no Linux. Também passou a verificação local do M!X. Os testes da USB usaram portas simuladas, incluindo a troca de COM2 para COM5. A captura não enviou comandos. O CMD do Windows e o dispositivo USB real ainda precisam de teste.
+• Em dois replays com as mesmas entradas, os hashes de imagem e as amostras brutas de áudio coincidiram entre a PIX1 e a PIX2 nos 78.687 passos. O filtro atua depois dessa etapa. Os dois saves gerados pela PIX1 abriram na PIX2. Nos 600 passos seguintes de cada jogo, imagem, relógio e amostras brutas coincidiram.
+• Mediana do tempo de CPU do passo de emulação em três execuções por versão no mesmo PC, sem filtro de saída nem painel. Wave 2, 26.557 passos, de 2,961 s para 2,721 s (−8,1%). Party, 52.130 passos, de 6,509 s para 5,891 s (−9,5%). Os valores não medem FPS no ESP32-S3.
+• Com imagem diferente em todos os passos, o teste de agendamento permitiu 600 apresentações em 10 segundos simulados. Com imagem diferente a cada dois passos, 375. A lógica manteve os mesmos 750 passos em ambos os testes.
+• No Party, a fração da potência digital acima de 8 kHz passou de −11,40 dB para −21,33 dB após o filtro, pela estimativa de Welch em blocos ativos. Não houve saturação no trecho medido. A acústica do alto-falante ainda precisa de avaliação.
+• Tom sintético de 800 Hz a 32 kHz por 45 s, com pausas no produtor a cada 700 ms. Com pausas de 50 ms, houve duas interrupções na PIX1 e nenhuma na PIX2. Com pausas de 60 ms, foram duas e uma. A reserva de saída da PIX2 exige cerca de 64 ms de áudio acumulado na partida e pode acrescentar um pequeno atraso ao iniciar ou retomar.
+• Testes com AddressSanitizer e UndefinedBehaviorSanitizer nas duas ROMs, com LeakSanitizer desativado. Na simulação de painel e codec, as duas versões do PIX abriram o menu rápido, salvaram e retomaram. Faltam a compilação ESP-IDF, medição de memória, teste no painel e escuta no aparelho.
+
+Tamagotchi PIX · PIX1
+
+• Com as ROMs próprias spi_v3.BIN e spi_party.BIN em uma pasta no Linux, execute PIX_ROMS=/caminho/da/pasta python3 tests/test_pix.py na raiz. Sem a variável, o teste de controles, áudio e erros de leitura roda sem ROM. O replay das duas versões fica desativado.
+• Os dois jogos iniciaram, abriram a câmera, geraram áudio e retomaram o mesmo quadro após salvar. A interrupção entre as duas renomeações recuperou o último save completo. Um save adulterado foi recusado e o teste de falha de escrita manteve o arquivo anterior. Os hashes dos dois arquivos SPI permaneceram idênticos.
+• Na simulação da tela 480 × 480, testamos o tamanho de 1× a 3× e as três áreas de toque em toda a altura. O teste de cozinha do Party selecionou duas cores e chegou a EAT / FRIDGE mesmo em um arrasto cujas amostras saltaram do lado esquerdo para o direito e vice-versa. A fila inseriu o contato intermediário B.
+• Os testes adicionais no PC incluíram as cinco cores e repetições com AddressSanitizer e UndefinedBehaviorSanitizer. O Party passou por 52.130 quadros e 11 restaurações e o Wave 2 por 26.557 quadros e 7 restaurações. O LeakSanitizer ficou desativado por limitação do ambiente.
+• Os números são quadros executados no PC. Ainda faltam compilação com ESP-IDF 6.1, medição de velocidade e memória na placa, toque físico, alto-falante e verificação de QR e conexões do PIX. A captura usa uma câmera virtual.
+
+Histórico de testes da base
 
 Tamagotchi Friends · DigiNOW2.4
 

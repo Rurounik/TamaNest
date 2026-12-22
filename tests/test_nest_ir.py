@@ -194,6 +194,11 @@ int main(void){
                 self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
         expected.update(docs['changed_and_new_sha256'])
         expected.update(a['r26_diginow2_4']['changed_and_new_sha256'])
+        expected.update(a['r26_pix1']['changed_and_new_sha256'])
+        expected.update(a['r26_pix2']['changed_and_new_sha256'])
+        expected.update(a['r26_pix3']['changed_and_new_sha256'])
+        expected.update(a['r26_pix4']['changed_and_new_sha256'])
+        expected.update(a['r26_pix5']['changed_and_new_sha256'])
         for k,v in expected.items():
             self.assertEqual(hashlib.sha256((ROOT/k).read_bytes()).hexdigest(),v,k)
 if __name__=='__main__':unittest.main(verbosity=2)

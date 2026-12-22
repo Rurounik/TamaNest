@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "dmc.h"
+#include "../components/pix/pix_cart.h"
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 #define TAG "DMC"
@@ -72,7 +73,7 @@ static int s_display_hz=60,s_colour_timing_hz=40,s_filter_strength=1,s_size_q=12
 static int s_bat_pct=90,s_audio_mode,s_brightness=30;
 static bool s_bat_chg,s_low_ack,s_low_exit,s_lcd_off_shown,s_emu_running,s_emu_task_alive;
 static void *s_emu_task_h,*s_disp,*s_emu;
-static bool s_vlcd_direct,s_t18,s_dmc_active,mix_pet,s_cls;
+static bool s_vlcd_direct,s_t18,s_dmc_active,s_pix_active,mix_pet,s_cls;
 static bool dc_has_frame,dc_show_sample;
 static void dc_sample_row(uint16_t *row,int y);
 static void dc_menu_ink(uint16_t c,uint16_t *ink,uint16_t *gap);
@@ -440,6 +441,14 @@ static void verify_controls(void){
     audio_mode_load("two.bin");assert(s_audio_mode==3);
     s_dmc_active=false;audio_mode_load("one.bin");assert(!s_audio_mode);
     audio_mode_load("two.bin");assert(s_audio_mode==2);
+    s_pix_active=true;
+    audio_mode_load("one.bin");assert(s_audio_mode==CL_AUDIO_ENHANCED && !s_clock_sync);
+    opt=3;audio_pick();clock_sync_toggle();
+    audio_mode_load("two.bin");assert(s_audio_mode==CL_AUDIO_ENHANCED && !s_clock_sync);
+    audio_mode_load("one.bin");assert(s_audio_mode==AU_PIEZO && s_clock_sync);
+    opt=2;audio_pick();audio_mode_load("one.bin");assert(s_audio_mode==CL_AUDIO_ENHANCED);
+    clock_sync_toggle();s_pix_active=false;
+    audio_mode_load("one.bin");assert(!s_audio_mode);
     puts("PASS audio: DMC PIEZO default, 3948 Hz synthesis, envelope, Original, per-ROM NVS");
     static uint16_t lut[65536];s_col_lut=s_grid_lut=lut;
     for(int i=0;i<65536;++i)lut[i]=(uint16_t)~i;
@@ -518,7 +527,30 @@ static void verify_controls(void){
         }
         s_shell_pic=s_bars_on=false;
     }
-    dc_lcd=false;dc_sat=100;dc_colours();
+    s_dmc_active=false;s_pix_active=true;
+    for(int z=1;z<=3;z++){
+        dc_zoom=z;dc_effect=FX_OFF;
+        const int off=(480-z*128)/2;
+        s_ready[0][0]=0xead2;s_ready[127][127]=0x241f;
+        for(int mode=0;mode<3;mode++){
+            dc_sat=mode==1 ? 200 : 100;dc_lcd=mode==2;dc_colours();
+            dc_picture=full=true;dc_present(&full);assert(!full);
+            uint16_t px=s_fb[off*480+off];
+            assert(px==dc_tint(0xead2) && (mode ? px!=0xead2 : px==0xead2));
+            assert(s_fb[(479-off)*480+479-off]==dc_tint(0x241f));
+        }
+        s_bars_on=true;dc_stats=0x1000u|6u|(30u<<4);dc_bars();
+        assert(s_fb[186*480+24]==dc_tint(0xf2aa));
+        assert(s_fb[182*480+455]==dc_tint(0x37ba));
+        dc_stats=0x1800u|3u|(50u<<4);dc_bars();
+        assert(s_fb[186*480+24]==dc_tint(0x8410));
+        assert(s_fb[182*480+455]==dc_tint(0x4208));
+        assert(s_fb[278*480+455]==dc_tint(0x37ba));
+        dc_stats=0;dc_bars();s_bars_on=false;
+    }
+    puts("PASS PIX display: 1-3x LCD, saturation, lower edge, status bars");
+    s_dmc_active=true;s_pix_active=false;
+    dc_zoom=5;dc_lcd=false;dc_sat=100;dc_colours();
     // A/B travel over all 16 saturation levels. Returning to the first
     // value must restore an unmodified picture and avoid an NVS write.
     s_vlcd_direct=true;

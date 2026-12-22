@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "tc.h"
+#include "../components/pix/pix_cart.h"
 #define PG_PAGES 252
 #define SAVE_GRAM_BYTES (GRAM_W * GRAM_H * 2)
 #define SAVE_POOL_BYTES (OVL_SLOTS * OVL_SIZE)

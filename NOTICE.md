@@ -192,3 +192,25 @@ The R26 DigiNOW2 About page and QR code point to the corresponding source at htt
 Rurounik AMOLED R26 DigiNOW2.3 (2026-12-21) updates Digimon colour processing in the Quick Menu, game previews, shell selection and host tests. Long C opens the TamaNest Quick Menu. BC at idle opens the cartridge settings. The About QR identifies the published DigiNOW2 base. The full source for this revision is included in the DigiNOW2.3 source package. Original credits and licence terms remain in effect.
 
 Rurounik AMOLED R26 DigiNOW2.4 (2026-12-21) fixes Friends V8 profile identification, virtual contact recovery, gift selection, letter handling and cancellation. The included host fixtures contain synthetic data. Existing attributions and license terms apply.
+
+## Rurounik AMOLED R26 PIX1 (2026-12-21)
+
+The ARMv7-M interpreter and Sonix SNC7320 machine in `components/pix/core` come from [TamaCube by maragotchi](https://github.com/maragotchi/tamacube/tree/051a652308737c4a21d20c64f2577df758bd77bb/firmware/pix/pc_core), revision `051a652308737c4a21d20c64f2577df758bd77bb`, licensed under the GNU GPL v3. See [LICENSE](LICENSE). The colour chart uses the five reference colours from its `firmware/pix/src/app/camera.cpp`. The initial setup replay in `tests/pix_host.c` follows the timing in its `tools/pix/ccheck.py`.
+
+PIX1 modifies memory alignment, page handling, ESP32 memory placement and machine shutdown. It adds the read-only microSD adapter, save transactions, launcher, touch and physical controls, camera picker, audio queue, display integration and host tests. This source package contains no game dumps, download catalogue, user saves or prebuilt Pix firmware. The About screen identifies this modification and credits the original authors.
+
+## Rurounik AMOLED R26 PIX2 (2026-12-21)
+
+PIX2 updates the Sonix interpreter, memory handling, camera fills, bitmap transfers and PWM synthesis. The piezo response and placement of frequently used RAM pages draw on the TamaCube revision credited above, in particular its sound.cpp, core_board.h and toyram.cpp. This port uses its own filter coefficients, playback queue, presentation scheduling and USB counters. The Windows monitor adapts the TN4U_CHECK_R08 command for the AMOLED build and writes the serial log on the PC.
+
+## Rurounik AMOLED R26 PIX3 (2026-12-21)
+
+PIX3 reuses the Sonix PWM integrator credited above to render a detached snapshot of timer 6 during a short audio shortage. The adaptive queue, USB statistics and tests are part of the TamaNest port. No recordings, diagnostic logs, game images or personal saves are included.
+
+## Rurounik AMOLED R26 PIX4 (2026-12-21)
+
+PIX4 extends the TamaCube-derived Sonix machine credited above with camera row reuse, adaptive sensor timing, pet state access and sprite capture. The TamaNest port adds menu controls, audio profiles, page preloading, save export and host tests. This distribution contains source code and documentation. It excludes game images, extracted pet sprites, recordings and user saves.
+
+## Rurounik AMOLED R26 PIX5 (2026-12-21)
+
+PIX5 adds physical key repeat for the letter picker and icon grid, menu pacing, audio scheduling and USB counters to the TamaNest port. It updates the TamaCube-derived renderer and paged memory interface to use local banks while preserving the snapshot layout. This package contains no ROMs, user saves, screenshots of the games or device logs.

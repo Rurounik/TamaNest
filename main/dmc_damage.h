@@ -3,11 +3,12 @@
 #include <stdint.h>
 #include "dmc.h"
 
-/* AMOLED windows have even boundaries. Merge each pair of scanlines and
+/* Shared by the 96-row GPCE4 panel and 128-row PIX panel.
+ * AMOLED windows have even boundaries. Merge each pair of scanlines and
  * keep their horizontal extents. Y is monotonic, so a split between two
  * entries never overlaps either panel window. */
 typedef struct {uint8_t l,t,r,b;} DcRegion;
-typedef struct {DcRegion row[DMC_HEIGHT/2];unsigned n;} DcDamage;
+typedef struct {DcRegion row[128/2];unsigned n;} DcDamage;
 static inline DcRegion dc_union(DcRegion a,DcRegion b){
     a.l=a.l<b.l?a.l:b.l;
     a.r=a.r>b.r?a.r:b.r;
@@ -24,7 +25,7 @@ static inline void dc_damage_add(DcDamage *d,int y,int left,int right){
  * least 2200 expanded pixels (~4.3 KiB). Bound the setup cost to four
  * regions per update. A solid rectangle always uses one region. */
 static inline unsigned dc_split(const DcRegion *row,unsigned n,int z,DcRegion *whole,int *gain){
-    DcRegion tail[DMC_HEIGHT/2];
+    DcRegion tail[128/2];
     tail[n-1]=row[n-1];
     for(unsigned i=n-1;i>0;i--)tail[i-1]=dc_union(row[i-1],tail[i]);
     *whole=tail[0];

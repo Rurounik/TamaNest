@@ -1,4 +1,4 @@
-# Rurounik · R26 DigiNOW2.4
+# Rurounik · R26 PIX5
 
 **Waveshare ESP32-S3-Touch-AMOLED-2.16** · 21 de dezembro de 2026 · [Base DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26)
 
@@ -8,7 +8,69 @@
 
 A DigiNOW2.4 reúne oito edições do Digimon Color e nove do Pendulum Color. Dá para batalhar entre aparelhos pelo ESP-NOW e acessar o Debug Mode com os três botões, sem jumper nem cabo USB.
 
-[Instalação](#instalação) · [Cartão](#cartão-microsd) · [Debug](#como-abrir-o-debug) · [Batalhas](#conectar-dois-aparelhos) · [Menu rápido](#quick-menu)
+[Instalação](#instalação) · [Cartão](#cartão-microsd) · [PIX](#tamagotchi-pix) · [Debug](#como-abrir-o-debug) · [Batalhas](#conectar-dois-aparelhos) · [Menu rápido](#quick-menu)
+
+## Tamagotchi PIX
+
+Extraia os arquivos de 8 MiB para o microSD. Use `roms/PIX/spi_v3.BIN` para o **Wave 2** e `roms/PIX/spi_party.BIN` para o **Party**. Esses nomes são exemplos. Você pode usar nomes próprios com extensão `.bin`. Para continuar uma partida, mantenha o nome que já usa. Não precisa de BIOS. Em **COLOUR TMGC**, abra **TMGC PIX** e escolha a versão. Se tiver apenas uma, ela aparece direto na lista. Esta versão aceita os dois modelos Sonix. O primeiro PIX ficou de fora.
+
+| O que fazer | Como usar |
+| --- | --- |
+| Jogar | Use os botões físicos ou toque no terço esquerdo (A), central (B) ou direito (C) da tela, em qualquer altura. |
+| Percorrer letras e ícones | Com a faixa de letras ou a grade de ícones aberta, segure o **A físico**. Solte para parar. A repetição exige **FAST MENUS** ligado e velocidade 1×. |
+| Misturar ou deslizar | Arraste o dedo de um lado ao outro sem soltar. **Quick Menu → PIX FUNCTIONS** também oferece **SWIPE LEFT** e **SWIPE RIGHT**. |
+| Abrir o Quick Menu | Segure o **C físico** sozinho por 2 segundos. Um toque curto envia C ao jogo quando você solta. |
+| Fotografar | Aperte **A+B** juntos ou escolha **PIX FUNCTIONS → SHUTTER** no Quick Menu. **A+B+C** envia o toque nos três botões. |
+| Escolher um ingrediente | Com a câmera aberta, toque em uma cor acima da imagem e espere a foto automática. Quando a câmera voltar, escolha a segunda cor. |
+
+A câmera virtual já inclui vermelho, amarelo, azul, branco e preto. A cor escolhida preenche a imagem para o próprio jogo reconhecer o ingrediente. Só a faixa da paleta fica reservada durante a câmera. No restante do jogo, a tela inteira aceita os gestos.
+
+Para jogar só com os botões, entre em **PIX FUNCTIONS → PIX CAMERA** e escolha uma cor ou **COLOUR CHART** para voltar à imagem com as cinco cores. Se quiser usar uma foto, coloque `pix_camera.jpg` na raiz do cartão e escolha **PIX_CAMERA.JPG**. Use um JPEG comum, sem modo progressivo, de até 512 KiB. Recomendamos 320 × 240. Fotografe com **A+B**.
+
+### Quick Menu do PIX
+
+Segure o **C físico por 2 segundos**. Os comandos de câmera, disparo e deslize ficam em **PIX FUNCTIONS**.
+
+| Opção | Como usar |
+| --- | --- |
+| **BRIGHTNESS** e **SOUND** | Ajuste o brilho e o volume. |
+| **DISPLAY** e **BORDER** | Escolha a escala de 1× a 3×, a saturação de 50% a 200%, as cores de LCD e a moldura. Em 2× e 3× também dá para escolher o efeito de pixels e a intensidade. |
+| **GAME → AUDIO** | **ENHANCED** é o padrão. Você pode escolher **ORIGINAL**, **FILTERED**, **ENHANCED** ou **PIEZO**. A escolha fica salva por ROM. |
+| **GAME → GAME SPEED** | Acima de 1× o áudio fica mudo e o pet envelhece mais rápido. |
+| **GAME → FAST MENUS** e **CLOCK SYNC** | **FAST MENUS** começa ligado no PIX e respeita a preferência salva. Desligue para voltar ao comportamento original do A segurado. **CLOCK SYNC** começa desligado e acerta a hora sem trocar a data do jogo. |
+| **EZTOOLS** | Volte para casa em 1× com o pet acordado e saudável. Use **EZCARE** para encher as barras de comida e felicidade, **EZGOTCHI** para ajustar os pontos e **EZGROW** para adiantar a próxima evolução, quando disponível. |
+| **SCREENSHOT IN 3S** | Retoma o jogo e captura a tela após três segundos. |
+| **RESTART ROM** | Reinicia o brinquedo e conserva a memória flash. O que estiver só na RAM pode se perder. |
+
+**SAVE NOW** grava em `saves/` sem sair. **SAVE AND EXIT** salva e volta à lista. **EXPORT SAVE** grava uma cópia em `exports/`. Para atualizar a miniatura da ROM, deixe o pet aparecer em casa e salve. O menu e a câmera preservam a última imagem válida do pet sem o cenário. Mantenha nomes diferentes para cada ROM.
+
+### Som e desempenho
+
+No **Sair → Explorar**, a câmera virtual reaproveita linhas da imagem. Se o emulador atrasar com a imagem parada, o sensor repete a imagem duas vezes por segundo em vez de quatro. Ao tocar, apertar um botão, escolher uma cor ou fotografar, o sensor volta ao ritmo normal. O jogo continua com 75 passos por segundo e a tela tem alvo de 60 Hz.
+
+A PIX5 prioriza a RAM interna para a tarefa do jogo. Também antecipa algumas leituras do menu de comida, da geladeira e de Explorar durante a abertura da ROM. Se a reserva de áudio baixar, a tela pode esperar um pouco para atualizar. O som pode sustentar uma nota por até 80 ms. Atrasos maiores ainda podem causar cortes.
+
+### Capturar o log por USB
+
+1. Feche outros monitores seriais e conecte uma placa ao PC com cabo de dados. Deixe a placa no modo normal de jogo.
+2. Abra `TN4U_CHECK_R08.cmd` na pasta do projeto AMOLED. Mantenha o arquivo `tn4u_r08_check.py` da PIX5 ao lado dele. A detecção da COM é automática. Com várias placas, use por exemplo `TN4U_CHECK_R08.cmd --port COM5`.
+3. Jogue com a tela acesa por 30 a 60 segundos, de preferência no trecho em que o som arranha ou a animação engasga. Deve aparecer uma linha `[PIX]` aproximadamente a cada três segundos.
+4. Aperte **Enter** para parar. O arquivo `PIX5_USB_*.log` fica ao lado do CMD no computador. O diagnóstico não grava no microSD. Feche o monitor antes de atualizar o firmware.
+
+No início da partida, `stack=internal` indica que a tarefa do jogo ficou na RAM interna. Se a memória estiver fragmentada, a linha pode mostrar `stack=psram`. O campo `speed` mede o ritmo da emulação, com alvo de 100%. Pode passar desse valor durante um comando com **FAST MENUS** ligado. O campo `updates` conta as imagens enviadas ao painel por segundo e pode cair a zero em uma tela parada.
+
+| Campo | Como interpretar cada intervalo do log |
+| --- | --- |
+| `key_us` | Maior espera entre o envio da tecla pela interface e a leitura pelo emulador, em microssegundos. Exclui o tempo que o jogo leva para reagir. |
+| `nav_ms` | Tempo acumulado de aceleração na navegação. |
+| `cam` | Passos com a câmera detectada recentemente. |
+| `empty` | Vezes em que faltaram amostras originais, inclusive no silêncio e durante falhas compensadas. |
+| `hold_ms` | Tempo total de áudio gerado a partir da nota em andamento. Pode somar várias intervenções. |
+| `trim_ms` | Tempo de silêncio retirado ao reduzir a fila depois de um atraso. |
+| `gaps` | Possíveis cortes que a saída não conseguiu compensar perto de uma nota. O ideal é zero. |
+| `drop` | Amostras descartadas por fila cheia. O ideal é zero. |
+
+Se ainda ouvir um corte, anote em que menu ou animação ele aconteceu. Para relacionar o trecho com o log, comece a gravar o som durante a captura USB.
 
 ## Tamagotchi Friends
 
@@ -18,14 +80,14 @@ Use o mesmo microSD e abra o save de sempre. O TamaNest recupera os vínculos vi
 
 ## Instalação
 
-**Atualização sobre a DigiNOW2, 2.1, 2.2 ou 2.3** · Extraia o ZIP incremental na raiz do projeto AMOLED, na mesma pasta dos scripts CMD. Preserve o SDK e o cache de compilação. Feche o monitor serial e conecte uma placa compatível por vez. Execute `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. Confira **R26 DIGINOW2.4** em **SETTINGS → UPDATE**. Os saves e o cartão microSD continuam compatíveis.
+**Atualização sobre a PIX4, a PIX3, a PIX2, a PIX1 ou a DigiNOW2.4** · Extraia o ZIP incremental na raiz do projeto AMOLED, na mesma pasta dos scripts CMD. Preserve o SDK e o cache de compilação. Feche o monitor serial e conecte uma placa compatível por vez. Execute `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. Confira **R26 PIX5** em **SETTINGS → UPDATE**. Se a base for anterior, use o pacote de fontes completo em uma pasta nova.
 
 **Pasta nova**
 
 1. No Windows, instale o Git e o Python 3. Extraia o ZIP das fontes do AMOLED em uma pasta separada da versão LCD.
 2. Execute `MULTIBOOT_BUILD.cmd`. Na primeira compilação, o script prepara o ESP-IDF 6.1. Preserve as pastas do SDK e da compilação.
 3. Feche o monitor serial, conecte uma placa por vez e execute `MULTIBOOT_CHECK.cmd`. O comando verifica a placa e as partições sem gravar.
-4. Se a verificação passar, execute `MULTIBOOT_UPDATE_FAST.cmd`. Confira **R26 DIGINOW2.4** em **SETTINGS → UPDATE**. Repita a verificação e a gravação na segunda placa.
+4. Se a verificação passar, execute `MULTIBOOT_UPDATE_FAST.cmd`. Confira **R26 PIX5** em **SETTINGS → UPDATE**.
 
 > [!IMPORTANT]
 > O atualizador USB requer uma instalação AMOLED compatível. Se a placa estiver em branco ou a verificação falhar, interrompa a atualização. A versão LCD 1.54 usa [outro projeto de compilação](https://github.com/Rurounik/TamaNest/tree/release-r45).
@@ -39,6 +101,7 @@ Para recompilar e atualizar uma instalação compatível, use `MULTIBOOT_BUILD_U
 | Digimon Color | `roms/DMC/` | `bios/internal_rom_221017A.bin` |
 | Pendulum Color | `roms/PENC/` | `bios/internal_rom_231024A.bin` |
 | Tamagotchi M!X | `roms/MIX/` | — |
+| Tamagotchi PIX Wave 2 e PIX Party | `roms/PIX/` | — |
 | Demais Tamagotchi Color e ON/Meets | `roms/` | — |
 | Clássicos R45 | `classics/roms/` | — |
 

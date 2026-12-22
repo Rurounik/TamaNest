@@ -26,6 +26,8 @@
 #include "our_classics/retired_pet_api.h"
 #include "skin_img.h"
 #include "jpg_thumb.h"
+#include "pix_cart.h"
+#include "pix_pcm.h"
 #include "t18_ble.h"
 #include "t18_nest_link.h"
 #include "mix_now.h"
@@ -276,6 +278,8 @@ static void clock_sync_load(const char *filename);   /* (2026-12-16) per-game CL
  * CL_AUDIO_FILTERED, CL_AUDIO_ENHANCED (classic_audio.h). Per game in NVS settings "au<fnv of file name>", default
  * PIEZO on ON/Meets and M!X, ENHANCED on other games. Menus return to ORIGINAL. */
 static volatile uint8_t s_audio_mode;
+static volatile bool s_pix_active, s_pix_asleep;
+static EXT_RAM_BSS_ATTR PxPcm s_pix_pcm;
 static volatile bool s_dmc_active;  /* GPCE4 owns its CPU, so s_emu stays NULL */
 /* The DMC/PenC worker is paused throughout the Quick Menu. These hooks
  * only read the last complete panel image and the Digimon colour profile. */
@@ -333,6 +337,7 @@ static volatile int s_bars_shown_loc = 0;          /* the location the bars curr
 static int64_t s_bars_wait_since;
 static bool s_game_clock = true;                  /* GAME CLOCK: time in the top-left border during play */
 static bool s_gclock_sk, s_bat_sk;                 /* the same two while a shell picture is used (default off: they cover the art) */
+static volatile bool px_fast=true;                      /* PIX icon transitions, independent of the other ROM families */
 static volatile bool s_fast_menus = true;          /* ON/Meets: accelerate native fills during a short menu transition */
 static volatile bool s_clock_redraw;
 /* SCREENSHOT countdown (owner 2026-11-23): quick menu -> 3, 2, 1 in the border clock -> picture -> camera + OK */
@@ -614,9 +619,9 @@ static void rom_name_guess(const char *file, char *out, size_t n)   /* (fallback
  * of the 64 KB of code at that start (KNOWN_ROMS; add new dumps here). Unknown ROMs fall back to their family
  * and then to the file name. Everything per game (CPU profile, 4U NFC chip, name, year, shell colour, date
  * handling, status bars) follows the model. */
-typedef enum { M_UNKNOWN = 0, M_PLUS, M_HEXA, M_ID, M_IDL, M_PS, M_4U, M_4UP, M_IDM, M_IDL15, M_IDLSP, M_ON, M_MEETS, M_SOME, M_MIX, M_DMC, M_PENC } RomModel;
+typedef enum { M_UNKNOWN = 0, M_PLUS, M_HEXA, M_ID, M_IDL, M_PS, M_4U, M_4UP, M_IDM, M_IDL15, M_IDLSP, M_ON, M_MEETS, M_SOME, M_MIX, M_DMC, M_PENC, M_PIX, M_PIX_PARTY } RomModel;
 typedef struct { RomModel m; int family; uint32_t fp, rv; bool known; } RomInfo;
-static void rom_path(char *out, size_t n, const char *file);   /* /sdcard/roms[/<folder>]/<file> (ROM folders, 2026-12-06) */   /* family: 0 unknown, 1 Plus Color, 2 iD, 3 TG18 (Meets / On, T18 core), 4 GPCE4 (DMC / PenC) */
+static void rom_path(char *out, size_t n, const char *file);   /* /sdcard/roms[/<folder>]/<file> (ROM folders, 2026-12-06) */   /* family: 0 unknown, 1 Plus Color, 2 iD, 3 TG18 (Meets / On, T18 core), 4 GPCE4 (DMC / PenC), 5 Sonix (Pix) */
 static const struct { RomModel m; const char *name, *year; } MODEL_INFO[] = {
     { M_UNKNOWN, "", "" },                { M_PLUS, "PLUS COLOR", "2008" },  { M_HEXA, "HEXAGONTCHI", "2009" },
     { M_ID, "TMGC iD", "2009" },          { M_IDL, "TMGC iDL", "2011" },     { M_PS, "TMGC P's", "2012" },
@@ -626,7 +631,8 @@ static const struct { RomModel m; const char *name, *year; } MODEL_INFO[] = {
     /* Tamagotchi Meets (Japan 2018) / On (2019): TG18 firmware, T18 core (2026-11-26) */
     { M_ON, "TMGC ON", "2019" },          { M_MEETS, "TMGC MEETS", "2018" },
     { M_SOME, "TMGC SOME", "2019" },     { M_MIX, "TMGC M!X", "2016" },
-    { M_DMC, "DIGIMON COLOR", "2023" }, { M_PENC, "PENDULUM COLOR", "2024" } };
+    { M_DMC, "DIGIMON COLOR", "2023" }, { M_PENC, "PENDULUM COLOR", "2024" },
+    { M_PIX, "TMGC PIX", "2021" }, { M_PIX_PARTY, "PIX PARTY", "2022" } };
 
 /* Retail M!X editions have their vectors at offset zero. Match the image,
  * not a substring like "mix" (also common in tool and export names). */
@@ -710,6 +716,7 @@ static void rom_identify(const char *file, RomInfo *ri)
         if (s_ridx[i].key == key) { if (s_ridx[i].size == (uint32_t)st.st_size && s_ridx[i].mtime == (uint32_t)st.st_mtime) hit = i; break; }
     /* An older RIX1 entry knew the header but never hashed this CPU family. */
     if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && !dmc_title(s_ridx[hit].fp)) hit = -1;
+    if (hit >= 0 && px_header(s_ridx[hit].v0, s_ridx[hit].size) && !px_id(s_ridx[hit].fp)) hit = -1;
     FILE *f = have && hit < 0 ? fopen(path, "rb") : NULL;
     if (f || hit >= 0) {
         long size; uint32_t v0 = 0, v4 = 0;
@@ -721,7 +728,9 @@ static void rom_identify(const char *file, RomInfo *ri)
             if (size >= 0x400004) { fseek(f, 0x400000, SEEK_SET); if (fread(&v4, 4, 1, f) != 1) v4 = 0; }
         }
         long code = -1;
-        if (dmc_header(v0, size)) {
+        if (px_header(v0, size)) {
+            ri->family = 5; ri->m = M_PIX; code = 0;
+        } else if (dmc_header(v0, size)) {
             ri->family = 4; ri->m = M_DMC; code = 0;
         } else if (v0 == 0x49495053u && size == 0x800000) {      /* "SPII": a TG18 image (Meets / On); the name tells which */
             ri->family = 3; ri->known = true;
@@ -743,7 +752,11 @@ static void rom_identify(const char *file, RomInfo *ri)
                 free(buf);
             }
             ri->fp = h;
-            if (ri->family == 4) {
+            if (ri->family == 5) {
+                ri->known = px_id(h) != 0;
+                ri->m = h == PX_FP_PARTY ? M_PIX_PARTY : M_PIX;
+                ri->rv = v0;
+            } else if (ri->family == 4) {
                 ri->known = dmc_title(h) != NULL;
                 if (dmc_is_penc(h)) ri->m = M_PENC;
                 ri->rv = v0;
@@ -764,7 +777,7 @@ static void rom_identify(const char *file, RomInfo *ri)
             s_ridx_dirty = true;
         }
     }
-    if (!ri->known && ri->family != 4) {
+    if (!ri->known && ri->family != 4 && ri->family != 5) {
         ri->m = model_from_name(file, ri->family);
         if (ri->family == 0) ri->family = (ri->m == M_PLUS || ri->m == M_HEXA) ? 1 : 2;   /* no file: as before */
     }
@@ -813,12 +826,14 @@ static void rom_profile(const char *file, DeviceProfile *d)   /* the device prof
 static RomModel rom_base(const char *file)
 {
     RomModel m = rom_info(file)->m;
-    return m == M_HEXA ? M_PLUS : m == M_IDM ? M_ID : (m == M_IDL15 || m == M_IDLSP) ? M_IDL : m;
+    return m == M_PIX_PARTY ? M_PIX : m == M_HEXA ? M_PLUS : m == M_IDM ? M_ID : (m == M_IDL15 || m == M_IDLSP) ? M_IDL : m;
 }
 static void rom_display_name(const char *file, char *out, size_t n)
 {
     const RomInfo *ri = rom_info(file);
-    if (ri->family == 4) {
+    if (ri->family == 5) {
+        snprintf(out,n,"%s",!ri->known?"PIX UNKNOWN":ri->m==M_PIX_PARTY?"PIX PARTY":"PIX WAVE 2");
+    } else if (ri->family == 4) {
         const char *title = dmc_title(ri->fp);
         snprintf(out, n, "%s", title ? title : "DMC UNKNOWN");
     } else if (ri->m != M_UNKNOWN && (name_has(file, "export") || ends_with_ci(file, ".sav")))   /* an imported export (TamaNest, TamaEmu, Paramix) */
@@ -1106,7 +1121,7 @@ static void vlcd_present(void)
     /* with LCD LOOK / COLOUR on, the menu goes through the same colour tables as the games */
     uint16_t pal[XPAL_END], grid[XPAL_END];
     const bool fx = colour_fx_on() && s_col_lut && s_grid_lut;
-    const bool digimon = s_dmc_active && s_vlcd_direct;
+    const bool digimon = (s_dmc_active || s_pix_active) && s_vlcd_direct;
     for (int i = 0; i < XPAL_END; i++) {
         const uint16_t c = i < 4 ? PAL[i] : XPAL[i - 4];
         if (digimon) {
@@ -1307,7 +1322,7 @@ static uint16_t dc_border_px(uint16_t c, int x, int y);
 static bool dc_gap(int x, int y);
 static inline uint16_t lcd_fx_px(uint16_t c, int x, int y)
 {
-    if (s_dmc_active) return dc_border_px(c, x, y);
+    if (s_dmc_active || s_pix_active) return dc_border_px(c, x, y);
     if (!s_col_lut) return c;
     const uint16_t n = colour_fx_on() ? s_col_lut[c] : c;
 #if !CONFIG_TAMANEST_BOARD_LCD154
@@ -1468,7 +1483,7 @@ static bool s_bat_pct_on;                          /* BATTERY ICON+% (2026-12-18
 #define BAT_PW 64                                 /* with the percentage: the area grows to the left (icon stays put) */
 static void battery_draw(void)                    /* in game, from the display task */
 {
-    if (s_bat_pct == -2 || !battery_shown() || (!s_dmc_active && s_size_q > 12)) return;
+    if (s_bat_pct == -2 || !battery_shown() || (!(s_dmc_active || s_pix_active) && s_size_q > 12)) return;
     if (s_cls && cls_pad_count()) return;          /* (Yasashii: its top buttons sit in the border) */
     /* Without the percentage: the old 28-pixel area (bolt, icon). With it: 64 pixels, "NN%" in the menu font left of
      * the icon and the charging bolt left of the number, as in the menus. Always the whole wide area while the
@@ -1619,7 +1634,7 @@ extern esp_lcd_panel_io_handle_t bsp_display_get_io(void);
 #define GCLK_VH 8
 static void game_clock_draw(void)
 {
-    if (!s_dmc_active && s_size_q > 12) return;                     /* bigger sizes: no border */
+    if (!(s_dmc_active || s_pix_active) && s_size_q > 12) return;                     /* bigger sizes: no border */
     if (s_cls && cls_pad_count()) return;          /* (Yasashii: its top buttons sit in the border) */
     int m = clock_shown() ? clock_minute() : -1;
     vlcd_rect(0, 0, GCLK_VW, GCLK_VH, 0);         /* s_vlcd is free while a game runs: use its corner */
@@ -1990,7 +2005,7 @@ static uint16_t *game_second_strip(void)
     /* Peer startup needs one contiguous 16 KiB block. If possible, keep
      * that block together while using its first 12 KiB for the extra strip.
      * Always leave room for the 15 KiB menu draw buffer. */
-    if ((s_dmc_active || s_t18 || (s_emu && tc_is_mix(s_emu))) && heap_caps_get_largest_free_block(caps)>=16384u) {
+    if ((s_dmc_active || s_pix_active || s_t18 || (s_emu && tc_is_mix(s_emu))) && heap_caps_get_largest_free_block(caps)>=16384u) {
         uint16_t *p=heap_caps_malloc(16384u,caps);
         if (p && heap_caps_get_largest_free_block(caps)>=15360u) return p;
         free(p);
@@ -2118,7 +2133,7 @@ static void bezel_rect(int x0, int y0, int x1, int y1)    /* render [x0,x1)x[y0,
         for (int y = ys; y < ye; y++)
             for (int x = x0; x < x1; x++) {
                 uint16_t p = lcd_fx_px(s_shell_pic ? shell_at(x, y) : s_bezel_col, x, y);
-                if (!s_shell_pic && (s_dmc_active ? dc_gap(x, y) : !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4)))) p = gap_col(p);   /* in game pixels (a picture: no ring) */
+                if (!s_shell_pic && ((s_dmc_active || s_pix_active) ? dc_gap(x, y) : !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4)))) p = gap_col(p);   /* in game pixels (a picture: no ring) */
                 *o++ = (uint16_t)((p >> 8) | (p << 8));
             }
         esp_lv_adapter_dummy_draw_blit(s_disp, x0, ys, x1, ye, s_strip, true);
@@ -2228,7 +2243,7 @@ static inline uint16_t border_px(int x, int y)     /* the border at panel x, y a
 {
     if (s_size_q > 12 || !s_bezel_col) return 0;
     uint16_t p = lcd_fx_px(s_shell_pic ? shell_at(x, y) : s_bezel_col, x, y);
-    if (!s_shell_pic && (s_dmc_active ? dc_gap(x, y) : !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4)))) p = gap_col(p);
+    if (!s_shell_pic && ((s_dmc_active || s_pix_active) ? dc_gap(x, y) : !bezel_at(x / (s_size_q / 4), y / (s_size_q / 4)))) p = gap_col(p);
     return (uint16_t)((p >> 8) | (p << 8));
 }
 static void pad_border_draw(void)                  /* display task (or before the game's first picture) */
@@ -3129,6 +3144,7 @@ static uint8_t keys_poll(void)
  * slowed down (but complete and at the right pitch). */
 #define AUDIO_RATE        32000        /* (2026-12-03: 16000 -> 32000: the On's buzzer has strong sound up to ~8.5 kHz) */
 #define AUDIO_CHUNK       256          /* samples per write, 8 ms */
+_Static_assert(AUDIO_CHUNK==PX_BLOCK && AUDIO_RATE==32000, "PIX audio format mismatch");
 #define AUDIO_LATENCY_MS  50
 #define AUDIO_LATENCY_T18_MS 32  /* R16: short, completed chimes */
 #define T18_NOTE_LOOK_MS     96  /* reserve while the first note is unfinished */
@@ -3438,6 +3454,25 @@ static void audio_task(void *arg)
             continue;
         }
 #endif
+        if (s_pix_active && s_emu_running && !s_vlcd_direct && s_spk_dev) {
+            started=false; hz=0;
+            if (s_pix_asleep) {
+                if (s_audio_open) audio_power(false);
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
+            }
+            if (!s_audio_open) {
+                audio_power(true);
+                vTaskDelay(pdMS_TO_TICKS(AUDIO_WAKE_MS));
+                continue;
+            }
+            _Static_assert(CL_AUDIO_ORIGINAL==0 && CL_AUDIO_FILTERED==1 && CL_AUDIO_ENHANCED==2 && AU_PIEZO==3,
+                           "PIX voice order must match the audio picker");
+            px_pcm_play_mode(&s_pix_pcm,pcm,AUDIO_CHUNK,s_time_warp==1 ? s_sound : 0,s_audio_mode);
+            esp_codec_dev_write(s_spk_dev,pcm,AUDIO_CHUNK*sizeof(int16_t));
+            last_sound=esp_timer_get_time();
+            continue;
+        }
         if (!s_spk_dev || !s_emu_running || !ghz) {
             started = false; hz = 0;
             if(dc_osc.voice) dc_osc=(DmcPiezo){0};
@@ -7660,9 +7695,11 @@ static void cls_restart(void)                      /* RESTART ROM: the toy's res
 
 /* Load the ROM and start the emulator. Returns false (after showing why) if it could not. */
 static void dmc_session(const char *filename);
+static void pix_session(const char *filename);
 static bool game_start(const char *filename)
 {
-    /* The GPCE4 session owns its entire task and display lifecycle. */
+    /* PIX and GPCE4 each own the worker and panel until their session returns. */
+    if (rom_info(filename)->family == 5) { pix_session(filename); return false; }
     if (rom_info(filename)->family == 4) { dmc_session(filename); return false; }
     if (rom_info(filename)->family == 3) return t18_start(filename);   /* Meets / On */
     char path[160];
@@ -8163,6 +8200,14 @@ static void bump_limit_toggle(void)
 }
 static void fast_menus_toggle(void)
 {
+    if (s_pix_active) {
+        px_fast=!px_fast;
+        nvs_handle_t h;
+        if (nvs_open("settings",NVS_READWRITE,&h)==ESP_OK) {
+            nvs_set_i32(h,"pix_fast",px_fast); nvs_commit(h); nvs_close(h);
+        }
+        return;
+    }
     if (s_mix_audio) {
         mix_fast=!mix_fast;
         nvs_handle_t h;
@@ -8190,7 +8235,7 @@ static bool rom_optimised(const char *file)
 }
 static void rom_speed_notice(const char *file)
 {
-    if (rom_info(file)->family == 4 || rom_optimised(file)) return;
+    if (rom_info(file)->family >= 4 || rom_optimised(file)) return;
     char key[12]; snprintf(key, sizeof key, "w%08lx", (unsigned long)rs_fnv((const uint8_t *)file, strlen(file)));
     nvs_handle_t nvs; int32_t seen = 0;
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, key, &seen); nvs_close(nvs); }
@@ -8723,7 +8768,7 @@ static void rom_path(char *out, size_t n, const char *file)
             else snprintf(out, n, "/sdcard/roms/%s", file);
             return;
         }
-    static const char *const STD[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "MIX", "ON", "DMC", "PENC" };   /* not listed (yet): roms/, then the usual folders */
+    static const char *const STD[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "MIX", "ON", "DMC", "PENC", "PIX" };   /* not listed (yet): roms/, then the usual folders */
     struct stat st;
     snprintf(out, n, "/sdcard/roms/%s", file);
     if (stat(out, &st) == 0) return;
@@ -9246,6 +9291,7 @@ static void brightness_load_apply(void)
 #endif
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
         if (nvs_get_i32(nvs, "fastmix", &v) == ESP_OK) mix_fast = v != 0;
+        if (nvs_get_i32(nvs, "pix_fast", &v) == ESP_OK) px_fast = v != 0;
         if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
         if (nvs_get_i32(nvs, "clsoff", &v) == ESP_OK && (v == 0 || v == 1 || v == 2 || v == 5)) s_cls_off_min = (int)v;
         if (nvs_get_i32(nvs, "bumpfree", &v) == ESP_OK) s_bump_free = v != 0;
@@ -9694,12 +9740,12 @@ static void audio_key(char *k, size_t n, const char *filename)
     /* DMC1 could not select PIEZO. Use a separate preference from
      * DMC2 onward so a previous trial of FILTERED/ORIGINAL does not
      * mask the new default. The old entry remains intact. */
-    snprintf(k, n, "%s%08lx", s_dmc_active ? "da" : "au", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+    snprintf(k, n, "%s%08lx", s_pix_active ? "pa" : s_dmc_active ? "da" : "au", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
 }
 static void clock_sync_load(const char *filename)
 {
-    char k[16]; snprintf(k, sizeof k, "ck%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
-    nvs_handle_t nvs; int32_t v = s_dmc_active ? 0 : 1; /* Digimon keep their own time until opted in. */
+    char k[16]; snprintf(k, sizeof k, "%s%08lx", s_pix_active ? "pc" : "ck", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+    nvs_handle_t nvs; int32_t v = (s_pix_active || s_dmc_active) ? 0 : 1; /* PIX and Digimon keep their own time until opted in. */
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, k, &v); nvs_close(nvs); }
     s_clock_sync = v != 0; s_clk_resync = false;
     if (!s_clock_sync) ESP_LOGI(TAG, "CLOCK SYNC is OFF for %s: the game keeps its own clock", filename);
@@ -9707,10 +9753,10 @@ static void clock_sync_load(const char *filename)
 static void clock_sync_toggle(void)
 {
     s_clock_sync = !s_clock_sync;
-    char k[16]; snprintf(k, sizeof k, "ck%08lx", (unsigned long)rs_fnv((const uint8_t *)s_audio_file, strlen(s_audio_file)));
+    char k[16]; snprintf(k, sizeof k, "%s%08lx", s_pix_active ? "pc" : "ck", (unsigned long)rs_fnv((const uint8_t *)s_audio_file, strlen(s_audio_file)));
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
-        if (s_clock_sync != s_dmc_active) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, s_clock_sync ? 1 : 0);   /* (the default is not stored) */
+        if (s_clock_sync != (s_dmc_active || s_pix_active)) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, s_clock_sync ? 1 : 0);   /* (the default is not stored) */
         nvs_commit(nvs); nvs_close(nvs);
     }
     if (s_clock_sync) s_clk_resync = true;        /* (the emulator task puts the board time back) */
@@ -9723,7 +9769,7 @@ static void audio_mode_load(const char *filename)
     char k[16]; audio_key(k, sizeof k, filename);
     nvs_handle_t nvs;
     /* ON/Meets exposes its original buzzer as PIEZO at index 0. */
-    const int32_t fallback = s_t18 ? CL_AUDIO_ORIGINAL : (mix_pet || s_dmc_active) ? AU_PIEZO : CL_AUDIO_ENHANCED;
+    const int32_t fallback = s_pix_active ? CL_AUDIO_ENHANCED : s_t18 ? CL_AUDIO_ORIGINAL : (mix_pet || s_dmc_active) ? AU_PIEZO : CL_AUDIO_ENHANCED;
     int32_t v = fallback;
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, k, &v); nvs_close(nvs); }
     s_audio_mode = v >= 0 && v <= AU_PIEZO ? (uint8_t)v : (uint8_t)fallback;
@@ -9757,7 +9803,7 @@ static void shell_save(void)
 }
 static void shell_redraw_border(void)              /* shell changed while the game is shown: border again */
 {
-    if (s_dmc_active) { dc_shell_preview(); return; }
+    if (s_dmc_active || s_pix_active) { dc_shell_preview(); return; }
     if (s_size_q > 12) return;
     if (!s_bezel_col) {                            /* OFF: black where the shell was */
         const int g0 = s_ax, ge = s_ax + s_area;
@@ -9783,7 +9829,7 @@ static void live_box_draw(const char *l1, const char *r1, const char *l2)
     for (int i = 0; i < 4; i++) {
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
-        if (s_dmc_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
+        if (s_dmc_active || s_pix_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int Y = 0; Y < SH * 3; Y += 14) {
@@ -9821,11 +9867,11 @@ static bool game_scr_on(void)
 static bool live_ok(void) { return s_size_q <= 12 && game_scr_on(); }   /* a live picker can show the game + its box */
 static bool shell_preview_ready(void)
 {
-    return s_dmc_active ? dc_has_frame : live_ok();
+    return (s_dmc_active || s_pix_active) ? dc_has_frame : live_ok();
 }
 static void shell_preview_finish(void)
 {
-    if (s_dmc_active) return;   /* The Digimon preview already drew the paused frame. */
+    if (s_dmc_active || s_pix_active) return;   /* The direct panel preview already drew the paused frame. */
     s_clock_redraw = true; s_bars_redraw = true; s_bat_redraw = true; s_show_all = true;
     s_present_on = true;
     xSemaphoreGive(s_present_req);
@@ -10230,6 +10276,7 @@ static const char *rom_folder_of(const char *file)
     case M_MIX:  return "MIX";
     case M_DMC:  return "DMC";
     case M_PENC: return "PENC";
+    case M_PIX:  return "PIX";
     case M_ON: case M_MEETS: case M_SOME: return "ON";
     default:     return NULL;
     }
@@ -10626,7 +10673,7 @@ static const char *audio_name(int m)              /* (2026-12-15, owner: same na
 }
 static void audio_pick(void)
 {
-    const int n = (s_dmc_active || (s_emu && !s_t18 && !s_cls)) ? AU_PIEZO + 1 : CL_AUDIO_COUNT;   /* (PIEZO: colour games; Meets/On ORIGINAL is it) */
+    const int n = (s_pix_active || s_dmc_active || (s_emu && !s_t18 && !s_cls)) ? AU_PIEZO + 1 : CL_AUDIO_COUNT;   /* (PIEZO: colour games; Meets/On ORIGINAL is it) */
     const char *names[AU_PIEZO + 1];
     for (int i = 0; i <= AU_PIEZO; i++) names[i] = audio_name(i);
     int r = option_pick(IC_AUDIO " AUDIO", names, n, s_audio_mode < n ? s_audio_mode : CL_AUDIO_ENHANCED, audio_info);
@@ -10637,7 +10684,7 @@ static void audio_pick(void)
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
         /* Enhanced used to be the implicit default. Record explicit choices
          * when PIEZO is the default so a switch back survives a restart. */
-        if (r == CL_AUDIO_ENHANCED && !s_t18 && !mix_pet && !s_dmc_active) nvs_erase_key(nvs, k);
+        if (r == CL_AUDIO_ENHANCED && (s_pix_active || (!s_t18 && !mix_pet && !s_dmc_active))) nvs_erase_key(nvs, k);
         else nvs_set_i32(nvs, k, r);
         nvs_commit(nvs); nvs_close(nvs);
     }
@@ -10785,7 +10832,7 @@ static void sat_slider_draw(int k, int n, int val)
     for (int i = 0; i < 4; i++) {
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
-        if (s_dmc_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
+        if (s_dmc_active || s_pix_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int Y = 0; Y < SH * 3; Y += 14) {           /* 288 x 14 panel rows per strip */
@@ -12964,7 +13011,7 @@ static void border_menu(void)
     }
 }
 
-/* Quick menu > GAME: how the game runs and sounds (AUDIO, GAME SPEED, CLOCK SYNC, FAST MENUS (Meets/On) or SCREEN OFF
+/* Quick menu > GAME: how the game runs and sounds (AUDIO, GAME SPEED, CLOCK SYNC, FAST MENUS (Meets/On, M!X, PIX) or SCREEN OFF
  * (classic toys), BUMP LIMIT (Friends)). */
 static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
 {
@@ -12977,7 +13024,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         if (s_cls) {
             if (s_cls_off_min) snprintf(v, sizeof v, "%d MIN", s_cls_off_min); else snprintf(v, sizeof v, "NEVER");
             list_item(fm, sizeof fm, IC_LATER " SCREEN OFF", v);
-        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", (s_mix_audio?mix_fast:s_fast_menus) ? "ON" : "OFF");
+        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", (s_pix_active?px_fast:s_mix_audio?mix_fast:s_fast_menus) ? "ON" : "OFF");
         list_item(bl, sizeof bl, IC_HEART " BUMP LIMIT", s_bump_free ? "OFF" : "ON");
         list_item(ck, sizeof ck, IC_CLOCK " CLOCK SYNC", s_clock_sync ? "ON" : "OFF");
         char bp[24];
@@ -12988,7 +13035,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         items[n] = au; ids[n++] = G_AUDIO;
         items[n] = gs; ids[n++] = G_SPEED;
         items[n] = ck; ids[n++] = G_CLOCK;
-        if (s_t18 || s_cls || s_mix_audio) { items[n] = fm; ids[n++] = G_FAST; }
+        if (s_pix_active || s_t18 || s_cls || s_mix_audio) { items[n] = fm; ids[n++] = G_FAST; }
         if (s_cls && cls_friends_link()) { items[n] = bl; ids[n++] = G_BUMP; }
         int r = run_list(IC_EXTRAS " GAME", items, n, sel);
         if (r < 0) return false;
@@ -13948,7 +13995,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R26 DIGINOW2.4");
+        snprintf(vv, sizeof vv, "R26 PIX5");
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -14252,7 +14299,7 @@ static void about_screen(void)
     char title[32];
     snprintf(title, sizeof title, IC_ABOUT " RUROUNIK R45");
     static const char *const P1[] = { "RUROUNIK R45 AMOLED", "BASED ON TAMANEST 1.12.0", "BY WAVIEGOTCHI", "FREE SOFTWARE - GPL-3.0",
-                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R26", "R26 DIGINOW2.4 MOD", "NOT AN OFFICIAL BUILD" };
+                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/", "RELEASE-AMOLED-R26", "R26 PIX5 MOD", "NOT AN OFFICIAL BUILD" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
@@ -14264,7 +14311,9 @@ static void about_screen(void)
                                       "DESIGN, THE LCD 1.54", "PORT AND MANY MEETS/ON", "SPEED-UP IDEAS" };
     static const char *const P6[] = { "DIGIMON COLOR CORE", "MAME AND FAKONOV", "UNSP CPU BY", "S. BOESSENKOOL",
                                       "R. HOLTZ, D. HAYWOOD", "R26 DIGINOW2 BASE", "COMPONENTS/DMC" };
-    enum { NPG = 6 };
+    static const char *const P7[] = { "TAMAGOTCHI PIX CORE", "TAMACUBE BY MARAGOTCHI",
+                                      "ARMV7-M AND SNC7320", "GPL-3.0", "COMPONENTS/PIX" };
+    enum { NPG = 7 };
     int pg = 0;
     while (1) {
         vlcd_clear(0);
@@ -14278,9 +14327,9 @@ static void about_screen(void)
                     if (ABOUT_QR[r] & (UINT64_C(1) << (n - 1 - c))) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 10, "R26 DIGINOW2 BASE", 2);
         } else {
-            const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
+            const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6, P7 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
-                               (int)(sizeof P4 / sizeof P4[0]), (int)(sizeof P5 / sizeof P5[0]), (int)(sizeof P6 / sizeof P6[0]) };
+                               (int)(sizeof P4 / sizeof P4[0]), (int)(sizeof P5 / sizeof P5[0]), (int)(sizeof P6 / sizeof P6[0]), (int)(sizeof P7 / sizeof P7[0]) };
             const char *const *L = PAGES[pg];
             int n = NL[pg];
             int sp = n > 8 ? 8 : 9;                    /* 9 lines (page 1 with the author) sit 8 px apart */
@@ -14437,6 +14486,7 @@ static void settings_menu(void)
 }
 
 #include "dmc_session.inc"
+#include "pix_session.inc"
 
 static void ui_task(void *arg)
 {
@@ -14645,7 +14695,7 @@ static void blk_pc_hook(uint32_t pc)
 static int s_bench_psram, s_bench_dump;
 static void bench_rom(int idx, int hle_mode)
 {
-    if (rom_info(s_rom_file[idx])->family == 4) return;
+    if (rom_info(s_rom_file[idx])->family >= 4) return;
     char path[160];
     rom_path(path, sizeof path, s_rom_file[idx]);
     rom_display_name(s_rom_file[idx], s_loading_name, sizeof s_loading_name);

@@ -12,6 +12,7 @@ enum { DC_RUN, DC_REQUEST, DC_PAUSED, DC_END, DC_FAULT, DC_DONE };
 static int dc_phase;
 static Dmc *dc_guest;
 static bool dc_light, dc_picture;   /* guarded by s_ready_mtx */
+static uint16_t (*dc_pix_front)[128]; // worker swaps this pointer under s_ready_mtx
 static uint8_t dc_rows;           /* union of unconsumed bands under s_ready_mtx */
 static unsigned dc_sent,dc_blit_peak;  /* UI counters */
 
@@ -215,11 +216,21 @@ static void dc_worker(void *unused)
     emu_task_end();
 }
 
-/* The 96x96 guest keeps its own display preferences. Do not rebuild or
+/* The 96x96 and 128x128 panels share the changed-row renderer and
+ * keep independent settings. The two sessions cannot run together.  Do not rebuild or
  * modify the launcher's colour tables when changing games. */
+static inline int dc_side(void) { return s_pix_active ? 128 : DMC_WIDTH; }
 static int dc_zoom,dc_effect,dc_strength,dc_sat=100;
 static bool dc_lcd;
 static uint16_t *dc_extra,*dc_lut;
+// A PIX display strip can share the idle colour emulator's allocation.
+// On DMA retry release only a separately allocated strip.
+static bool dc_borrowed;
+static void dc_drop_extra(void)
+{
+    if(!dc_borrowed) free(dc_extra);
+    dc_extra=NULL;dc_borrowed=false;
+}
 static uint16_t dc_rgb(uint16_t c)
 {
     int v[3]={(c>>11)*255/31,((c>>5)&63)*255/63,(c&31)*255/31};
@@ -246,26 +257,26 @@ static inline uint16_t dc_tint(uint16_t p)
 }
 static void dc_display_load(void)
 {
-    int32_t zoom=s_size_q>=15 ? 5 : 4, effect=s_lcd_fx, strength=s_filter_strength;
+    int32_t zoom=s_pix_active ? 3 : s_size_q>=15 ? 5 : 4, effect=s_lcd_fx, strength=s_filter_strength;
     int32_t sat=-1,lcd=-1;
     nvs_handle_t prefs;
     if(nvs_open("settings",NVS_READONLY,&prefs)==ESP_OK){
-        nvs_get_i32(prefs,"dmc_zoom",&zoom);
-        nvs_get_i32(prefs,"dmc_fx",&effect);
-        nvs_get_i32(prefs,"dmc_strength",&strength);
-        nvs_get_i32(prefs,"dmc_sat",&sat);
-        nvs_get_i32(prefs,"dmc_lcd",&lcd);
+        nvs_get_i32(prefs,(s_pix_active ? "pix_zoom" : "dmc_zoom"),&zoom);
+        nvs_get_i32(prefs,(s_pix_active ? "pix_fx" : "dmc_fx"),&effect);
+        nvs_get_i32(prefs,(s_pix_active ? "pix_intensity" : "dmc_strength"),&strength);
+        nvs_get_i32(prefs,(s_pix_active ? "pix_sat" : "dmc_sat"),&sat);
+        nvs_get_i32(prefs,(s_pix_active ? "pix_lcd" : "dmc_lcd"),&lcd);
         nvs_close(prefs);
     }
-    dc_zoom=zoom>=1 && zoom<=5 ? (int)zoom : 4;
+    dc_zoom=zoom>=1 && zoom<=(s_pix_active ? 3 : 5) ? (int)zoom : s_pix_active ? 3 : 4;
     dc_effect=effect>=FX_OFF && effect<=FX_STRIPES ? (int)effect : FX_OFF;
     dc_strength=strength>=1 && strength<=3 ? (int)strength : 1;
     /* Migrate once. The old OFF and 1X modes were always raw RGB565. */
     const bool old_fx=dc_zoom>1 && dc_effect!=FX_OFF;
     dc_sat=sat>=50 && sat<=200 && !(sat%10) ? (int)sat : old_fx ? s_colour : 100;
     dc_lcd=lcd==0 || lcd==1 ? lcd!=0 : old_fx && s_lcd_colours;
-    if(sat!=dc_sat)save_flag("dmc_sat",dc_sat);
-    if(lcd!=dc_lcd)save_flag("dmc_lcd",dc_lcd);
+    if(sat!=dc_sat)save_flag((s_pix_active ? "pix_sat" : "dmc_sat"),dc_sat);
+    if(lcd!=dc_lcd)save_flag((s_pix_active ? "pix_lcd" : "dmc_lcd"),dc_lcd);
     dc_colours();
 }
 static void dc_sat_preview(int k,int n,int value);
@@ -282,7 +293,7 @@ static void dc_saturation_edit(void)
     const int chosen=level_edit_preview(IC_SATUR " SATURATION",levels,16,was,dc_sat_set,
                                         dc_has_frame ? dc_sat_preview : NULL);
     dc_sat_set(chosen<0 ? was : chosen);
-    if(dc_sat!=was)save_flag("dmc_sat",dc_sat);
+    if(dc_sat!=was)save_flag((s_pix_active ? "pix_sat" : "dmc_sat"),dc_sat);
 }
 static void dc_display_menu(void)
 {
@@ -315,17 +326,17 @@ static void dc_display_menu(void)
         if(sel<0)return;
         switch(ids[sel]){
         case DC_OPT_SIZE:{
-            int r=run_list(IC_SIZE " SIZE",sizes,5,dc_zoom-1);
-            if(r>=0 && r<5 && dc_zoom!=r+1){dc_zoom=r+1;save_flag("dmc_zoom",dc_zoom);}
+            int r=run_list(IC_SIZE " SIZE",sizes,s_pix_active ? 3 : 5,dc_zoom-1);
+            if(r>=0 && r<5 && dc_zoom!=r+1){dc_zoom=r+1;save_flag((s_pix_active ? "pix_zoom" : "dmc_zoom"),dc_zoom);}
             break;
         }
-        case DC_OPT_LCD:dc_lcd=!dc_lcd;save_flag("dmc_lcd",dc_lcd);dc_colours();break;
+        case DC_OPT_LCD:dc_lcd=!dc_lcd;save_flag((s_pix_active ? "pix_lcd" : "dmc_lcd"),dc_lcd);dc_colours();break;
         case DC_OPT_PATTERN:{
             int r=option_pick(IC_GRID " LCD EFFECT",LCD_FX_NAME,FX_N,cur,lcd_fx_info);
-            if(r>=0 && r<FX_N && dc_effect!=FX_VAL[r]){dc_effect=FX_VAL[r];save_flag("dmc_fx",dc_effect);}
+            if(r>=0 && r<FX_N && dc_effect!=FX_VAL[r]){dc_effect=FX_VAL[r];save_flag((s_pix_active ? "pix_fx" : "dmc_fx"),dc_effect);}
             break;
         }
-        case DC_OPT_STRENGTH:dc_strength=dc_strength%3+1;save_flag("dmc_strength",dc_strength);break;
+        case DC_OPT_STRENGTH:dc_strength=dc_strength%3+1;save_flag((s_pix_active ? "pix_intensity" : "dmc_strength"),dc_strength);break;
         case DC_OPT_SAT:dc_saturation_edit();break;
         case DC_OPT_BUTTONS:flip_toggle();break;
         }
@@ -372,15 +383,15 @@ static void dc_sample_row(uint16_t *row,int y)
     if(!dc_has_frame)return;
     const int z=dc_zoom, h=z==5 ? 100 : 96;
     if(y>=318+h)return;
-    const int cols=z<=3 ? DMC_WIDTH : (320/z);
+    const int cols=z<=3 ? dc_side() : (320/z);
     const int x0=(SCR_W-cols*z)/2;
-    const uint16_t *src=s_shown[(DMC_HEIGHT-h/z)/2+(y-318)/z]+(DMC_WIDTH-cols)/2;
+    const uint16_t *src=s_shown[(dc_side()-h/z)/2+(y-318)/z]+(dc_side()-cols)/2;
     for(int x=0;x<cols*z;x++)
         row[x0+x]=__builtin_bswap16(dc_border_px(src[x/z],x,y-318));
 }
 static bool dc_gap(int x,int y)
 {
-    int gap=(SCR_W-DMC_WIDTH*dc_zoom)/2-4;
+    int gap=(SCR_W-dc_side()*dc_zoom)/2-4;
     return x>=gap && y>=gap && x<SCR_W-gap && y<SCR_H-gap;
 }
 static void dc_bars(void)
@@ -390,6 +401,30 @@ static void dc_bars(void)
     if(v==dc_drawn_stats)return;
 
     dc_drawn_stats=v;
+    if(s_pix_active) {
+        // Six food marks at left, native happiness (0..30 / 0..100)
+        // at right. Both fit the 48 px bezel even with 3x zoom.
+        for(int side=0;side<2;side++){
+            const int x0=side ? SCR_W-36 : 12, y0=SCR_H/2-64;
+            const int food=v&7u,happy=(v>>4)&127u,limit=(v&0x800u)?100:30;
+            for(int y=0;y<128;y++)for(int x=0;x<24;x++){
+                uint16_t c=shell_at(x0+x,y0+y);
+                if(v && !side) {
+                    int k=y/21,dy=y%21-9,dx=x-12;
+                    if(k<6 && ((dy<0 && dx*dx+dy*dy<68) ||
+                       (dy>=0 && dy<7 && (dx<0?-dx:dx)<11-dy))) {
+                        c=5-k<food ? (dy<0?0xffcb:0xf2aa) : 0x8410;
+                    }
+                } else if(v && side && x>=5 && x<19 && y>=4 && y<124 && y%12!=3 && y%12!=2) {
+                    c=(123-y)*limit < 120*happy ? 0x37ba : 0x4208;
+                }
+                if(c || s_bezel_col)c=dc_border_px(c,x0+x,y0+y);
+                s_strip[y*24+x]=__builtin_bswap16(c);
+            }
+            esp_lv_adapter_dummy_draw_blit(s_disp,x0,y0,x0+24,y0+128,s_strip,true);
+        }
+        return;
+    }
     /* Four native hearts per stat. Restore the underlying shell in all
      * transparent cells and when the pet is absent. */
     static const uint8_t heart[]={0x66,0xff,0xff,0xff,0x7e,0x3c,0x18,0};
@@ -415,7 +450,7 @@ static void dc_bars(void)
 static void dc_border(void)
 {
     if(dc_zoom>=5)return;
-    const int lo=(SCR_W-DMC_WIDTH*dc_zoom)/2,hi=SCR_W-lo;
+    const int lo=(SCR_W-dc_side()*dc_zoom)/2,hi=SCR_W-lo;
     if(!s_bezel_col && !s_shell_pic)panel_fill_black(0,0,SCR_W,SCR_H);
     else {
         bezel_rect(0,0,SCR_W,lo);
@@ -466,7 +501,7 @@ static void dc_expand(uint16_t *dst,const uint16_t *src,int count)
 
 static bool dc_send(const DcRegion *windows,unsigned count,bool dual)
 {
-    const int z=dc_zoom,x0=(SCR_W-DMC_WIDTH*z)/2,y0=(SCR_H-DMC_HEIGHT*z)/2;
+    const int z=dc_zoom,x0=(SCR_W-dc_side()*z)/2,y0=(SCR_H-dc_side()*z)/2;
     int flip=0;
     for(unsigned i=0;i<count;i++){
         const int left=windows[i].l,right=windows[i].r,bottom=windows[i].b;
@@ -492,15 +527,15 @@ static bool dc_flush(const DcRegion *windows,unsigned count)
 {
     if(dc_send(windows,count,dc_extra!=NULL))return true;
     ESP_LOGW(TAG,"[DMC] panel retry, single DMA buffer");
-    free(dc_extra); dc_extra=NULL;
-    const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
+    dc_drop_extra();
+    const DcRegion full={0,0,dc_side(),dc_side()};
     return dc_send(&full,1,false);
 }
 /* Paused menu previews never consume dirty rows, run the guest or
  * overwrite the unfiltered pixels used by screenshots and resume. */
 static void dc_preview_frame(void)
 {
-    const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
+    const DcRegion full={0,0,dc_side(),dc_side()};
     dc_border();
     dc_flush(&full,1);
 }
@@ -534,22 +569,23 @@ static void dc_present(bool *force)
         return;
     }
     int64_t begin=esp_timer_get_time();
+    const uint16_t (*front)[128]=dc_pix_front ? dc_pix_front : s_ready;
     DcDamage damage; damage.n=0;
-    for(int y=0;y<DMC_HEIGHT;y++){
-        if(!(rows & (1u << ((y+DMC_LCD_TOP)>>4))))continue;
-        int a=0,b=DMC_WIDTH;
+    for(int y=0;y<dc_side();y++){
+        if(!s_pix_active && !(rows & (1u << ((y+DMC_LCD_TOP)>>4))))continue;
+        int a=0,b=dc_side();
         if(!*force){
-            if(!memcmp(s_shown[y],s_ready[y],DMC_WIDTH*2))continue;
-            while(s_shown[y][a]==s_ready[y][a])a++;
-            while(s_shown[y][b-1]==s_ready[y][b-1])b--;
+            if(!memcmp(s_shown[y],front[y],dc_side()*2))continue;
+            while(s_shown[y][a]==front[y][a])a++;
+            while(s_shown[y][b-1]==front[y][b-1])b--;
         }
         dc_damage_add(&damage,y,a,b);
-        memcpy(s_shown[y]+a,s_ready[y]+a,(b-a)*sizeof(uint16_t));
+        memcpy(s_shown[y]+a,front[y]+a,(b-a)*sizeof(uint16_t));
     }
     xSemaphoreGive(s_ready_mtx);
     if(!damage.n)return;
     DcRegion windows[4];
-    const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
+    const DcRegion full={0,0,dc_side(),dc_side()};
     unsigned count=1;
     if(*force){
         dc_border();
@@ -570,27 +606,38 @@ static void dc_present(bool *force)
     dc_sent++;
 }
 
-static void dc_thumbnail(Dmc *d, const char *file)
+static bool dc_write_pet(const char *file,PetPic *p)
 {
-    PetPic *p=s_load_pet;
-    if(!p || !dmc_pet(d,p->px,PET_KEY,&p->w,&p->h))return;
+    if(!p || !p->w || !p->h || p->w>64 || p->h>64)return false;
     p->magic=PET_MAGIC;p->x=p->y=0;
-    char path[160],tmp[168];
+    char path[160],tmp[168],old[168];
     save_path(path,sizeof path,file,".pet");
     snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    snprintf(old,sizeof old,"%s.old",path);
     FILE *f=fopen(tmp,"wb");
-    if(!f)return;
+    if(!f)return false;
     size_t n=8u+2u*p->w*p->h;
     bool ok=fwrite(p,1,n,f)==n;
-    if(fclose(f)!=0 || !ok){remove(tmp);return;}
-    if(rename(tmp,path)!=0){
-        if(errno==EEXIST && !remove(path) && !rename(tmp,path))return;
-        remove(tmp);
+    if(fclose(f)!=0 || !ok){remove(tmp);return false;}
+    if(rename(tmp,path)==0)return true;
+    if(errno==EEXIST){
+        remove(old);
+        if(rename(path,old)==0){
+            if(rename(tmp,path)==0){remove(old);return true;}
+            rename(old,path);
+        }
     }
+    remove(tmp);
+    return false;
 }
-static bool dc_export(Dmc *d)
+static void dc_thumbnail(Dmc *d,const char *file)
 {
-    char stem[64],path[128];
+    PetPic *p=s_load_pet;
+    if(p && dmc_pet(d,p->px,PET_KEY,&p->w,&p->h)) dc_write_pet(file,p);
+}
+static bool dc_export_path(char *path,size_t cap)
+{
+    char stem[64];
     snprintf(stem,sizeof stem,"%s",s_game_file);
     char *dot=strrchr(stem,'.');
     if(dot)*dot=0;
@@ -598,13 +645,18 @@ static bool dc_export(Dmc *d)
     uint32_t stamp;
     if(!shared_time(&stamp))stamp=(uint32_t)(esp_timer_get_time()/1000000);
     for(int n=0;n<100;n++){
-        snprintf(path,sizeof path,"/sdcard/exports/%s_%lu_%02d.sav",stem,(unsigned long)stamp,n);
+        int len=snprintf(path,cap,"/sdcard/exports/%s_%lu_%02d.sav",stem,(unsigned long)stamp,n);
+        if(len<0 || (size_t)len>=cap)return false;
         struct stat info;
         if(stat(path,&info)==0)continue;
-        if(errno!=ENOENT)return false;
-        return dmc_save(d,path)==DMC_OK;
+        return errno==ENOENT;
     }
     return false;
+}
+static bool dc_export(Dmc *d)
+{
+    char path[128];
+    return dc_export_path(path,sizeof path) && dmc_save(d,path)==DMC_OK;
 }
 static void dc_overlay(int64_t now,bool changed)
 {
@@ -769,7 +821,7 @@ static void dmc_session(const char *filename)
         int64_t now = esp_timer_get_time();
         s_btn_mask = dc_game_keys(&host,s_keys&7,now);
         if(dc_radio_busy()){
-            if(dc_extra){free(dc_extra);dc_extra=NULL;}
+            dc_drop_extra();
             __atomic_store_n(&dc_radio_loan,true,__ATOMIC_RELEASE);
         } else if(__atomic_exchange_n(&dc_radio_loan,false,__ATOMIC_ACQ_REL)){
 #if !CONFIG_TAMANEST_BOARD_LCD154
@@ -833,7 +885,7 @@ static void dmc_session(const char *filename)
     s_dmc_active=false;
     dc_has_frame=dc_show_sample=false;
     esp_lv_adapter_set_dummy_draw(s_disp,false);
-    free(dc_extra); dc_extra=NULL;
+    dc_drop_extra();
     free(dc_lut);dc_lut=NULL;
     skin_shell_free();
     s_shot_at=0;s_shot_show=0;
