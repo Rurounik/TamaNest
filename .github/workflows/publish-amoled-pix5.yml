@@ -1,0 +1,197 @@
+name: Publish R26 PIX5
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-amoled-pix5.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == '3f9698a0504e478be19eed4b33e0b1b0a2ff9e50'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify the reviewed source and reproduce both tested ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q source
+          git -C source fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/release-amoled-r26
+          test "$(git -C source rev-parse FETCH_HEAD)" = "4871a87c8ab6631c047b558720e7e933cd6f45f7"
+          test "$(git -C source rev-parse 'FETCH_HEAD^{tree}')" = "bb62082e68360d315cfa77422eb9cb8b3773eaf8"
+          git -C source -c core.autocrlf=false checkout -q --detach FETCH_HEAD
+          /usr/bin/python3 -I - <<'PACK'
+          from pathlib import Path
+          from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+          from datetime import datetime
+          from hashlib import sha256
+          base = Path("source")
+          files = sorted(p.relative_to(base).as_posix() for p in base.rglob("*")
+                         if p.is_file() and ".git" not in p.relative_to(base).parts)
+          if len(files) != 477:
+              raise SystemExit("Unexpected source file count")
+          stamps = {
+              "CMakeLists.txt": "225348",
+              "NOTICE.md": "225730",
+              "README.md": "225730",
+              "SOURCE_AUDIT.json": "225730",
+              "TN4U_CHECK_R08.cmd": "195628",
+              "amoled_build.py": "191420",
+              "components/pix/CMakeLists.txt": "190416",
+              "components/pix/core/arm_core.c": "194944",
+              "components/pix/core/arm_core.h": "190140",
+              "components/pix/core/arm_mem.h": "190140",
+              "components/pix/core/pix_audio.c": "205012",
+              "components/pix/core/pix_cpu.c": "194850",
+              "components/pix/core/pix_hw.c": "212600",
+              "components/pix/core/pix_internal.h": "190140",
+              "components/pix/core/pix_machine.c": "224730",
+              "components/pix/core/pix_machine.h": "224730",
+              "components/pix/core/pix_ppu.c": "224816",
+              "components/pix/core/pix_state.c": "224730",
+              "components/pix/core/pix_yuv_tab.h": "190140",
+              "components/pix/pix_cart.c": "225348",
+              "components/pix/pix_cart.h": "224730",
+              "docs/LEIA_ME_DigiNOW2.md": "225730",
+              "docs/RELEASE.md": "225730",
+              "docs/TESTES_DigiNOW2.txt": "225730",
+              "docs/tamanest.png": "190046",
+              "main/CMakeLists.txt": "190620",
+              "main/dmc_damage.h": "190620",
+              "main/dmc_session.inc": "225348",
+              "main/main.c": "225026",
+              "main/our_classics/classic_6502.inc": "162110",
+              "main/our_classics/classic_6502/friends_bump22.h": "162214",
+              "main/our_classics/classic_6502/friends_v8_legacy.h": "162058",
+              "main/our_classics/classic_6502/friends_v8_model.h": "162214",
+              "main/our_classics/classic_6502/friends_v8_peer.h": "162214",
+              "main/our_classics/classic_6502/friends_v8_peer_disk.h": "162034",
+              "main/our_classics/classic_6502/friends_v8_selector.h": "162214",
+              "main/our_classics/friends_v8_board.inc": "162118",
+              "main/pix_colour.h": "213030",
+              "main/pix_diag.h": "224946",
+              "main/pix_keys.h": "225348",
+              "main/pix_pcm.h": "224946",
+              "main/pix_session.inc": "225730",
+              "main/pix_timing.h": "224946",
+              "tests/dmc_ui.c": "212912",
+              "tests/friends_v8.c": "162444",
+              "tests/mix_local.c": "191112",
+              "tests/pix_host.c": "225730",
+              "tests/test_amoled_port.py": "162652",
+              "tests/test_build_metadata.py": "191420",
+              "tests/test_friends_v8.py": "162444",
+              "tests/test_nest_ir.py": "225348",
+              "tests/test_pix.py": "205132",
+              "tests/test_pix_usb.py": "225348",
+              "tn4u_r08_check.py": "225348",
+              "update_auto_amoled.py": "225348"
+          }
+          incremental = [
+              "CMakeLists.txt",
+              "NOTICE.md",
+              "README.md",
+              "SOURCE_AUDIT.json",
+              "TN4U_CHECK_R08.cmd",
+              "amoled_build.py",
+              "components/pix/CMakeLists.txt",
+              "components/pix/core/arm_core.c",
+              "components/pix/core/arm_core.h",
+              "components/pix/core/arm_mem.h",
+              "components/pix/core/pix_audio.c",
+              "components/pix/core/pix_cpu.c",
+              "components/pix/core/pix_hw.c",
+              "components/pix/core/pix_internal.h",
+              "components/pix/core/pix_machine.c",
+              "components/pix/core/pix_machine.h",
+              "components/pix/core/pix_ppu.c",
+              "components/pix/core/pix_state.c",
+              "components/pix/core/pix_yuv_tab.h",
+              "components/pix/pix_cart.c",
+              "components/pix/pix_cart.h",
+              "docs/LEIA_ME_DigiNOW2.md",
+              "docs/RELEASE.md",
+              "docs/TESTES_DigiNOW2.txt",
+              "docs/tamanest.png",
+              "main/CMakeLists.txt",
+              "main/dmc_damage.h",
+              "main/dmc_session.inc",
+              "main/main.c",
+              "main/pix_colour.h",
+              "main/pix_diag.h",
+              "main/pix_keys.h",
+              "main/pix_pcm.h",
+              "main/pix_session.inc",
+              "main/pix_timing.h",
+              "tests/dmc_ui.c",
+              "tests/mix_local.c",
+              "tests/pix_host.c",
+              "tests/test_build_metadata.py",
+              "tests/test_nest_ir.py",
+              "tests/test_pix.py",
+              "tests/test_pix_usb.py",
+              "tn4u_r08_check.py",
+              "update_auto_amoled.py"
+          ]
+          def package(name, paths, expected):
+              with ZipFile(name, "w") as z:
+                  for rel in paths:
+                      stamp = stamps.get(rel, "161228")
+                      info = ZipInfo(rel, datetime.strptime("20261221" + stamp, "%Y%m%d%H%M%S").timetuple()[:6])
+                      info.external_attr = 0o100644 << 16
+                      z.writestr(info, (base / rel).read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
+              with ZipFile(name) as z:
+                  if z.namelist() != paths or z.testzip() is not None:
+                      raise SystemExit("Archive verification failed")
+              digest = sha256(Path(name).read_bytes()).hexdigest()
+              print(name, len(paths), digest, flush=True)
+              if digest != expected:
+                  raise SystemExit("Archive differs from tested package")
+          package("Rurounik_R45_AMOLED216_R26_PIX5_Fontes.zip", files, "a21a8ae835e82df94dc6a3a2d52372ec0f0c56201c59ff226e1c39e1890d59ab")
+          package("Rurounik_R45_AMOLED216_R26_PIX5_Incremental.zip", incremental, "ef5a8c670df3f2f795c9072c53e9bd58c85c22ffd6e34cd014439936ca3f6837")
+          PACK
+      - name: Publish the source and incremental update as Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create amoled-r26-pix5 --repo Rurounik/TamaNest \
+            --target 4871a87c8ab6631c047b558720e7e933cd6f45f7 --latest --title 'R26 PIX5 · AMOLED 2.16″' \
+            Rurounik_R45_AMOLED216_R26_PIX5_Fontes.zip Rurounik_R45_AMOLED216_R26_PIX5_Incremental.zip --notes-file - <<'NOTES'
+          ![TAMANEST · Pochitchi and Kuchipatchi](https://raw.githubusercontent.com/Rurounik/TamaNest/4871a87c8ab6631c047b558720e7e933cd6f45f7/docs/tamanest.png)
+
+          **Waveshare ESP32-S3-Touch-AMOLED-2.16** · 480 × 480 · ESP-IDF 6.1
+
+          [**Full source ZIP**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix5/Rurounik_R45_AMOLED216_R26_PIX5_Fontes.zip) · [**Incremental ZIP**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix5/Rurounik_R45_AMOLED216_R26_PIX5_Incremental.zip) · [Windows guide](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/README.md#build-on-windows) · [Guia em português](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/docs/LEIA_ME_DigiNOW2.md)
+
+          ## Tamagotchi Pix Wave 2 and Pix Party
+
+          Play both Sonix editions with the physical buttons or the full touchscreen. Put your own extracted `.bin` files in `roms/PIX/` on the microSD and open **COLOUR TMGC → TMGC PIX**. You can choose your own filenames. Keep them unchanged once you have a save. The first-generation Pix is outside this release.
+
+          | Action | Control |
+          | --- | --- |
+          | Scroll through letters and menu icons | Hold physical **A** with **GAME → FAST MENUS** enabled. |
+          | Open the TamaNest Quick Menu | Hold physical **C** alone for two seconds. |
+          | Take a picture | Press **A+B** or choose **PIX FUNCTIONS → SHUTTER**. |
+          | Cook with two colours | Tap a swatch above the live camera picture. Wait for the camera to return, then tap the second colour. |
+          | Swipe | Slide across the display or choose a direction in **PIX FUNCTIONS**. |
+
+          PIX5 reduces the wait for single presses and preloads data for **Feed → Fridge** and **Go Out → Explore**. Audio starts on **Enhanced**. The player can sustain a note during a short stall, though longer stalls can still cause a gap. The Quick Menu also includes LCD colours, saturation, borders and EZTOOLS. Save after a clear view of your pet at home to update its portrait in the game list.
+
+          ## Install on AMOLED 2.16″
+
+          - **Updating from DigiNOW2.4 or PIX1–PIX4** — Extract the incremental ZIP over the project root. Keep the SDK, build cache and microSD. Close the serial monitor, connect one board and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`.
+          - **New installation** — Download the full source ZIP and follow the [Windows build guide](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/README.md#build-on-windows). Both downloads contain source code. Bring your own ROMs.
+          - **USB diagnostics** — Run `TN4U_CHECK_R08.cmd`. The PC stores the log, keeping diagnostic writes off the microSD.
+
+          ## Verification
+
+          All 40 automated tests passed on Linux. Replays covered both Pix editions with simulated controls, display and sound. The ESP-IDF build, button latency and audio on a physical board still need verification.
+
+          [Pix controls](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/README.md#pix-controls) · [Test report](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/docs/TESTES_DigiNOW2.txt) · [Change log](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/docs/RELEASE.md) · [Credits](https://github.com/Rurounik/TamaNest/blob/4871a87c8ab6631c047b558720e7e933cd6f45f7/README.md#credits)
+
+          The Pix core adapts the Sonix machine from [TamaCube by maragotchi](https://github.com/maragotchi/tamacube/tree/051a652308737c4a21d20c64f2577df758bd77bb/firmware/pix/pc_core) under GPL-3.0.
+          NOTES
