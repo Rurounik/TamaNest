@@ -9,25 +9,26 @@
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [R26 PIX5](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-pix5)
+## Latest · [R26 PIX13](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-pix13)
 
-**AMOLED 2.16″** &nbsp; · &nbsp; 21 December 2026 &nbsp; · &nbsp; [**Full source ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix5/Rurounik_R45_AMOLED216_R26_PIX5_Fontes.zip) &nbsp; · &nbsp; [**Incremental ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix5/Rurounik_R45_AMOLED216_R26_PIX5_Incremental.zip)
+**AMOLED 2.16″** &nbsp; · &nbsp; 22 December 2026 &nbsp; · &nbsp; [**Full source ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix13/Rurounik_R45_AMOLED216_R26_PIX13_Fontes.zip) &nbsp; · &nbsp; [**Incremental ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix13/Rurounik_R45_AMOLED216_R26_PIX13_Incremental.zip)
 
-**Tamagotchi Pix Wave 2 and Pix Party** are now playable with physical buttons and full-screen touch. Place your own Sonix `.bin` files in `roms/PIX/`. Choose **COLOUR TMGC → TMGC PIX** and keep each filename unchanged once you start a save.
+### What's new on AMOLED
 
-- Hold **A** to scroll through letters and icons with **Fast Menus** enabled. Hold **C** alone for two seconds to open the Quick Menu.
-- Press **A+B** for the shutter. When cooking, tap a colour above the live picture to take a photo. **Pix Functions** also offers the camera and both swipe directions.
-- Start with **Enhanced** audio, adjust LCD colours and saturation, and save at home to show your pet in the ROM list.
+- **M!X** checks the clock, pet and call timers before sleeping. On battery, leave game speed at **1×** and let the game turn its screen off.
+- **Digimon Color and Pendulum Color** wake just before the next minute. Turn on **GAME → CLOCK SYNC** to keep the game aligned with the board after sleep and Quick Menu pauses.
+- **Pendulum Color** filters repeated motion and plays a shake sound when the game registers a hit.
+- **Pix Wave 2 and Party** support timed sleep, button and touch wake, full-screen gestures and the virtual camera.
 
-**Updating from DigiNOW2.4 or PIX1–PIX4?** Extract the incremental ZIP over your AMOLED project folder. Keep the SDK, build cache and microSD. Close the serial monitor, connect one board and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`.
+**Updating from PIX5 through PIX12?** Extract the incremental ZIP over your AMOLED project folder. Keep the SDK, build cache and microSD. Close the serial monitor, connect one board and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. For earlier versions, start with the full source ZIP.
 
-[Pix controls](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#pix-controls) · [Audio and USB diagnostics](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#pix-audio-and-usb-diagnostics) · [Digimon controls](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#digimon-controls) · [Tamagotchi Friends](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#tamagotchi-friends)
+[M!X sleep](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#mx-light-sleep) · [Pix controls](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#pix-controls) · [Audio and USB diagnostics](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#pix-audio-and-usb-diagnostics) · [Digimon controls](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#digimon-controls) · [Tamagotchi Friends](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#tamagotchi-friends)
 
 ## Choose your board
 
 | Waveshare display | Edition | Get the source | Set up |
 | --- | --- | --- | --- |
-| **AMOLED 2.16″** · 480 × 480 | [R26 PIX5](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) | [Download ZIP](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix5/Rurounik_R45_AMOLED216_R26_PIX5_Fontes.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#build-on-windows) |
+| **AMOLED 2.16″** · 480 × 480 | [R26 PIX13](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) | [Download ZIP](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix13/Rurounik_R45_AMOLED216_R26_PIX13_Fontes.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#build-on-windows) |
 | **LCD 1.54″** · 240 × 240 | [R45](https://github.com/Rurounik/TamaNest/tree/release-r45) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/refs/heads/release-r45.zip) | [Build guide](https://github.com/Rurounik/TamaNest/tree/release-r45#build-from-source) |
 
 > [!IMPORTANT]
@@ -43,7 +44,7 @@
 | Digimon Color and Pendulum Color | 17 editions | — |
 | Wireless highlights | ESP-NOW for game links, BLE for compatible apps | 4U / 4U+ BLE and Touch Spot |
 
-See [the connection guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#connect-two-handhelds) for local battles and exchanges. The [PIX5 test report](https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/docs/TESTES_DigiNOW2.txt) covers both Pix games on Linux. Button latency, sound and performance on a physical board still need verification.
+See [the connection guide](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26#connect-two-handhelds) for local battles and exchanges. The [PIX13 test report](https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/docs/TESTES_DigiNOW2.txt) covers simulated sleep, clock accuracy and game connections. Battery life on the physical board still needs measurement.
 
 ## Credits
 
