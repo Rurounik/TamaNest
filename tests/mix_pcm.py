@@ -13,7 +13,9 @@ def prepare_pcm(d, duration=114000):
     # Keep the queue, playback clock and actual speaker synthesis.
     # Skip platform setup, task notifications and unrelated menu sounds.
     (d/'dmc.h').write_bytes((ml.root/'components/dmc/dmc.h').read_bytes())
-    code='#include "dmc_piezo.h"\nstatic const bool s_dmc_active = false;\n'
+    (d/'pix_machine.h').write_bytes((ml.root/'components/pix/core/pix_machine.h').read_bytes())
+    code='#include "pix_pcm.h"\n#include "penc_feedback.h"\nstatic PencFeedback s_penc_fx;\n'
+    code+='#include "dmc_piezo.h"\nstatic const bool s_dmc_active = false;\n'
     code+=part('#define AUDIO_RATE ', 'static volatile uint64_t s_pub_cycles')
     code+=part('#define AUDIO_OFF_AFTER_MS ', 'static int64_t s_audio_on_at')
     code+=part('#define BUZZER_AMPLITUDE ', '\n')+'\n'

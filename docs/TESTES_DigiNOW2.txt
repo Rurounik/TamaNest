@@ -1,8 +1,60 @@
-Rurounik AMOLED 2.16 · R26 PIX5 · 21/12/2026
+Rurounik AMOLED 2.16 · R26 PIX13 · 22/12/2026
 
 Ambiente e limites
 
 Testes no Linux com as imagens e ROMs internas fornecidas. O emulador executou o código dos jogos. O painel, os botões físicos, as chamadas de sistema da placa e o enlace de rádio foram simulados. A bancada não tinha o SDK ESP-IDF, o compilador Xtensa ou as duas placas. Ficam por medir a resposta dos botões reais, o uso de memória, o som, a aparência no painel e o alcance do ESP-NOW no hardware.
+
+Clock Sync dos Digimon · PIX13
+
+• Na PIX12, o primeiro acerto bem-sucedido encerrava as verificações até reativar o Sync ou abrir a ROM novamente. No Pendulum Color Godzilla, 30 segundos de pausa no Quick Menu ainda apareciam como 30 segundos de atraso após quatro horas. Sem a pausa e com os dois relógios no mesmo ritmo, a simulação da PIX12 terminou alinhada. Ao adiantar o RTC simulado em 125 ms por repouso, 240 ciclos produziram exatamente 30 segundos de atraso. O desvio foi injetado para o teste. A origem e o sentido do desvio na placa física ainda precisam ser medidos.
+• O teste da PIX13 usa o código de execução do jogo com o RTC e o agendador de tarefas simulados separadamente. Em cada uma das 17 edições, foram feitas cinco execuções de quatro horas. Ao final, com Sync ligado e os dois relógios no mesmo ritmo, a diferença ficou abaixo de 1 ms tanto em uso normal quanto com a pausa de 30 segundos. Com Sync desligado, a diferença final foi de 30 segundos e o sincronizador fez zero leituras de RTC.
+• Nos dois cenários de estresse, houve uma pausa de 30 segundos e o RTC avançou ou atrasou 125 ms a cada repouso. Entre as 17 edições, o maior desvio absoluto final em quatro horas foi 0,575 s. Essa medida veio da fase interna do temporizador. O relógio físico da placa fornece segundos inteiros.
+• Nos mesmos cinco cenários de 24 horas com o Pendulum Color Godzilla, o desvio ao final foi inferior a 1 ms na referência e na pausa com Sync. Com o RTC adiantado, o pet terminou 0,348 s à frente. Com o RTC atrasado, terminou 0,620 s à frente. Sem Sync, ficou 30 s atrás depois da pausa. Cada execução contou 26 ativações, incluindo uma provocada pelo botão B no início.
+• Em um teste separado, sem botões ou desvio injetado, o Pendulum Color Godzilla passou por 1.440 repousos em 24 horas. A comparação entre execução contínua e com repouso encontrou as mesmas 25 ativações espontâneas da tela, 1.729 transições de áudio e 13 estados completos. O Digimon Color Godzilla também coincidiu nas 25 ativações, 1.947 transições e 13 estados. Estes resultados comparam a sequência da ROM nos dois modos com a mesma base de tempo.
+• Para repetir com seus próprios arquivos no Linux, rode os comandos abaixo. Use uma pasta com apenas a edição Godzilla para restringir os testes longos. Os nomes nos exemplos são para o script de testes. O seletor do aparelho continua aceitando nomes personalizados.
+
+python3 tests/dmc_test.py --penc --clock 4 CARTAO/bios/internal_rom_231024A.bin CARTAO/roms/PENC
+python3 tests/dmc_test.py --clock 4 CARTAO/bios/internal_rom_221017A.bin CARTAO/roms/DMC
+python3 tests/dmc_test.py --penc --clock 24 CARTAO/bios/internal_rom_231024A.bin PASTA_PENC_GODZILLA
+python3 tests/dmc_test.py --penc --day 8 CARTAO/bios/internal_rom_231024A.bin PASTA_PENC_GODZILLA
+
+Repouso do M!X · PIX12
+
+• Em cada edição (20th Anniversary, Dream, Gift, Melody, Sanrio e Spacy), duas execuções independentes começaram com os mesmos botões e a mesma hora inicial. Depois da configuração, o núcleo rodou 24 horas em modo contínuo e outras 24 horas com repouso simulado. O teste deixou os avisos sem atendimento.
+• Em cada par, o relógio avançou 86.400 segundos. Os 1.440 registros, um por minuto, coincidiram em idade, estágio, fome, felicidade, indicadores de cuidado, segundos do pet e estado de sono. Houve uma evolução de bebê para criança em cada execução.
+• Por edição, os dois modos registraram as mesmas 133 ativações da tela e 338 inícios de som. A ordem das 719 transições de frequência e silêncio coincidiu. A diferença máxima entre transições de tela, estágio ou som foi de 1 microssegundo no tempo emulado.
+• O teste de 24 horas usa a margem inicial. A fase do pet estava 30 segundos deslocada da virada do relógio. Os 2.923 intervalos simulados em cada ROM incluem o contador periódico. A quantidade varia com o pet, os horários e o uso. O teste não estima autonomia.
+• Na simulação de entrada, cada um dos três botões acordou as seis edições no meio de um repouso e o pet permaneceu na tela inicial. Na simulação da placa, foram verificados o cancelamento, uma falha de entrada, dois avisos no mesmo intervalo, retorno por botão e os bloqueios por USB, carga, bateria baixa, rádio, salvamento e menu.
+• Para repetir no Linux, rode python3 tests/mix_day.py CARTAO/roms/MIX/*.bin com as suas imagens. Para testar os bloqueios e a retomada sem ROMs, rode python3 tests/test_nest_minute.py.
+
+Shake do Pendulum Color · PIX11
+
+• Teste no computador com as nove ROMs, de 0 a 7 e Godzilla. No ovo e em COUNT!, foram simulados quatro gestos com intervalos de 272, 192 e 152 ms, além de um contato extra dentro do bloqueio de 60 ms da ROM. Foram 54 combinações de jogo, tela e volume. Cada uma teve quatro confirmações. Nos volumes 1 e 2 houve quatro inícios de áudio e no volume 0 houve silêncio. No ovo do Godzilla, a confirmação vem do temporizador do contato. O contador de treino fica parado nessa tela.
+• No treino, cinco pulsos em intervalos de 150 ms produziram cinco incrementos e cinco disparos do áudio em cada edição. O estado salvo ao final coincidiu com a execução sem o efeito. Os testes passaram também com AddressSanitizer e UndefinedBehaviorSanitizer, sem verificação de vazamentos. Oito versões do Digimon Color passaram pelos testes de regressão.
+• Filtro da PIX8, sem alterações na PIX11. Resultados da PIX8 com dados sintéticos em C. Em 1.728 séries de 10 gestos, todas tiveram uma detecção por ciclo. Foram nove ritmos de 1,5 a 7 gestos por segundo, quatro direções, quatro intensidades, três formas de onda e quatro variações de ruído e amostragem. Cada um dos 128 impulsos isolados com rebote gerou uma contagem.
+• Teste adicional da PIX8 com 25.000 gestos de ritmo variável, com e sem rebote. Foram detectados 24.947, sem contagens extras. As 53 perdas ocorreram ao variar a força abruptamente entre gestos. Estes resultados descrevem sinais sintéticos. O modo de segurar o aparelho, a orientação, o sensor real e a força do pulso podem mudar a resposta.
+• A PIX11 reutiliza a sacudida original da PIX9 de 320 ms em PCM de 16 bits, mono, a 32 kHz. As 10.240 amostras coincidem com o primeiro movimento da prévia aprovada. Em cada uma das nove ROMs, o treino recebeu três séries de 1, 4 e 8 movimentos simulados. Nas três séries, sensor, ROM e mixer registraram as mesmas quantidades. A saída digital do efeito isolado, com SOUND em 50% e o jogo no volume alto, coincidiu com todas as 160.000 amostras da prévia de cinco segundos.
+• O teste automatizado compara as amostras do som isolado e da sequência com a referência. O teste confere todas as amostras nos 21 ajustes de volume, nos dois níveis ativos do jogo, com e sem bipes. Também cobre uma série de 12 movimentos no intervalo mínimo de 136 ms, a transição de 96 amostras, o volume, o silêncio e a soma com tons fortes.
+• Para testar o filtro e o mixer no Linux, execute python3 tests/test_penc_feedback.py. Os testes com as imagens pessoais usam o comando dmc_test.py --penc indicado abaixo. O teste de sensibilidade no Waveshare e a compilação final com o ESP-IDF continuam pendentes.
+
+Repouso sincronizado dos Digimon · PIX7
+
+• A rodada principal começou às 08:00. Cada uma das 17 ROMs rodou por 24 horas simuladas em modo contínuo e com repouso, sem intervenção após a preparação. O relógio simulado cobrou 5 ms a cada 100 passos silenciosos durante a recuperação e 5 ms por passo quando o jogo estava ativo. A placa real pode ter outros tempos.
+• As oito ROMs DMC tiveram 199 ativações. As nove PenC tiveram 225. Nas duas execuções, as 424 ativações começaram no segundo 00, na mesma ordem e com a mesma duração. As 19 mudanças de identificação do pet e as 30.685 transições de tom coincidiram. As 221 comparações de estado completo foram idênticas, incluindo a inicial e as de duas em duas horas até o final.
+• A série ampliada incluiu a rodada principal, partidas às 05:00, 17:00 e 23:00 nas 17 ROMs e as outras 20 horas de início nas duas edições Godzilla. As 108 simulações de 24 h totalizaram 2.951 inícios de tela, 2.950 fins e 1.404 estados idênticos à referência contínua. Uma tela seguia ativa ao encerrar as 24 h em ambas as execuções. As 31 chamadas especiais identificadas tiveram cinco ativações cada, separadas por um minuto. A menor folga da compensação neste modelo foi 155 ms.
+• A bancada separada executou a rotina do firmware de cada Digimon por 24 horas, com relógio, painel e gravações de 73,337 ms simulados. O teste contabilizou 24.472 repousos e 24.472 pausas para salvar. Houve 424 ativações. As transições tiveram diferença máxima de 4,5 ms em relação à referência de passos fixos. A diferença final entre os relógios ficou abaixo de 1 ms em todas as ROMs. Nenhuma recuperação passou da virada prevista.
+• As contagens de tela não identificam individualmente toda possível mudança silenciosa. Os testes cobrem as partidas simuladas. A duração da bateria, a temperatura, a latência real do ESP32-S3 e a reprodução no alto-falante precisam de confirmação na placa. O teste unitário também verifica retorno por botão, falha de entrada, dois avisos seguidos, avisos longos, margem adaptativa e o temporizador fixo da PIX6 para o PIX.
+• Para repetir a comparação, use os comandos com --day no fim deste arquivo. O argumento é a hora de início, de 0 a 23. Cada execução compara os horários da tela, os sons, o ID do pet e 13 estados para cada imagem compatível. O teste roda no computador e não grava os saves do usuário.
+
+Histórico de repouso compensado · PIX6
+
+• Cada ROM rodou 24 horas simuladas em dois modos, contínuo e com pausas de 60 s. O teste começou com as partidas no mesmo estado, sem intervenção posterior. A simulação atribuiu a cada 100 passos silenciosos o custo de um passo normal. Os eventos rodaram em tempo normal. Nos últimos 180 s, novas pausas ficaram bloqueadas para comparar no mesmo instante. A velocidade de recuperação no ESP32-S3 ainda precisa ser medida.
+• Digimon Color, 8 ROMs. 199 ativações de tela, 2 ciclos com mais de um intervalo ativo e 81,465 s de compensação no pior caso.
+• Pendulum Color, 9 ROMs. 225 ativações, nenhum ciclo duplo e máximo de 51,235 s.
+• PIX Wave 2 e Party. 33 ativações e 2 ciclos duplos por jogo. Máximo de 92,387 s. Nos dois jogos, o primeiro aviso de um dos pares durou cerca de 31,7 s. Na sequência veio a evolução, durante uma janela de 60 s.
+• As 490 ativações tiveram a mesma ordem e a mesma duração do teste contínuo. Maior atraso observado até o início de uma ativação, 59,875 s. Os 247 estados coincidiram no início e a cada 2 horas, incluindo o fim. Nos PIX, a comparação descartou os ponteiros do computador e o CRC já verificado. Os contadores medem intervalos de tela, sem classificar o motivo de cada aviso.
+• Em uma segunda bancada, as rotinas de tempo do firmware rodaram 2 horas por jogo com 2.180 pausas e 2.199 interrupções de 73,337 ms simulando salvamento. A maior diferença final entre o relógio simulado e o tempo executado ficou abaixo de 13 ms. O painel, o custo de cada leitura do relógio e as esperas da placa foram simulados.
+• O teste tests/test_nest_minute.py exercita as duas bases de tempo, dois eventos seguidos, USB, carregador, áudio ocupado, botão, interrupção de toque e recusa do repouso. No aparelho, testar sem cabo e consultar [NEST] após reconectar. Verificar temperatura, consumo, som e resposta dos três botões e do toque.
 
 Tamagotchi PIX · PIX5
 
@@ -117,5 +169,7 @@ python3 tests/dmc_pair.py --dmc CARTAO/roms/DMC --penc CARTAO/roms/PENC --bios-d
 python3 tests/dmc_pair.py --dmc CARTAO/roms/DMC --penc CARTAO/roms/PENC --bios-dmc CARTAO/bios/internal_rom_221017A.bin --bios-penc CARTAO/bios/internal_rom_231024A.bin --jobs 4
 python3 tests/dmc_test.py CARTAO/bios/internal_rom_221017A.bin CARTAO/roms/DMC --sanitize
 python3 tests/dmc_test.py CARTAO/bios/internal_rom_231024A.bin CARTAO/roms/PENC --penc --sanitize
+python3 tests/dmc_test.py CARTAO/bios/internal_rom_221017A.bin CARTAO/roms/DMC --day 8
+python3 tests/dmc_test.py CARTAO/bios/internal_rom_231024A.bin CARTAO/roms/PENC --penc --day 8
 python3 -m unittest discover -s tests -p 'test_*.py'
 python3 -m unittest test_update_fast

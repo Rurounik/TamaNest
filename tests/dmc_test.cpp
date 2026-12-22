@@ -76,6 +76,8 @@ int main(int argc,char **argv) {
     uint32_t logo=0,egg=0,awake=0,status=0;int notes=0,frames=0;
     unsigned xros=0;
     bool slept=false; unsigned clock=0;
+    unsigned predictions=0;
+    int64_t deadline=0;
     for(int ms=0;ms<100000;ms+=5){
         auto key=[ms](int start){return start<=ms && ms<start+115;};
         int b=0;
@@ -92,6 +94,17 @@ int main(int argc,char **argv) {
         if(key(93335))b=2;
         if(key(95835))b=4;
         assert(dmc_step(d,5000,b));
+        if(ms>=40000 && ms<88000 && !dmc_screen_on(d)){
+            const uint32_t left=dmc_next_minute_us(d);
+            if(left){
+                unsigned seconds=60-dmc_test_clock(d)%60;
+                assert(left<=(seconds*1000000u) && left>(seconds-1)*1000000u);
+                int64_t target=ms*1000LL+left;
+                if(predictions)assert(target==deadline || target==deadline+60000000);
+                deadline=target;
+                ++predictions;
+            }
+        }
         if(dmc_note(d))notes++;
         if(dmc_take_dirty(d)){
             frames++;
@@ -122,6 +135,7 @@ int main(int argc,char **argv) {
         if(ms==94995){assert(dmc_screen_on(d));status=screen(d,"status");}
         if(ms==95500)assert(dmc_save(d,"guest")==DMC_OK);
     }
+    assert(predictions>500);
     if(fp==0x9cdb84c2u){
         std::printf("Xros frames=%x egg=%08x\n",xros,egg);
         assert(xros==15 && egg==0x18fcd953u);

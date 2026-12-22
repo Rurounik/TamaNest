@@ -214,3 +214,27 @@ PIX4 extends the TamaCube-derived Sonix machine credited above with camera row r
 ## Rurounik AMOLED R26 PIX5 (2026-12-21)
 
 PIX5 adds physical key repeat for the letter picker and icon grid, menu pacing, audio scheduling and USB counters to the TamaNest port. It updates the TamaCube-derived renderer and paged memory interface to use local banks while preserving the snapshot layout. This package contains no ROMs, user saves, screenshots of the games or device logs.
+
+## Rurounik AMOLED R26 PIX6 (2026-12-22)
+
+PIX6 adds timed light sleep, elapsed-time accounting, USB diagnostics and regression tests to the TamaNest host for Digimon Color, Pendulum Color, Pix Wave 2 and Pix Party. The emulated programs retain control of alerts, growth and the order of events. The game cores and the save layouts are unchanged from PIX5.
+
+## Rurounik AMOLED R26 PIX7 (2026-12-22)
+
+PIX7 adds a read-only query for the next native minute in the Digimon Color and Pendulum Color core. The TamaNest host schedules an early wake, measures the time needed to catch up and defers background saves during an unattended call. The optional 24-hour host tests require user-supplied game and mask ROM images. The Pix core and Pix session remain unchanged from PIX6.
+
+## Rurounik AMOLED R26 PIX8 (2026-12-22)
+
+The changes add a Pendulum Color motion filter, a read-only contact and volume query, audio mixing and host tests.
+
+## Rurounik AMOLED R26 PIX9 (2026-12-22)
+
+PIX9 updates Pendulum Color shake feedback. Audio assets remain separate from the software licence.
+
+## Rurounik AMOLED R26 PIX12 (2026-12-22)
+
+PIX12 adds timed light sleep for the six identified M!X images, interrupt-bounded HALT processing and host regression tests. The M!X sleep scheduler reads timer phases without writing game parameters. The existing save format and PIX11 Pendulum Color audio are preserved.
+
+## Rurounik AMOLED R26 PIX13 (2026-12-22)
+
+PIX13 adds recurring board-clock checks, wake-time compensation, USB diagnostics and host regression tests to the Digimon Color and Pendulum Color session. The test tools require the user's own game and internal ROM files. No game or BIOS images are included.

@@ -410,7 +410,7 @@ static void hold_test(unsigned kind) {
         assert(beeps==(enabled?6u:0u));
         px_close(game);open_game();pix_picture565(screen);
     }
-    printf("PIX5 %s: held A, native 0, fast 6 responses in 150 guest ticks plus release\n",
+    printf("PIX6 %s: held A, native 0, fast 6 responses in 150 guest ticks plus release\n",
            kind==PX_NAV_LETTERS?"letters":"icons");
 }
 static void nest_features(void) {
@@ -468,7 +468,7 @@ static void nest_features(void) {
     unsigned reads=px_page_reads(game);
     tap(2,118);tap(2,132);
     assert(px_page_reads(game)==reads);
-    printf("PIX5: portrait %ux%u, tools, export, restart, RTC and warm Feed/Fridge OK\n",w,h);
+    printf("PIX6: portrait %ux%u, tools, export, restart, RTC and warm Feed/Fridge OK\n",w,h);
 }
 
 static void replay(void) {

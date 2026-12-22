@@ -1,6 +1,6 @@
-# Rurounik · R26 PIX5
+# Rurounik · R26 PIX13
 
-**Waveshare ESP32-S3-Touch-AMOLED-2.16** · 21 de dezembro de 2026 · [Base DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26)
+**Waveshare ESP32-S3-Touch-AMOLED-2.16** · 22 de dezembro de 2026 · [Base DigiNOW2](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26)
 
 **Menu do TamaNest** · Segure **C sozinho por 2 segundos**.
 
@@ -8,7 +8,55 @@
 
 A DigiNOW2.4 reúne oito edições do Digimon Color e nove do Pendulum Color. Dá para batalhar entre aparelhos pelo ESP-NOW e acessar o Debug Mode com os três botões, sem jumper nem cabo USB.
 
-[Instalação](#instalação) · [Cartão](#cartão-microsd) · [PIX](#tamagotchi-pix) · [Debug](#como-abrir-o-debug) · [Batalhas](#conectar-dois-aparelhos) · [Menu rápido](#quick-menu)
+[Instalação](#instalação) · [Shake](#shake-no-pendulum-color) · [M!X](#repouso-no-mix) · [Repouso dos Digimon](#repouso-nos-digimon) · [Cartão](#cartão-microsd) · [PIX](#tamagotchi-pix) · [Debug](#como-abrir-o-debug) · [Batalhas](#conectar-dois-aparelhos) · [Menu rápido](#quick-menu)
+
+## Relógio do Digimon Color e do Pendulum Color
+
+Para seguir a hora do TamaNest, segure **C por 2 segundos** e ligue **GAME → CLOCK SYNC**. Cada ROM guarda sua preferência. Verifique a hora em **DATE/TIME** no aparelho. O jogo usa a hora local da placa.
+
+Na PIX13, a **1×**, o jogo volta a conferir a hora ao sair do Quick Menu e em momentos seguros, em geral a cada 15 segundos enquanto está rodando. Durante o LightSleep, aproveita o retorno já programado para corrigir o tempo que falta executar. A placa continua dormindo entre as verificações. O Quick Menu pausa a partida. Ao voltar, o relógio é ajustado sem simular os minutos que você passou no menu.
+
+Em batalhas, na leitura do pêndulo, no ajuste de hora e durante a aceleração do Debug, a correção aguarda uma situação segura. Se quiser manter uma hora diferente depois de usar o Debug, deixe **CLOCK SYNC** desligado. Uma falha na leitura do relógio da placa adia a correção.
+
+Para acompanhar pelo USB, reconecte o cabo sem sair do jogo e execute `TN4U_CHECK_R08.cmd`. Com a sincronização ligada, procure `[DMC] SYNC`. O campo `rtc_minus_pet_ms` estima a diferença antes da última correção. Um valor positivo indica que o pet estava atrasado. O relógio da placa informa segundos inteiros, o que dá uma incerteza de aproximadamente meio segundo. `sets` conta os ajustes diretos, `trims` conta as correções durante o retorno e `failed` conta as leituras inválidas. Os contadores ficam na RAM.
+
+## Repouso no MIX
+
+No **M!X**, use a bateria, mantenha a velocidade em **1×** e deixe a própria ROM apagar a tela. A PIX12 ativa o LightSleep automaticamente nas edições 20th Anniversary, Dream, Gift, Melody, Sanrio e Spacy. **A, B ou C** acordam o aparelho. O primeiro toque serve para acordar o pet.
+
+O relógio e o pet podem virar o minuto em segundos diferentes. O Nest também acompanha o contador dos chamados periódicos e acorda antes do primeiro desses prazos. Por isso pode haver mais de um despertar por minuto. A tela permanece apagada nas verificações silenciosas. Quando a ROM acende a tela ou toca um aviso, o jogo roda em velocidade normal. Depois, o Nest calcula quanto falta até o próximo prazo.
+
+Com USB conectado, em carga, com bateria em 5% ou menos, durante conexões ou com o relógio indefinido, o M!X mantém a espera curta. Para conferir, deixe o jogo na bateria por alguns minutos. Reconecte o USB sem sair do jogo e abra `TN4U_CHECK_R08.cmd`. Procure `[NEST] MIX`. O campo `naps` conta os repousos, `sleep_ms` soma a duração, `lead_ms` mostra a última margem e `late` conta as recuperações que terminaram depois do prazo. O log fica no computador.
+
+## Shake no Pendulum Color
+
+No **COUNT!** ou quando o ovo aceitar movimento, chacoalhe o aparelho. O impulso de ida conta uma vez. A volta do pulso prepara a próxima sacudida. O intervalo mínimo entre duas contagens pelo sensor continua em **136 ms**. O filtro compara a direção e a força dos movimentos para distinguir o rebote de uma sequência rápida. Depois de uma pausa, dá para recomeçar em outra direção.
+
+A PIX11 mantém o áudio da PIX9 sem edição e aumenta apenas o volume de reprodução da sacudida. Com **SOUND em 50%** e o som do jogo no alto, o efeito isolado reproduz a prévia aprovada no nível original. A ida e a volta fazem parte do mesmo som de **320 ms**. As nove edições mantêm a transição de 3 ms entre sacudidas rápidas e respeitam o modo silencioso. O volume dos bipes permanece igual.
+
+**A+B+C** continua valendo uma sacudida manual por toque durante a leitura do pêndulo. Solte os três botões antes de repetir. Para testar a resposta na placa, compare primeiro uma sacudida isolada com um toque em **A+B+C**. Depois experimente cinco movimentos no mesmo ritmo e outra série acelerando. Confira o contador do treino. No ovo do Godzilla, a ROM aceita o contato sem usar o contador do treino.
+
+## Repouso nos Digimon
+
+Desde a **PIX7**, o Digimon Color e o Pendulum Color usam o relógio da própria ROM para calcular o próximo segundo `00`. Use a bateria, mantenha **1×** e deixe o jogo apagar a tela. Após 350 ms de inatividade, o processador pode entrar em Light Sleep. USB, carregador, bateria em 5% ou menos, relógio acelerado, comunicação e leitura do pêndulo impedem o repouso. Se a fase do relógio for incerta ou faltar pouco tempo, a emulação continua com a tela apagada.
+
+Se faltam **45 segundos** até a virada, a margem inicial é de **600 ms**. A placa programa o retorno para 44,4 segundos depois, descontando a preparação do painel e do áudio. O processador compensa o tempo decorrido antes da virada. A tela só acende se a ROM mandar. A margem inicial de 150 ms mais 1% do tempo restante se ajusta ao custo das recuperações silenciosas.
+
+A, B ou C podem acordar o aparelho antes. Na próxima pausa, o TamaNest recalcula quanto falta. A ROM mantém o ritmo e a ordem dos avisos, mesmo quando uma chamada atravessa a virada seguinte. O salvamento automático espera o fim da chamada. Se você interagir, volta a valer o salvamento periódico. O Quick Menu continua pausando a partida.
+
+**PIX Wave 2 e Party** mantêm o repouso de 60 segundos da PIX6, com retorno por botão ou toque. Os arquivos do PIX e o monitor USB continuam na mesma versão.
+
+**Como conferir pelo USB** · Deixe a tela do jogo apagada por pelo menos dois minutos sem o cabo. Reconecte o cabo na mesma partida, abra `TN4U_CHECK_R08.cmd` e, se necessário, acorde com um botão. Assim que a compensação terminar, procure as linhas `[NEST]`. Elas se repetem a cada cinco segundos após uma tentativa de repouso. Os contadores ficam na RAM até sair ou reiniciar o jogo. O arquivo de log fica no PC.
+
+| Campo | Significado |
+| --- | --- |
+| `naps` e `rejected` | Ciclos em que a placa conseguiu dormir e tentativas recusadas na entrada |
+| `last_ms` e `sleep_ms` | Duração do último repouso e total acumulado em milissegundos |
+| `windows` e `multi` | Intervalos ativos durante a compensação e ciclos com mais de um intervalo |
+| `peak_replay_ms` | Maior tempo até alcançar o relógio depois de acordar, incluindo avisos |
+| `lead_ms` | Antecipação programada no último repouso do Digimon, em milissegundos |
+| `cost_ms_s` | Margem variável em milissegundos por segundo de repouso |
+| `late` | Quantas vezes a compensação terminou depois da virada prevista |
 
 ## Tamagotchi PIX
 
@@ -53,9 +101,9 @@ A PIX5 prioriza a RAM interna para a tarefa do jogo. Também antecipa algumas le
 ### Capturar o log por USB
 
 1. Feche outros monitores seriais e conecte uma placa ao PC com cabo de dados. Deixe a placa no modo normal de jogo.
-2. Abra `TN4U_CHECK_R08.cmd` na pasta do projeto AMOLED. Mantenha o arquivo `tn4u_r08_check.py` da PIX5 ao lado dele. A detecção da COM é automática. Com várias placas, use por exemplo `TN4U_CHECK_R08.cmd --port COM5`.
+2. Abra `TN4U_CHECK_R08.cmd` na pasta do projeto AMOLED. Mantenha o arquivo `tn4u_r08_check.py` da PIX6 ao lado dele. A detecção da COM é automática. Com várias placas, use por exemplo `TN4U_CHECK_R08.cmd --port COM5`.
 3. Jogue com a tela acesa por 30 a 60 segundos, de preferência no trecho em que o som arranha ou a animação engasga. Deve aparecer uma linha `[PIX]` aproximadamente a cada três segundos.
-4. Aperte **Enter** para parar. O arquivo `PIX5_USB_*.log` fica ao lado do CMD no computador. O diagnóstico não grava no microSD. Feche o monitor antes de atualizar o firmware.
+4. Aperte **Enter** para parar. O arquivo `PIX6_USB_*.log` fica ao lado do CMD no computador. O diagnóstico não grava no microSD. Feche o monitor antes de atualizar o firmware.
 
 No início da partida, `stack=internal` indica que a tarefa do jogo ficou na RAM interna. Se a memória estiver fragmentada, a linha pode mostrar `stack=psram`. O campo `speed` mede o ritmo da emulação, com alvo de 100%. Pode passar desse valor durante um comando com **FAST MENUS** ligado. O campo `updates` conta as imagens enviadas ao painel por segundo e pode cair a zero em uma tela parada.
 
@@ -80,14 +128,14 @@ Use o mesmo microSD e abra o save de sempre. O TamaNest recupera os vínculos vi
 
 ## Instalação
 
-**Atualização sobre a PIX4, a PIX3, a PIX2, a PIX1 ou a DigiNOW2.4** · Extraia o ZIP incremental na raiz do projeto AMOLED, na mesma pasta dos scripts CMD. Preserve o SDK e o cache de compilação. Feche o monitor serial e conecte uma placa compatível por vez. Execute `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. Confira **R26 PIX5** em **SETTINGS → UPDATE**. Se a base for anterior, use o pacote de fontes completo em uma pasta nova.
+**Atualização da PIX5 até a PIX12 para a PIX13** · Extraia o ZIP incremental na raiz do projeto AMOLED, na mesma pasta dos scripts CMD. Preserve o SDK e o cache de compilação. Feche o monitor serial e conecte uma placa compatível por vez. Execute `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. Confira **R26 PIX13** em **SETTINGS → UPDATE**. Se a base for anterior, use o pacote de fontes completo em uma pasta nova.
 
 **Pasta nova**
 
 1. No Windows, instale o Git e o Python 3. Extraia o ZIP das fontes do AMOLED em uma pasta separada da versão LCD.
 2. Execute `MULTIBOOT_BUILD.cmd`. Na primeira compilação, o script prepara o ESP-IDF 6.1. Preserve as pastas do SDK e da compilação.
 3. Feche o monitor serial, conecte uma placa por vez e execute `MULTIBOOT_CHECK.cmd`. O comando verifica a placa e as partições sem gravar.
-4. Se a verificação passar, execute `MULTIBOOT_UPDATE_FAST.cmd`. Confira **R26 PIX5** em **SETTINGS → UPDATE**.
+4. Se a verificação passar, execute `MULTIBOOT_UPDATE_FAST.cmd`. Confira **R26 PIX13** em **SETTINGS → UPDATE**.
 
 > [!IMPORTANT]
 > O atualizador USB requer uma instalação AMOLED compatível. Se a placa estiver em branco ou a verificação falhar, interrompa a atualização. A versão LCD 1.54 usa [outro projeto de compilação](https://github.com/Rurounik/TamaNest/tree/release-r45).
@@ -187,7 +235,7 @@ Em **BORDER**, os seletores de cor e de imagem mostram a moldura sobre a tela pa
 | --- | --- |
 | **DISPLAY** | Tamanho de 1× a 5×, LCD Colours, saturação de 50% a 200% e orientação dos botões. A partir de 2× há Grid, Matrix e Stripe com intensidade de 1× a 3×. |
 | **BORDER** | Cor e imagem da moldura por ROM, corações de fome à esquerda e força à direita, relógio e bateria. Visível de 1× a 4×. Em 5× o jogo ocupa os 480 × 480 pixels. |
-| **GAME** | Áudio por ROM, Game Speed e Clock Sync. Piezo continua como padrão. Clock Sync começa desligado e sincroniza a hora ao abrir o jogo ou ao ativar a opção quando o personagem está em casa. |
+| **GAME** | Áudio por ROM, Game Speed e Clock Sync. Piezo continua como padrão. Clock Sync começa desligado. Quando ativado, acompanha a hora do TamaNest durante a partida a 1×. |
 | **SCREENSHOT IN 3S** | Imagem integral do jogo nas cores originais, sem filtros e sem moldura, em BMP de 384 × 384 em `screenshots/`. A gravação espera uma conexão em curso terminar. |
 | **SAVE NOW** e **SAVE AND EXIT** | Gravam a partida e atualizam a prévia do seletor. |
 | **EXPORT SAVE** | Copia o estado do TamaNest para `exports/` em um arquivo separado com extensão `.sav`. |
@@ -200,6 +248,8 @@ Para obter a imagem original, use **LCD COLOURS OFF**, **LCD EFFECT OFF** e **SA
 **Prévias antigas** são renovadas ao abrir o jogo, deixar o Digimon aparecer em casa e salvar. O seletor usa a camada do personagem, com transparência. Se você entrar em Status ou em uma luta, ele conserva a última pose válida da mesma espécie. A captura em três segundos continua mostrando a tela inteira.
 
 ## Testes
+
+Em 24 horas simuladas por ROM, as 424 ativações de tela coincidiram com a execução contínua. As 17 ROMs também produziram os mesmos estados a cada duas horas. No conjunto de 108 simulações de 24 horas, as 31 chamadas especiais identificadas nas duas edições do Godzilla tiveram as cinco tentativas esperadas sem intervenção do jogador.
 
 Os [resultados no Linux](TESTES_DigiNOW2.txt) incluem os dois modos de evolução e as conexões simuladas. A compilação final no ESP-IDF e o teste de rádio em duas placas físicas continuam pendentes.
 

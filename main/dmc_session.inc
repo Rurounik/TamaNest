@@ -7,8 +7,9 @@
 #include "dmc_damage.h"
 #include "dmc_link.h"
 #include "dmc_keys.h"
+#include "penc_motion.h"
 static unsigned dc_stats,dc_drawn_stats;
-enum { DC_RUN, DC_REQUEST, DC_PAUSED, DC_END, DC_FAULT, DC_DONE };
+enum { DC_RUN, DC_REQUEST, DC_PAUSED, DC_END, DC_FAULT, DC_DONE, DC_NAP_REQUEST, DC_PARKED, DC_RETURN };
 static int dc_phase;
 static Dmc *dc_guest;
 static bool dc_light, dc_picture;   /* guarded by s_ready_mtx */
@@ -35,6 +36,7 @@ typedef struct {
     uint64_t until;
     uint8_t previous;
     bool active, chord;
+    PencMotion strokes;
 } DcMotion;
 
 static void dc_motion_off(DcMotion *m)
@@ -42,6 +44,7 @@ static void dc_motion_off(DcMotion *m)
     if (m->active) motion_off();
     m->active = false;
     m->next = m->until = 0;
+    penc_settle(&m->strokes,0);
 }
 
 static uint8_t dc_motion_input(DcMotion *m, bool listening, uint8_t keys,
@@ -58,7 +61,7 @@ static uint8_t dc_motion_input(DcMotion *m, bool listening, uint8_t keys,
      * Suppress partial releases of a chord, including at the end of COUNT. */
     bool shake = keys == 7 && changed && !m->chord;
     if (shake) m->chord = true;
-    if (changed && m->active) motion_keys();
+    if (changed) penc_settle(&m->strokes,now+120000);
     if (now >= m->next) {
         if (!m->active) {
             m->active = motion_on();
@@ -66,7 +69,9 @@ static uint8_t dc_motion_input(DcMotion *m, bool listening, uint8_t keys,
                 ESP_LOGW(TAG, "[PenC] No sensor, use A+B+C for one shake");
         }
         m->next = now + (m->active ? 8000 : 1000000);
-        if (m->active && motion_jolt(85) && !keys) shake = true;
+        int16_t a[3];
+        if (m->active && !keys && motion_sample(a) &&
+            penc_motion_sample(&m->strokes,a,now)) shake=true;
     }
     if (shake) m->until = ns + 8000000;
     return (m->chord ? 0 : keys) | (ns < m->until ? DMC_SHAKE : 0);
@@ -79,6 +84,8 @@ static bool dc_radio_busy(void)
 {
     return __atomic_load_n(&dc_radio_requested,__ATOMIC_ACQUIRE);
 }
+#include "nest_sleep_session.inc"
+#include "dmc_clock.h"
 static void dc_radio_release(DcWire *w)
 {
     ESP_LOGI(TAG,"[DigiNOW] closed TX %u RX %u rejected %u",w->sent,w->received,w->rejected);
@@ -114,26 +121,60 @@ static void dc_worker(void *unused)
     DcMotion motion = {0};
     DcWire wire = {0};
     DcChords chord = {0};
-    int64_t debt=0,next_clock=0;
-    bool sync=s_clock_sync, protected_time=false;
+    NestMinute minute={0};
+    uint8_t wake_press=0;
+    uint64_t wake_until=0;
+    int64_t debt=0;
+    DcClock clock={.anchor=true};
+    bool protected_time=false;
     int64_t last = esp_timer_get_time(), frame_at = 0;
     int64_t yield_at = last + 20000, stats_at=last;
     uint32_t advanced=0,dc_peak_step=0,dc_peak_debt=0;
     uint64_t ns = 0;
     bool force = true, lit = false, fault = false;
     while (dc_state() != DC_END) {
+        if(dc_state()==DC_NAP_REQUEST){
+            bool safe=last>=clock.nap_after && !lit && !force && !motion.active && !wire.service &&
+                !chord.pending && !chord.down && !chord.held && !chord.wait_up &&
+                !dmc_motion_listening(d) && !dmc_pins(d).service &&
+                !dmc_screen_on(d) && !dmc_voice(d) && debt<5000;
+            // Anchor to the last executed guest cycle, not the UI request.
+            uint32_t until=safe?dmc_next_minute_us(d):0;
+            last+=dc_digimon_park(&minute,until?last-debt+until:0);
+            if(minute.left && dc_naps.measuring && s_clock_sync){
+                int64_t woke=esp_timer_get_time();
+                const int64_t elapsed=minute.left;
+                dc_clock_check(&clock,d,woke,woke-last+debt,&minute);
+                // A negative trim moves the next IRQ past the original
+                // plan. Do not request another short sleep in that gap.
+                if(minute.left<elapsed)
+                    clock.nap_after=dc_plan.target_us+(elapsed-minute.left);
+            }
+            continue;
+        }
         if (dc_state() == DC_REQUEST) {
             dc_radio_abort(&wire);
             dc_motion_off(&motion);
             // An autosave can land between BC and release. Keep the latch
             // so a held button never becomes a fresh press in settings.
-            debt=0;
+            bool autosave=dc_periodic && !lit && s_time_warp==1;
+            if(!autosave)debt=0;
             dc_set(DC_PAUSED);
             while (dc_state() == DC_PAUSED) vTaskDelay(1);
-            last = stats_at = esp_timer_get_time();
+            if(dc_state()==DC_END)break;
+            stats_at=esp_timer_get_time();
+            // The background SD write belongs to elapsed time too. A
+            // manually opened Quick Menu deliberately pauses the machine.
+            if(autosave)dc_minute_credit(&minute,last,stats_at,1);
+            else if(!dc_replaying())minute=(NestMinute){0};
+            wake_press=0;wake_until=0;
+            last=stats_at;
             advanced=dc_peak_step=dc_peak_debt=0;
-            if(s_clk_resync){sync=s_clock_sync;next_clock=0;s_clk_resync=false;}
-            if(!s_clock_sync)sync=false;
+            if(!dc_periodic || s_clk_resync){
+                clock.anchor=true;
+                clock.next=0;
+                s_clk_resync=false;
+            }
             force = true;
             continue;
         }
@@ -145,13 +186,27 @@ static void dc_worker(void *unused)
         const int speed=real ? 1 : s_time_warp;
         debt+=(now-last)*speed;
         last=now;
-        if(debt<1000){vTaskDelay(1);continue;}
-        if(debt>250000)debt=250000;
+        // Repay only while the original cartridge is dark and silent.
+        // Its first visible step goes back to the regular frame/audio path.
+        const bool catchup=minute.left && !lit && !real && !dmc_voice(d);
+        if(minute.left){
+            debt+=nest_minute_take(&minute,catchup,5000-debt);
+            if(catchup && s_btn_mask && !wake_press)wake_press=s_btn_mask;
+        }else if(debt>250000)debt=250000;
+        if(debt<1000 && !catchup){vTaskDelay(1);continue;}
+        if(!debt){dc_minute_paid(&minute);continue;}
         const uint32_t elapsed=(uint32_t)debt;
         if(elapsed>dc_peak_debt)dc_peak_debt=elapsed;
         const uint32_t us=elapsed>5000 ? 5000u : elapsed;
         debt-=us;
-        const uint8_t raw=dc_motion_input(&motion,motion_on_now,s_btn_mask,now,ns);
+        // Never inject a wake button into the minute that already elapsed.
+        uint8_t current=s_btn_mask;
+        if(!catchup && wake_press){
+            if(!wake_until)wake_until=ns+70000000;
+            if(current || ns>=wake_until){wake_press=0;wake_until=0;}
+            else current=wake_press;
+        }
+        const uint8_t raw=dc_motion_input(&motion,motion_on_now,catchup?0:current,now,ns);
         uint8_t keys=raw;
         if(real)chord=(DcChords){.held=raw!=0};
         else {
@@ -159,15 +214,12 @@ static void dc_worker(void *unused)
             keys=dc_chord_keys(&chord,mode,raw,now);
         }
         const uint8_t buttons=dc_wire_keys(&wire,keys,now);
-        // One sync on launch or opt-in. Do not undo the native debug clock.
-        if(sync && !real && speed==1 && !keys && now>=next_clock){
-            uint32_t secs;
-            if(shared_time(&secs) && dmc_sync_clock(d,secs%86400u))sync=false;
-            next_clock=now+1000000;
-        }
         if(speed>1)tone_push(ns,0);
-        if(!dmc_step_audio(d,us,buttons,ns,speed==1 ? tone_push : NULL)){fault=true;break;}
+        if(!penc_step(&s_penc_fx,d,us,buttons,ns,speed==1 ? tone_push : NULL)){fault=true;break;}
         dc_radio_step(&wire,d,now);
+        if(s_clock_sync && now>=clock.next && !minute.left && !catchup &&
+           !real && speed==1 && !current && !buttons && !chord.pending && debt<5000)
+            dc_clock_check(&clock,d,now,debt,NULL);
         ns += (uint64_t)us * 1000u;
         publish_cycles(ns);
         const bool on = dmc_screen_on(d);
@@ -175,6 +227,9 @@ static void dc_worker(void *unused)
         if(step>dc_peak_step)dc_peak_step=step;
         advanced+=us;
         if(now-stats_at>=10000000){
+            if(s_clock_sync && nest_usb_online())
+                ESP_LOGI(TAG,"[DMC] SYNC reads=%u sets=%u trims=%u failed=%u rtc_minus_pet_ms=%d peak_ms=%d",
+                         clock.reads,clock.sets,clock.trims,clock.failures,clock.last_ms,clock.peak_ms);
             if(on) ESP_LOGI(TAG,"[DMC] guest=%u ms real=%u ms max_step=%u us max_lag=%u us",
                 (unsigned)(advanced/1000),(unsigned)((now-stats_at)/1000),
                 (unsigned)dc_peak_step,(unsigned)dc_peak_debt);
@@ -203,7 +258,8 @@ static void dc_worker(void *unused)
             lit = on;
         }
         /* Give IDLE1 a turn even on a slow card or a heavy guest draw. */
-        if (elapsed <= 5000 || now >= yield_at) {
+        if(catchup && !minute.left)dc_minute_paid(&minute);
+        if ((!catchup && elapsed <= 5000) || now >= yield_at) {
             vTaskDelay(lit || elapsed > 5000 ? 1 : pdMS_TO_TICKS(5));
             yield_at = now + 20000;
         }
@@ -584,6 +640,7 @@ static void dc_present(bool *force)
     }
     xSemaphoreGive(s_ready_mtx);
     if(!damage.n)return;
+    if(s_lcd_off_shown)panel_wake_now();
     DcRegion windows[4];
     const DcRegion full={0,0,dc_side(),dc_side()};
     unsigned count=1;
@@ -692,8 +749,9 @@ static void dc_overlay(int64_t now,bool changed)
     if(changed)battery_draw();
     dc_bars();
 }
-static bool dc_pause(void)
+static bool dc_pause(bool periodic)
 {
+    dc_periodic=periodic;
     int old = DC_RUN;
     if (!__atomic_compare_exchange_n(&dc_phase,&old,DC_REQUEST,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
         return false;
@@ -729,7 +787,7 @@ static bool dc_menu(Dmc *d, const char *save)
         else if(r==8){
             const char *ask[]={"CANCEL","RESTART ROM"};
             if(run_list("KEEP FLASH DATA",ask,2,0)==1){
-                dmc_restart(d);dc_has_frame=false;s_clk_resync=s_clock_sync;return false;
+                dc_minute_reset();dmc_restart(d);dc_has_frame=false;s_clk_resync=s_clock_sync;return false;
             }
         }else if(r==9){
             if(dc_export(d))tool_msg(IC_EXPORT " EXPORT SAVE","SAVE COPIED TO SD CARD IN EXPORTS.",NULL);
@@ -796,6 +854,7 @@ static void dmc_session(const char *filename)
     tone_reset(); publish_cycles(0); s_game_hz = 96000000;
     s_emu_task_alive = s_emu_running = true;
     __atomic_store_n(&dc_radio_loan,false,__ATOMIC_RELEASE);
+    dc_minute_reset();
     dc_set(DC_RUN);
     if (!emu_task_create(dc_worker, "dmc_task", 8192)) {
         s_emu_task_alive = s_emu_running = false;
@@ -819,7 +878,7 @@ static void dmc_session(const char *filename)
     while (!quit && dc_state() != DC_FAULT) {
         keys_poll();
         int64_t now = esp_timer_get_time();
-        s_btn_mask = dc_game_keys(&host,s_keys&7,now);
+        s_btn_mask = dc_game_keys(&host,nest_input(now),now);
         if(dc_radio_busy()){
             dc_drop_extra();
             __atomic_store_n(&dc_radio_loan,true,__ATOMIC_RELEASE);
@@ -841,14 +900,14 @@ static void dmc_session(const char *filename)
             if (now - low >= 15000000) s_low_exit = true;
         } else low = 0;
         bool menu = host.held && !host.combo && now - host.start >= MENU_HOLD_MS*1000LL;
-        if (s_low_exit || menu || (now >= autosave && !dc_radio_busy())) {
-            if (!dc_pause()) break;
+        if (s_low_exit || menu || (dc_save_ready(now,autosave) && !dc_radio_busy() && !dc_replaying())) {
+            if (!dc_pause(!menu && !s_low_exit)) break;
             if (menu || s_low_exit) {
                 s_btn_mask = 0;
                 s_emu_running = false;
                 s_vlcd_direct=true;
                 tone_reset();
-                if (s_lcd_off_shown) bsp_display_brightness_set(s_brightness);
+                if (s_lcd_off_shown) {panel_wake_now();bsp_display_brightness_set(s_brightness);}
                 s_lcd_off_shown = false;
                 s_ui_poke = esp_timer_get_time();
                 if (s_low_exit) {
@@ -873,9 +932,11 @@ static void dmc_session(const char *filename)
             } else if (dmc_save(d, save) != DMC_OK) {
                 ESP_LOGW(TAG, "[DMC] autosave failed, retry in 60 s");
             }
-            autosave = esp_timer_get_time() + 60000000;
+            dc_wait_until=0;
+            autosave = esp_timer_get_time() + NEST_NAP_US;
             dc_set(quit ? DC_END : DC_RUN);
         }
+        if(!quit && dc_minute_sleep(false,low || host.held || host.pulse>now,now))continue;
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     while (dc_state() != DC_DONE && dc_state() != DC_FAULT) vTaskDelay(1);
@@ -890,7 +951,7 @@ static void dmc_session(const char *filename)
     skin_shell_free();
     s_shot_at=0;s_shot_show=0;
     s_time_warp=1;s_clk_resync=false;
-    if (s_lcd_off_shown) bsp_display_brightness_set(s_brightness);
+    if (s_lcd_off_shown) {panel_wake_now();bsp_display_brightness_set(s_brightness);}
     s_lcd_off_shown = false;
     if (dc_state() == DC_FAULT) {
         ESP_LOGE(TAG, "[DMC] execution stopped at PC %06lx", (unsigned long)dmc_pc(d));

@@ -15,6 +15,11 @@ parser.add_argument('--captures', type=Path, help='Optional native RGB screensho
 parser.add_argument('--sanitize', action='store_true')
 parser.add_argument('--penc',action='store_true',help='Use 231024A and PenC cartridges')
 parser.add_argument('--extra',type=Path,help='Additional directory for spi_cleaned_231107A dumps')
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument('--clock', type=int, choices=range(1,25), metavar='HOURS',
+                  help='Run the worker with an independent RTC and a simulated menu pause (1-24 hours)')
+mode.add_argument('--day',type=int,choices=range(24),metavar='HOUR',
+                    help='Compare 24 h of continuous play and light sleep from hour 0-23')
 args = parser.parse_args()
 dirs = [args.roms] + ([args.extra] if args.extra else [])
 prefixes = ('penc_', 'spi_cleaned_231107a_') if args.penc else ('dmc_',)
@@ -38,11 +43,15 @@ with TemporaryDirectory() as folder:
         obj = tmp/(Path(path).stem+'.o')
         run(*cpp,'-c',comp/path,'-o',obj)
         objs.append(obj)
-    if args.penc:
+    if args.day is not None:
+        run(*cpp,'-Wno-subobject-linkage',*objs[1:],tests/'dmc_day.cpp','-o',tmp/'day')
+        for image in images:
+            run(tmp/'day',bios,image,args.day,timeout=1200)
+        raise SystemExit(0)
+    if args.clock is None and args.penc:
         run(*cpp,'-Wno-subobject-linkage',*objs[1:],tests/'penc_test.cpp','-o',tmp/'core')
-    else:
+    elif args.clock is None:
         run(*cpp, *objs, tests/'dmc_test.cpp','-o',tmp/'core')
-    run(*cpp,'-Wno-subobject-linkage',*objs[1:],tests/'dmc_blocks.cpp','-o',tmp/'blocks')
     # Compile the launcher's real identification, grouping and disk cache.
     src = (root/'main/main.c').read_text()
     def section(a,b):
@@ -69,6 +78,7 @@ with TemporaryDirectory() as folder:
     """ + section('const bool fast_audio = mix_audio', 'const uint32_t lat_ms') + \
         section('static uint32_t pz_hz,', '#if TN_OUR_CLASSICS') + \
         'for(int i=0;i<256;i++){\n' + section('if (s_dmc_active && s_audio_mode == AU_PIEZO)', '#if TN_OUR_CLASSICS') + \
+        section('if(s_dmc_active && penc_mix(&s_penc_fx,pcm,AUDIO_CHUNK,s_sound))loud=true;', 'aclk += adv;').replace('AUDIO_CHUNK','256') + \
         'if(voice)assert(loud);\n}\n'
     (tmp/'controls_test.inc').write_text(controls)
     # Keep the production input loop, palette, display strips and slider.
@@ -84,6 +94,15 @@ with TemporaryDirectory() as folder:
     panel = (section('static inline uint16_t gap_col(uint16_t c)\n{', 'static void bezel_draw(') +
              section('static bool shot_save(char *name, size_t n)\n{', 'static void dev_skin_job('))
     (tmp/'panel_test.inc').write_text(panel.replace('/sdcard/screenshots', 'screenshots'))
+    if args.clock is not None:
+        run('gcc','-std=gnu11',*flags,'-I',tmp,'-pthread','-c',tests/'dmc_clock_test.c','-o',tmp/'rtc.o')
+        run(*cpp,'-DDMC_CLOCK_TEST','-Wno-subobject-linkage',*objs[1:],tests/'dmc_day.cpp',
+            tmp/'rtc.o','-pthread','-lm','-o',tmp/'rtc')
+        for image in images:
+            for scenario in ('base','menu','ahead','behind','off'):
+                run(tmp/'rtc',bios,image,8,args.clock,scenario,timeout=1200)
+        raise SystemExit(0)
+    run(*cpp,'-Wno-subobject-linkage',*objs[1:],tests/'dmc_blocks.cpp','-o',tmp/'blocks')
     run('gcc','-std=gnu11',*flags,'-I',tmp,'-pthread','-c',tests/'dmc_ui.c','-o',tmp/'ui.o')
     run(*cpp, *objs,tmp/'ui.o','-pthread','-lm','-o',tmp/'ui')
     for image in images:

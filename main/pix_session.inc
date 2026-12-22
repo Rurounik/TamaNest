@@ -62,28 +62,49 @@ static void px_worker(void *unused)
     bool force=true,lit=false;
     int64_t portrait_at=0,clock_at=0;
     PxNav nav={0};
+    NestMinute minute={0};
     int64_t meters_at=0;
     unsigned step=0;
     PxRow *r=&px_report.curr;
     px_meter_start(&px_report,&s_pix_pcm,now,px_page_reads(px_cart));
     pm_hold(s_pm_emu,true);
     while(dc_state()!=DC_END) {
+        if(dc_state()==DC_NAP_REQUEST){
+            bool safe=!lit && !force && !pix_power() && !pad && !px_action &&
+                !px_view.recent && !px_view.hold && !px_view.delay &&
+                !__atomic_load_n(&px_pending,__ATOMIC_ACQUIRE);
+            due+=dc_minute_park(&minute,safe,PX_TICK_HZ)*PX_TICK_HZ;
+            rested=esp_timer_get_time();
+            continue;
+        }
         if(dc_state()==DC_REQUEST) {
-            px_window(esp_timer_get_time());
+            int64_t paused=esp_timer_get_time();
+            bool autosave=dc_periodic && !lit && s_time_warp==1;
+            px_window(paused);
             pm_hold(s_pm_emu,false);
             dc_set(DC_PAUSED);
             while(dc_state()==DC_PAUSED)vTaskDelay(1);
             if(dc_state()==DC_END)break;
+            if(!dc_replaying())minute=(NestMinute){0};
             pm_hold(s_pm_emu,lit);
             pad=0;until=0;step=0;nav=(PxNav){0};portrait_at=meters_at=0;
-            rested=esp_timer_get_time();due=rested*PX_TICK_HZ;
+            rested=esp_timer_get_time();
+            if(autosave){
+                dc_minute_credit(&minute,paused,rested,PX_TICK_HZ);
+                due+=(rested-paused)*PX_TICK_HZ;
+            }else due=rested*PX_TICK_HZ;
             px_meter_start(&px_report,&s_pix_pcm,rested,px_page_reads(px_cart));
             video=(PxPace){0};
             force=true;
             continue;
         }
         now=esp_timer_get_time();
+        // Keep the original 75 Hz phase. Give each off tick to the RTC
+        // individually and stop borrowing on the first Sonix power-up.
+        const bool catchup=minute.left && !lit;
+        if(minute.left)due-=nest_minute_take(&minute,catchup,due-now*PX_TICK_HZ);
         if(now*PX_TICK_HZ<due) {
+            if(catchup && !minute.left)dc_minute_paid(&minute);
             int ms=(int)((due-now*PX_TICK_HZ)/(1000*PX_TICK_HZ));
             vTaskDelay(ms>1?pdMS_TO_TICKS(ms-1):1);
             rested=now;
@@ -91,16 +112,16 @@ static void px_worker(void *unused)
         }
         const int64_t late=now*PX_TICK_HZ-due;
         // Bound recovery after slow SD reads. No game tick or note is skipped.
-        if(late>PX_MAX_DEBT_US*PX_TICK_HZ)due=now*PX_TICK_HZ-PX_MAX_DEBT_US*PX_TICK_HZ;
+        if(!minute.left && late>PX_MAX_DEBT_US*PX_TICK_HZ)due=now*PX_TICK_HZ-PX_MAX_DEBT_US*PX_TICK_HZ;
         const unsigned speed=(unsigned)s_time_warp;
-        if(s_clock_sync && speed==1 && lit && (s_clk_resync || now>=clock_at)) {
+        if(s_clock_sync && !minute.left && speed==1 && lit && (s_clk_resync || now>=clock_at)) {
             PixPet pet;
             uint32_t board;
             s_clk_resync=false;
             clock_at=now+1000000;
             if(pix_pet(&pet) && shared_time(&board) && pix_sync_time(board))clock_at=now+60000000;
         }
-        mix_key_step(ns,&pad,&until);
+        if(!catchup)mix_key_step(ns,&pad,&until);
         ns+=1000000000u/PX_TICK_HZ;
         unsigned picked=__atomic_exchange_n(&px_pending,0,__ATOMIC_ACQ_REL);
         if(picked && px_view.recent)px_pick(px_cart,&px_view,(int)picked-1,true);
@@ -198,6 +219,7 @@ static void px_worker(void *unused)
             xSemaphoreGive(s_ready_mtx);
             force=false;lit=on;
         }
+        if(catchup && !minute.left)dc_minute_paid(&minute);
         if(on && ready-px_report.start>=PX_WINDOW_US)px_window(esp_timer_get_time());
         // A normal pacing wait already yielded. Only force a tick for the
         // watchdog if the emulator has been continuously busy catching up.
@@ -355,7 +377,7 @@ static bool px_menu(void)
         else if(r==10){
             const char *ask[]={"CANCEL","RESTART ROM"};
             if(run_list("KEEP FLASH DATA",ask,2,0)==1){
-                pix_restart();
+                dc_minute_reset();pix_restart();
                 px_view=(PxView){.selected=px_view.selected,.last=(uint32_t)pix_stat(PIX_STAT_CAMERA_FRAMES)};
                 px_action=px_pending=px_bar_state=0;
                 s_clk_resync=s_clock_sync;
@@ -420,7 +442,7 @@ static void pix_session(const char *filename)
     px_chart(px_cart);
     px_view=(PxView){.selected=-1,.last=(uint32_t)pix_stat(PIX_STAT_CAMERA_FRAMES)};
     if(usb_serial_jtag_is_connected())
-        ESP_LOGI(TAG,"[PIX] R26 PIX5 %s 75 ticks/s video<=60 PCM=32000 Hz PSRAM=%u KiB",
+        ESP_LOGI(TAG,"[PIX] R26 PIX6 %s 75 ticks/s video<=60 PCM=32000 Hz PSRAM=%u KiB",
                  pix_rom_id()==PIX_ROM_ID_PARTY?"PARTY":"WAVE2",
                  (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)/1024));
     snprintf(s_game_file,sizeof s_game_file,"%s",filename);
@@ -450,6 +472,7 @@ static void pix_session(const char *filename)
     kq_reset();tone_reset();
     esp_lv_adapter_set_dummy_draw(s_disp,true);
     s_emu_task_alive=s_emu_running=true;
+    dc_minute_reset();
     dc_set(DC_RUN);
     unsigned largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     unsigned stack=largest>=14848u && largest<16384u ? 14336u : 16384u;
@@ -484,7 +507,7 @@ static void pix_session(const char *filename)
         if(px_crossed(previous_zone,zone))kq_push(PIX_BUTTON_B|PX_TOUCH_PAD);
         previous_zone=zone;
         keys.camera=bar!=0;
-        unsigned input=px_keys(&keys,s_keys&7,zone,now,MENU_HOLD_MS);
+        unsigned input=px_keys(&keys,nest_input(now),zone,now,MENU_HOLD_MS);
         if(input && !s_btn_mask)__atomic_store_n(&px_input_at,(uint32_t)esp_timer_get_time(),__ATOMIC_RELAXED);
         s_btn_mask=(uint8_t)(input | (input && keys.zone ? PX_TOUCH_PAD:0));
         kq_push(s_btn_mask);
@@ -521,13 +544,13 @@ static void pix_session(const char *filename)
             if(!low)low=now;
             if(now-low>=15000000)s_low_exit=true;
         } else low=0;
-        const bool needed=__atomic_exchange_n(&px_auto,0,__ATOMIC_ACQ_REL)!=0;
-        if(s_low_exit || s_power_req || keys.menu || needed || now>=autosave) {
-            if(!dc_pause())break;
+        const bool needed=!dc_replaying() && __atomic_exchange_n(&px_auto,0,__ATOMIC_ACQ_REL)!=0;
+        if(s_low_exit || s_power_req || keys.menu || needed || (now>=autosave && !dc_replaying())) {
+            if(!dc_pause(!keys.menu && !s_low_exit && !s_power_req))break;
             if(keys.menu || s_low_exit || s_power_req) {
                 s_btn_mask=0;kq_reset();s_emu_running=false;s_vlcd_direct=true;
                 px_pcm_clear(&s_pix_pcm);
-                if(s_lcd_off_shown)bsp_display_brightness_set(s_brightness);
+                if(s_lcd_off_shown){panel_wake_now();bsp_display_brightness_set(s_brightness);}
                 s_lcd_off_shown=false;s_ui_poke=esp_timer_get_time();
                 if(s_low_exit || s_power_req){
                     if(!px_checkpoint())show_error("SAVE FAILED","CHECK SD CARD");
@@ -546,6 +569,8 @@ static void pix_session(const char *filename)
             autosave=esp_timer_get_time()+300000000;
             dc_set(quit?DC_END:DC_RUN);
         }
+        if(!quit && dc_minute_sleep(true,low || touch || zone || keys.zone ||
+                keys.first || keys.latch || keys.shutter || keys.until>now || bar,now))continue;
         vTaskDelay(pdMS_TO_TICKS(s_pix_asleep?5:2));
     }
     while(dc_state()!=DC_DONE && dc_state()!=DC_FAULT)vTaskDelay(1);
@@ -560,7 +585,7 @@ static void pix_session(const char *filename)
     touch_enable(false);s_touch_game=false;
     dc_drop_extra();free(dc_lut);dc_lut=NULL;
     skin_shell_free();
-    if(s_lcd_off_shown)bsp_display_brightness_set(s_brightness);
+    if(s_lcd_off_shown){panel_wake_now();bsp_display_brightness_set(s_brightness);}
     s_lcd_off_shown=false;
     px_close(px_cart);px_cart=NULL;
     if(px_fault!=PX_OK)px_error(px_fault);

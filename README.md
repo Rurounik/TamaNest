@@ -9,17 +9,45 @@
   <a href="https://github.com/Rurounik/TamaNest/tree/release-r45">LCD 1.54″ edition</a>
 </p>
 
-# R26 PIX5 · AMOLED 2.16″
+# R26 PIX13 · AMOLED 2.16″
 
-**Waveshare ESP32-S3-Touch-AMOLED-2.16** &nbsp; · &nbsp; 480 × 480 &nbsp; · &nbsp; ESP-IDF 6.1 &nbsp; · &nbsp; 21 December 2026
+**Waveshare ESP32-S3-Touch-AMOLED-2.16** &nbsp; · &nbsp; 480 × 480 &nbsp; · &nbsp; ESP-IDF 6.1 &nbsp; · &nbsp; 22 December 2026
 
-Play **Tamagotchi Pix Wave 2** and **Pix Party** with the physical keys or the entire touch panel. This build also includes R45 Classics, colour Tamagotchi, M!X, ON/Meets, Digimon Color and Pendulum Color.
+**Digimon Color and Pendulum Color now keep checking the board clock.** Enable **GAME → CLOCK SYNC** for each game you want to follow TamaNest. PIX13 also checks the time after the Quick Menu closes. Your existing preference is preserved.
+
+**M!X uses timed light sleep on battery.** The firmware wakes ahead of the next clock minute, pet minute or recurring call. Your saves and microSD layout stay the same.
 
 [Build on Windows](#build-on-windows) · [microSD](#set-up-your-microsd) · [Pix](#pix-controls) · [Digimon](#digimon-controls) · [Wireless](#connect-two-handhelds) · [Tests](#verification)
 
+## M!X light sleep
+
+Play at **1×** on battery and let the game turn its screen off. This works with 20th Anniversary, Dream, Gift, Melody, Sanrio and Spacy. No setting is required. The pet’s minute can start between two calendar minutes, so the device may wake twice in a minute. A silent check leaves the panel dark. A button wakes the game early.
+
+The scheduler uses the Digimon wake margin and replays quiet time up to the next native interrupt. Screen activity or audio returns the game to normal speed. The previous short waits remain available during USB use, charging, low battery, connections and uncertain clock states. Reconnect USB in the same session to inspect the `[NEST] MIX` counters with `TN4U_CHECK_R08.cmd`.
+
+## Pendulum Color
+
+**Pendulum Color plays the original PIX9 shake at a higher volume.** Set SOUND to 50% and the game volume to high to match the approved preview. The effect lasts 320 ms in all nine editions. Leave the microSD as it is.
+
+Shake during **COUNT!** or when the egg accepts movement. The first impulse starts a swing. The return prepares the next one. Continuous strokes need at least 136 ms between starts. After a pause you can change direction. A short press of **A+B+C** still gives one manual swing while input is active.
+
+Each contact the game accepts triggers one swing. Both sounds within the swing come from the same wrist movement. The mixer crossfades for 3 ms when another swing arrives before the previous one finishes. Both volume controls and the native buzzer profile still apply.
+
+## Digimon light sleep
+
+With **CLOCK SYNC** on at **1×**, the game compares its time with the board during existing wakes and about every 15 seconds while running at a safe screen. Typical drift changes the amount of quiet time to replay. Opening the Quick Menu still pauses the pet. On return, the clock follows the board again at the next safe opportunity. Keep sync off to retain a deliberately different game time, including after using fast clock in debug mode.
+
+On battery at **1×**, let the game turn off its own screen. After 350 ms of inactivity, TamaNest uses the native half-second clock and the remaining time on the 2 Hz timer to find the next minute. At 12:34:15 with 45 seconds left, the first wake is scheduled for 12:34:59.400. The CPU replays quiet steps in the background and is ready for the 12:35:00 check. The margin adapts to the cost of recovery. Pressing a button wakes the device early and the next sleep uses the remaining time.
+
+The emulator executes every guest step. When an alert begins, the game runs at its normal speed. Automatic saves wait for an unattended call to finish. The Quick Menu still pauses play. USB power, charging, low battery, accelerated game time, an active link or a pendulum reading keep the device awake. If the native clock phase is uncertain or the interval is too short, emulation continues with the panel off.
+
+To inspect the result, reconnect USB in the same game and run `TN4U_CHECK_R08.cmd`. In the `[NEST]` output, `lead_ms` is the last planned margin, `cost_ms_s` is the recovery allowance per second of sleep and `late` counts recoveries that finished after their target. Only the computer writes the log.
+
+**Pix Wave 2 and Party** keep their fixed 60-second timer, physical buttons and touch wake. The Pix component, session and USB monitor are the PIX6 versions.
+
 ## Pix controls
 
-Put your extracted Wave 2 and Party images in `roms/PIX/` on the microSD card. You can use custom filenames with a `.bin` extension. Keep existing filenames for saved games. Open **COLOUR TMGC → TMGC PIX**. With only one game installed, select its name directly. PIX5 recognises these two Sonix releases. The original first-generation Pix is outside this build.
+Put your extracted Wave 2 and Party images in `roms/PIX/` on the microSD card. You can use custom filenames with a `.bin` extension. Keep existing filenames for saved games. Open **COLOUR TMGC → TMGC PIX**. With only one game installed, select its name directly. The emulator recognises these two Sonix releases. The original first-generation Pix is outside this build.
 
 | Action | Control |
 | --- | --- |
@@ -53,7 +81,7 @@ PIX5 shortens the wait for individual buttons and uses spare processing time to 
 
 **Go Out → Explore** reuses camera rows. If the emulator falls behind while the virtual picture is stationary, the sensor repeats it twice per second instead of four times. Input, a colour selection or a shutter request restores the normal sensor rate. The normal clock is 75 ticks per second with a 60 Hz display target.
 
-Close any other serial monitor. With one handheld connected by USB, run `TN4U_CHECK_R08.cmd` in the project folder. Play with the screen awake for 30–60 seconds, then press **Enter** to stop. The computer saves `PIX5_USB_*.log` next to the command. The microSD receives no diagnostic files. Look for `[PIX]` lines with `speed` near 100%, `gaps=0` and `drop=0`. The `hold_ms` field shows how much audio the timer supplied during a shortage. The `trim_ms` field counts excess silence removed during recovery. At launch, check `stack=internal` or `stack=psram`. During a short menu boost, `speed` may exceed 100% and `nav_ms` records the time gained.
+Close any other serial monitor. With one handheld connected by USB, run `TN4U_CHECK_R08.cmd` in the project folder. Play with the screen awake for 30–60 seconds, then press **Enter** to stop. The computer saves `PIX6_USB_*.log` next to the command. The microSD receives no diagnostic files. Look for `[PIX]` lines with `speed` near 100%, `gaps=0` and `drop=0`. The `hold_ms` field shows how much audio the timer supplied during a shortage. The `trim_ms` field counts excess silence removed during recovery. At launch, check `stack=internal` or `stack=psram`. During a short menu boost, `speed` may exceed 100% and `nav_ms` records the time gained.
 
 ## Tamagotchi Friends
 
@@ -78,12 +106,12 @@ The game list shows the current Digimon with a transparent background. The Quick
 
 ## Build on Windows
 
-If you already have **PIX4**, **PIX3**, **PIX2**, **PIX1** or **DigiNOW2.4** and a compatible device, extract the incremental ZIP over the project root. Keep the SDK and build cache. Close the serial monitor, connect one device and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. For a fresh source folder, follow these steps.
+If you already have the **R26 PIX5 through PIX12 source** and a compatible device, extract the incremental ZIP over the project root. Keep the SDK and build cache. Close the serial monitor, connect one device and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. For a fresh source folder, follow these steps.
 
-1. Install **Git** and **Python 3**. Extract the complete PIX5 source into a separate AMOLED folder.
+1. Install **Git** and **Python 3**. Extract the complete PIX13 source into a separate AMOLED folder.
 2. Open that folder and run `MULTIBOOT_BUILD.cmd`. The first build installs ESP-IDF 6.1 if needed. Keep the generated SDK and build folders for subsequent builds.
 3. Close the serial monitor and connect **one board** with a USB data cable. Run `MULTIBOOT_CHECK.cmd` to inspect the installation and partition layout without writing.
-4. If the check passes, run `MULTIBOOT_UPDATE_FAST.cmd`. Confirm **R26 PIX5** in **Settings → Update**.
+4. If the check passes, run `MULTIBOOT_UPDATE_FAST.cmd`. Confirm **R26 PIX13** in **Settings → Update**.
 
 > [!IMPORTANT]
 > The USB updater requires an existing compatible AMOLED installation. If the check fails, stop and read the reported error. Blank boards need an initial installation. Keep the LCD and AMOLED builds in separate folders.
@@ -147,7 +175,13 @@ The handhelds communicate directly over ESP-NOW on channel 6. The local link is 
 
 ## Verification
 
+Run `python3 tests/mix_day.py /path/to/your/MIX/*.bin` on Linux with personal images. Across six paired 24-hour simulations, all 8,640 pet samples, 798 screen activations and 2,028 sound starts matched continuous play. Timing differences for the recorded transitions were at most 1 µs in guest time. These results cover the simulated playthroughs. Physical wake latency and battery life require the handheld.
+
 [Current test report](docs/TESTES_DigiNOW2.txt) · [Source audit](SOURCE_AUDIT.json) · [Test programs](tests/)
+
+The nine Pendulum Color images passed host checks at the egg and in training with the game volume off, low and high. Run `python3 tests/test_penc_feedback.py` to check the sensor filter and verify the full five-second shake preview sample for sample without ROMs. Physical sensitivity and speaker response still need testing on the board.
+
+In the PIX7 replay of 24 simulated hours per Digimon cartridge, all 424 screen activations, 30,685 sound transitions and 221 state comparisons matched continuous execution. Further runs at different starting hours covered both Godzilla releases. These host tests do not measure physical battery life or GPIO latency.
 
 Both Pix images booted on Linux, generated audio, used the virtual camera and resumed a PIX4 save. See the [host tests](docs/TESTES_DigiNOW2.txt) for the camera and audio checks. The Party cooking replay reached **EAT / FRIDGE** with simulated swipes. Run `PIX_ROMS=/path/to/your/dumps python3 tests/test_pix.py` to exercise both images locally with test files named `spi_v3.BIN` and `spi_party.BIN`. These names are specific to the test script. ESP-IDF linking, hardware speed, touch response and speaker quality remain unverified.
 

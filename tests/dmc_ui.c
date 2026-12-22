@@ -26,6 +26,8 @@
 #include <math.h>
 #include "../main/our_classics/classic_audio.h"
 #include "../main/dmc_piezo.h"
+#include "../main/penc_feedback.h"
+static PencFeedback s_penc_fx;
 enum { FX_OFF, FX_GRID, FX_MATRIX, FX_STRIPES, FX_N };
 static const int FX_VAL[]={0,1,2,3};
 static const char *const LCD_FX_NAME[]={"OFF","GRID","MATRIX","STRIPE"};
@@ -98,11 +100,17 @@ static void rom_path(char *path,size_t n,const char *name){
     (void)name;snprintf(path,n,"%s",image_path);
 }
 #define save_path(out,n,f,e) ((void)(f),snprintf(out,n,"test%s",e))
+#ifdef DMC_CLOCK_TEST
+static int64_t esp_timer_get_time(void);
+static void vTaskDelay(int ticks);
+static bool shared_time(uint32_t *secs);
+#else
 static int64_t esp_timer_get_time(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t);
     return ((int64_t)t.tv_sec*1000000+t.tv_nsec/1000)*5;
 }
 static void vTaskDelay(int ticks){usleep(ticks*200);}
+#endif
 static void (*worker)(void *);
 static pthread_t thread;
 static void *thread_main(void *arg){worker(arg);return NULL;}
@@ -237,12 +245,12 @@ static void show_error(const char *a,const char *b){fprintf(stderr,"%s %s\n",a,b
 
 #define tone_reset NOOP
 #define low_battery_screen NOOP
-static int starts,stops,samples,quiet;
-static bool jolt,connected=true;
+static int starts,stops,samples;
+static bool connected=true;
+static int16_t accel[3]={0,0,8192};
 static bool motion_on(void){starts++;return connected;}
 static void motion_off(void){stops++;}
-static void motion_keys(void){quiet++;}
-static bool motion_jolt(int gap){assert(gap==85);samples++;return jolt;}
+static bool motion_sample(int16_t a[3]){samples++;memcpy(a,accel,sizeof accel);return true;}
 static const char *substitute(const char *path,uint32_t fp){
     assert(!strcmp(path,dmc_is_penc(fp)?"/sdcard/bios/internal_rom_231024A.bin":"/sdcard/bios/internal_rom_221017A.bin"));
     return mask;
@@ -277,7 +285,9 @@ static uint16_t dc_border_px(uint16_t,int,int);
 static bool dc_gap(int,int);
 static uint16_t lcd_fx_px(uint16_t p,int x,int y){return dc_border_px(p,x,y);}
 static bool bezel_at(int x,int y){(void)x;(void)y;return true;}
+#ifndef DMC_CLOCK_TEST
 static bool shared_time(uint32_t *secs){*secs=0;return false;}
+#endif
 typedef struct {int year,month,day,hour,minute,second;} rtc_time_t;
 static bool rtc_read(rtc_time_t *t,bool *lost){(void)t;(void)lost;return false;}
 static bool s_shot_ok,s_shot_bgr,s_shot_inv;
@@ -307,6 +317,13 @@ static int s_clip_l,s_clip_r=VL;
 #define vlcd_title(t) ((void)(t))
 #include "menu_test.inc"
 #define MENU_HOLD_MS 2000
+static unsigned s_nap_ms;
+static bool nest_timer_wake;
+static bool nest_usb_online(void){return false;}
+static bool nest_on_battery(void){return false;}
+static bool nest_board_sleep(bool pix,int64_t wake){(void)pix;(void)wake;assert(0);return false;}
+static uint8_t nest_input(int64_t now){(void)now;return s_keys&7;}
+static void panel_wake_now(void){}
 #include "../main/dmc_session.inc"
 static int editor_frames;
 static void check_display_list(void){
@@ -352,17 +369,29 @@ static void assert_home_menu(void){
 static void verify_motion(void){
     DcMotion m={0};
     assert(dc_motion_input(&m,false,7,0,0)==7 && !starts);
+    assert(dc_motion_input(&m,false,0,250,0)==0 && !starts);
     assert(dc_motion_input(&m,true,0,1000,0)==0 && starts==1 && samples==1);
-    jolt=true;
     assert(dc_motion_input(&m,true,0,5000,4000000)==0 && samples==1);
-    assert(dc_motion_input(&m,true,0,9000,8000000)==DMC_SHAKE && samples==2);
-    jolt=false;
-    assert(dc_motion_input(&m,true,0,14000,13000000)==DMC_SHAKE);
-    assert(dc_motion_input(&m,true,0,17000,16000000)==0);
-    jolt=true;
-    assert(dc_motion_input(&m,true,2,26000,25000000)==2 && quiet==1);
-    jolt=false;
-    assert(dc_motion_input(&m,false,0,30000,29000000)==0 && stops==1);
+    for(int t=9;t<89;t+=8)assert(dc_motion_input(&m,true,0,t*1000,t*1000000)==0);
+    accel[0]=12000;
+    assert(dc_motion_input(&m,true,0,89000,89000000)==0 && samples==12);
+    assert(dc_motion_input(&m,true,0,97000,97000000)==DMC_SHAKE);
+    assert(dc_motion_input(&m,true,0,102000,102000000)==DMC_SHAKE);
+    for(int t=105;t<249;t+=8){
+        accel[0]=(t>=193 && t<217) ? -14500 : 0;
+        assert(dc_motion_input(&m,true,0,t*1000,t*1000000)==0);
+    }
+    accel[0]=12000;
+    assert(dc_motion_input(&m,true,0,249000,249000000)==0);
+    assert(dc_motion_input(&m,true,0,257000,257000000)==DMC_SHAKE);
+    assert(dc_motion_input(&m,true,2,265000,265000000)==2);
+    for(int t=273;t<393;t+=8){
+        accel[0]=(t%16) ? -12000 : 14000;
+        assert(dc_motion_input(&m,true,0,t*1000,t*1000000)==0);
+    }
+    accel[0]=0;
+    assert(dc_motion_input(&m,false,0,393000,393000000)==0 && stops==1);
+    m=(DcMotion){0};
     connected=false;
     assert(dc_motion_input(&m,true,7,50000,49000000)==DMC_SHAKE);
     assert(dc_motion_input(&m,true,7,100000,99000000)==0 && starts==2);
@@ -439,6 +468,18 @@ static void verify_controls(void){
     opt=2;audio_pick();audio_mode_load("one.bin");assert(s_audio_mode==2);
     render_tone(7454|DMC_TONE_PENC,pcm);
     audio_mode_load("two.bin");assert(s_audio_mode==3);
+    for(int mode=0;mode<=AU_PIEZO;mode++){
+        s_audio_mode=mode;
+        render_tone(0,pcm);
+        s_penc_fx.request=2;
+        render_tone(0,pcm);
+        for(int i=0;i<256;i++)assert(pcm[i]==penc_karakara[i]);
+        render_tone(3948|DMC_TONE_PENC,pcm);
+        assert(s_penc_fx.pos==512);
+        penc_stop(&s_penc_fx);
+        render_tone(0,pcm);
+        assert(!s_penc_fx.level);
+    }
     s_dmc_active=false;audio_mode_load("one.bin");assert(!s_audio_mode);
     audio_mode_load("two.bin");assert(s_audio_mode==2);
     s_pix_active=true;
@@ -774,4 +815,5 @@ int main(int argc,char **argv){
     // Resume, Save Now, Save and Exit, then Save and Exit on the second launch.
     assert(menu_calls==15 && opens==4 && notes>0 && pet.magic==PET_MAGIC && editor_frames>=7);
     puts("PASS session: C hold at 2s, resume, reopen, display, save, exit and relaunch");
+    return 0;
 }

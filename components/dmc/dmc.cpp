@@ -191,6 +191,13 @@ bool dmc_motion_listening(const Dmc *d) {
            d->g.ram[d->ed->calls==4 ? 0xd08 : 0xca0]==2 && dmc_screen_on(d);
 }
 
+DmcPendulumState dmc_pendulum_state(const Dmc *d) {
+    if(!d->ed->pendulum)return {};
+    const auto *r=d->g.ram;
+    // The existing relocation map covers 0..5, Saiyu/Toho and Godzilla.
+    return {r[d->c.relocate_ram(0xd3e)],r[d->c.relocate_ram(0xcac)]};
+}
+
 // IOB3 is the two-contact data line. The firmware bit-bangs one complete
 // record with the pin set to output. At input the controller decodes
 // eight little-endian words. Its Timer C interrupt also serves the PenC
@@ -466,14 +473,56 @@ static uint8_t settings_key(Dmc *d,uint8_t keys,uint32_t us){
     d->settings_us=d->settings_us>us ? d->settings_us-us : 0;
     return 4;
 }
-bool dmc_sync_clock(Dmc *d,uint32_t seconds){
-    const auto m=layout(*d->ed);
-    auto r=d->g.ram;
-    if(seconds>=86400 || !dmc_debug_screen(d) || r[m.home]!=4 ||
-       r[m.pet]!=0x9876 || r[m.pet+m.flag] || dmc_pins(d).service ||
-       dmc_motion_listening(d))return false;
+static uint16_t *native_clock(Dmc *d){
     const uint16_t base=d->ed->pendulum?0xcc2:0xcad;
-    auto t=d->g.ram+(d->ed->calls?d->c.relocate_ram(base):base);
+    return d->g.ram+(d->ed->calls?d->c.relocate_ram(base):base);
+}
+// Both BIOSes use a 2 Hz pulse. The native fast-clock flag moves
+// independently of the clock on collaborations, including PenC Godzilla.
+static bool native_rate(Dmc *d) {
+    const auto &g=d->g;
+    const auto &tick=g.m_timers[2];
+    const auto *t=native_clock(d);
+    const uint16_t fast=d->ed->pendulum?0xd21:0xd03;
+    return !(g.m_interrupt_status&1) && tick.irq==0 && tick.period==48000000 &&
+           tick.next>d->deadline && tick.next-d->deadline<=tick.period &&
+           t[0]<60 && t[1]<60 && t[2]<24 && t[3]==1 && t[4]<=1 &&
+           !g.ram[d->ed->calls?d->c.relocate_ram(fast):fast];
+}
+uint32_t dmc_next_minute_us(Dmc *d) {
+    if(!d->g.asleep() || dmc_pc(d)!=(d->ed->pendulum?0x596du:0x5312u) ||
+       !native_rate(d))return 0;
+    const auto &tick=d->g.m_timers[2];
+    const auto *t=native_clock(d);
+    const uint64_t pulses=2u*(59u-t[0])+1u-t[4];
+    return uint32_t((tick.next-d->deadline+pulses*tick.period)/96u);
+}
+bool dmc_clock_sample(Dmc *d,int64_t *local_us){
+    if(!local_us || !native_rate(d) || dmc_pins(d).service ||
+       dmc_motion_listening(d) || d->settings_us)return false;
+    const auto m=layout(*d->ed);
+    const auto *r=d->g.ram,*a=r+m.home;
+    if(r[m.debug_pending])return false;
+    if(dmc_screen_on(d)){
+        if(r[m.pet]!=0x9876 || r[m.pet+m.flag])return false;
+        // Page 2 is the read-only clock. Page 1 is its transition.
+        if(a[0]!=4 || a[1]!=4 || a[2]!=a[3] || (a[2]!=0 && a[2]!=2))return false;
+    }else if(!dmc_next_minute_us(d))return false;
+    const auto *t=native_clock(d);
+    const uint64_t left=d->g.m_timers[2].next-d->deadline;
+    const int64_t sec=(t[2]*60u+t[1])*60u+t[0];
+    *local_us=sec*1000000+t[4]*500000+(48000000-left)/96;
+    return true;
+}
+bool dmc_sync_clock(Dmc *d,uint32_t seconds){
+    int64_t ignored;
+    if(seconds>=86400 || !dmc_clock_sample(d,&ignored))return false;
+    // A sleeping ROM can still run its timer after a pet has died.
+    // Measuring that timer is safe. Direct edits require an active pet.
+    const auto m=layout(*d->ed);
+    const auto *r=d->g.ram;
+    if(r[m.pet]!=0x9876 || r[m.pet+m.flag])return false;
+    auto t=native_clock(d);
     t[0]=seconds%60; t[1]=seconds/60%60; t[2]=seconds/3600;
     return true;
 }

@@ -73,7 +73,7 @@ class PixUsb(unittest.TestCase):
         self.assertIn('tn4u_r08_check.py', command)
         self.assertNotIn('flash', command.lower())
         self.assertIn('TAMANEST_TOOLS', command)
-        self.assertIn('PIX5_USB_', (ROOT / 'tn4u_r08_check.py').read_text())
+        self.assertIn('PIX6_USB_', (ROOT / 'tn4u_r08_check.py').read_text())
         for name in ('pix_session.inc', 'pix_diag.h'):
             contents = (ROOT / 'main' / name).read_text()
             self.assertNotIn('SAVE PIX LOG', contents)

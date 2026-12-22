@@ -98,7 +98,7 @@ def monitor(serial, list_ports, log, status, requested=None, stop=stopped, sleep
                 sys.stdout.write(data.decode('utf-8', 'replace'))
                 sys.stdout.flush()
             elif not received and time.monotonic() - connected > 8:
-                status('Sem dados ainda. Mantenha a tela do PIX acesa. A PIX5 envia [PIX] durante o jogo.')
+                status('Sem dados ainda. Mantenha a tela do PIX acesa. A PIX6 envia [PIX] durante o jogo.')
                 received = True
     except KeyboardInterrupt:
         pass
@@ -125,7 +125,7 @@ def main():
     except ImportError:
         print('PySerial ausente. Use o Python do ESP-IDF ou rode python -m pip install pyserial.')
         return 1
-    name = 'PIX5_USB_' + datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.log'
+    name = 'PIX6_USB_' + datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.log'
     path = ROOT / name
     try:
         with path.open('xb') as log:
