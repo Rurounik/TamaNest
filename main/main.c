@@ -9621,7 +9621,7 @@ static void game_loop_run(void)
             }
         }
 #endif
-        if ((!mix_pet || mix_sleep_phase()==MIX_RUN) &&   /* (Rurounik PIX13: not during an M!X timed nap) */
+        if ((!mix_pet || mix_sleep_phase()==MIX_RUN || (mix_sleep_phase()==MIX_REPLAY && game_scr_on())) &&   /* (Rurounik PIX13: not during an M!X timed nap) */
             now - last_save >= ((s_pet_asleep && s_time_warp == 1) ? SAVE_ASLEEP_S : SAVE_EVERY_S) * 1000000LL && !s_autotest) {   /* periodic save: snapshot between run chunks */
             /* (2026-12-18) wake the emulator for it: while the pet slept the emulator naps up to 0.5-1 s and the old
              * 200 ms wait nearly always missed it - an On asleep for 20 h saved once. Missed -> tried again in 10 s. */
@@ -12528,6 +12528,7 @@ static void game_restart(void)
     memcpy(ovl_blk, e->ovl_blk, sizeof ovl_blk); memcpy(pg_blk, e->pg_blk, sizeof pg_blk); memcpy(pg_map, e->pg_map, sizeof pg_map);
     tc_init(e, e->rom, s_gram, s_ovl_pool, OVL_SLOTS);
     rom_apply_map(e);
+    if (s_mix_audio) mix_sleep_reset();           /* (no replay / nap state left from before the restart) */
     e->ovl = ovl;
     memcpy(e->ovl_blk, ovl_blk, sizeof ovl_blk); memcpy(e->pg_blk, pg_blk, sizeof pg_blk); memcpy(e->pg_map, pg_map, sizeof pg_map);
     e->pg_base = NULL;                             /* (pages stay in tc_pg_page) */

@@ -209,13 +209,25 @@ static void dc_worker(void *unused)
         const int speed=real ? 1 : s_time_warp;
         debt+=(now-last)*speed;
         last=now;
+        /* (2026-12-23, review of the PIX13 merge) our plain nap is kept for the times Rurounik's timed nap does not
+         * apply (on USB power, GAME SPEED, a rejected nap, no minute target): without it the dark toy kept the CPU at
+         * full speed and polled every tick. Not while a timed nap's minute is still being replayed. */
+        if(s_pet_asleep && !lit && !real && !s_btn_mask && !minute.left && debt<20000 && dc_state()==DC_RUN){
+            const int64_t n0=esp_timer_get_time();
+            pm_hold(s_pm_emu, false);
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DC_NAP_MS));
+            pm_hold(s_pm_emu, true);
+            const int64_t nd=esp_timer_get_time()-n0;
+            s_nap_n++; s_nap_ms+=(uint32_t)(nd/1000);
+            continue;
+        }
         // Repay only while the original cartridge is dark and silent.
         // Its first visible step goes back to the regular frame/audio path.
         const bool catchup=minute.left && !lit && !real && !dmc_voice(d);
         if(minute.left){
             debt+=nest_minute_take(&minute,catchup,5000-debt);
             if(catchup && s_btn_mask && !wake_press)wake_press=s_btn_mask;
-        }else if(debt>250000)debt=250000;
+        }else if(debt>(s_pet_asleep ? 2000000 : 250000))debt=s_pet_asleep ? 2000000 : 250000;   /* (a plain nap's catch-up is kept) */
         if(debt<1000 && !catchup){vTaskDelay(1);continue;}
         if(!debt){dc_minute_paid(&minute);continue;}
         const uint32_t elapsed=(uint32_t)debt;
@@ -814,7 +826,6 @@ static void dc_present(bool *force)
     }
     xSemaphoreGive(s_ready_mtx);
     if(!damage.n)return;
-    if(s_lcd_off_shown)panel_wake_now();
     DcRegion windows[4];
     const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
     unsigned count=1;
@@ -1137,7 +1148,7 @@ static void dmc_session(const char *filename)
             continue;
         }
         /* (Rurounik PIX13) periodic saves wait for a timed nap's replay to finish (dc_save_ready / dc_replaying) */
-        if (s_low_exit || quit_hold || (dc_save_ready(now,autosave) && !dc_radio_busy() && !dc_replaying())) {
+        if (s_low_exit || quit_hold || (dc_save_ready(now,autosave) && !dc_radio_busy() && (!dc_replaying() || !s_lcd_off_shown))) {
             if (!dc_pause(!quit_hold && !s_low_exit)) break;
             if (quit_hold || s_low_exit) {
                 s_btn_mask = 0;

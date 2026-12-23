@@ -56,7 +56,7 @@ static int64_t dc_digimon_park(NestMinute *m,int64_t target) {
 static bool dc_save_ready(int64_t now,int64_t periodic_at) {
     if(dc_wait_until && (s_keys || s_btn_mask))dc_wait_until=0;
     if(!dc_wait_until)return now>=periodic_at;
-    return now>=dc_wait_until && s_lcd_off_shown;
+    return now>=dc_wait_until && s_lcd_off_shown && now>=periodic_at;   /* (TamaNest: hourly while asleep, not after every nap) */
 }
 static void dc_minute_paid(NestMinute *m) {
     if(m->left || !dc_replaying())return;
@@ -101,8 +101,11 @@ static bool dc_minute_sleep(bool pix,bool busy,int64_t now) {
     int old=DC_RUN;
     if(!__atomic_compare_exchange_n(&dc_phase,&old,DC_NAP_REQUEST,false,
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
+    if(s_emu_task_h)xTaskNotifyGive(s_emu_task_h);   /* (TamaNest: the worker may be in its plain 500 ms nap) */
     while(dc_state()==DC_NAP_REQUEST)vTaskDelay(1);
     if(dc_state()!=DC_PARKED)return true;
+    /* (TamaNest) USB may have been unplugged since the toy went dark (as mix_sleep_ui does) */
+    if(s_lcd_off_shown && !s_awake_released && nest_on_battery()){ esp_pm_lock_release(s_pm_awake); s_awake_released=true; }
     /* (TamaNest 2026-12-23) our Digimon session already put the panel to sleep and called low_power(true) when the
      * toy went dark, so the nap keeps it that way (keep_dark) instead of waking the board's display state after each nap */
     const uint32_t nap0=s_nap_ms;   // (TamaNest: keep_dark does not reset s_nap_ms through low_power - count this nap alone)
