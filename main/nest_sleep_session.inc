@@ -103,15 +103,19 @@ static bool dc_minute_sleep(bool pix,bool busy,int64_t now) {
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
     while(dc_state()==DC_NAP_REQUEST)vTaskDelay(1);
     if(dc_state()!=DC_PARKED)return true;
-    bool slept=nest_board_sleep(pix,dc_plan.wake_us);
+    /* (TamaNest 2026-12-23) our Digimon session already put the panel to sleep and called low_power(true) when the
+     * toy went dark, so the nap keeps it that way (keep_dark) instead of waking the board's display state after each nap */
+    const uint32_t nap0=s_nap_ms;   // (TamaNest: keep_dark does not reset s_nap_ms through low_power - count this nap alone)
+    bool slept=pix ? nest_board_sleep(pix,dc_plan.wake_us) : nest_board_sleep_mode(false,dc_plan.wake_us,true);
+    const unsigned nap_ms=(unsigned)(s_nap_ms-nap0);
     dc_wait_until=0;
     if(slept){
         if(!pix && nest_timer_wake)
             dc_wait_until=dc_plan.target_us+350000;
         dc_naps.count++;
         dc_naps.lead_ms=(unsigned)((dc_plan.target_us-dc_plan.wake_us)/1000);
-        dc_naps.last_ms=s_nap_ms;
-        dc_naps.sleep_ms+=s_nap_ms;
+        dc_naps.last_ms=nap_ms;
+        dc_naps.sleep_ms+=nap_ms;
         dc_naps.measuring=true;
     }else dc_naps.rejected++;
     dc_set(DC_RETURN);

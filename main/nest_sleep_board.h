@@ -6,6 +6,9 @@
 static bool nest_usb_online(void){return usb_serial_jtag_is_connected();}
 static bool nest_on_battery(void)
 {
+#if TL_AUTOTEST == 5 || TL_AUTOTEST == 7
+    return s_pm_awake;   /* (test build only: nap on USB power and while charging) */
+#endif
     return s_pm_awake && !s_bat_chg && s_bat_pct>LOW_BAT_PCT &&
            !nest_usb_online() && !battery_usb_power();
 }
