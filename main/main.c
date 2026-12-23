@@ -14121,35 +14121,63 @@ static bool shot_save(char *name, size_t n)
     if (rtc_read(&t, &lost) && !lost)
         snprintf(name, n, "%.40s_%04d-%02d-%02d_%02d%02d%02d.bmp", base, t.year, t.month, t.day, t.hour, t.minute, t.second);
     else snprintf(name, n, "%.40s_%lld.bmp", base, (long long)(esp_timer_get_time() / 1000000));
-    char path[128];
+    char path[128], tmp[136];
     snprintf(path, sizeof path, "/sdcard/screenshots/%s", name);
-    FILE *f = fopen(path, "wb");
-    uint8_t *row = malloc(ROW);
-    bool ok = f && row;
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    /* (2026-12-23) Written as a few big pieces that start on 512-byte SD blocks: the pixels begin at 512 (the
+     * header's pixel offset says so; our readers honour it) and each piece is whole rows (a row is 1536 bytes =
+     * 3 blocks) from internal DMA memory, so the card gets multi-block writes straight from the buffer. Before,
+     * the 54-byte header put every row off the block grid and the SD driver wrote ~1500 single blocks through a
+     * bounce buffer; on a slow card that took the menu task (which also reads the keys) for ages while the
+     * drawing task on the same core hardly ran (player, LCD 1.54: picture slow, keys dead, broken file). A .tmp
+     * file is renamed at the end, so an interrupted save leaves no broken picture behind. */
+    enum { OFF = 512 };
+    int rows = 8;                                  /* output rows per piece: 8 = two game rows (12 KB) */
+    uint8_t *buf = NULL;
+    while (rows >= 1 && !(buf = heap_caps_malloc(ROW * rows, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL))) rows /= 2;
+    if (!buf) { rows = 1; buf = malloc(ROW); }
+    const int64_t t0 = esp_timer_get_time();
+    FILE *f = buf ? fopen(tmp, "wb") : NULL;
+    if (f) setvbuf(f, NULL, _IONBF, 0);            /* (no stdio copy in between) */
+    bool ok = f != NULL;
     if (ok) {
-        uint8_t h[54] = { 'B', 'M' };
-        uint32_t size = 54 + (uint32_t)ROW * H;
+        uint8_t *h = buf;                          /* the header block: 54 bytes + zeros up to 512 */
+        memset(h, 0, OFF);                         /* (the smallest piece, one row, is 1536 bytes) */
+        h[0] = 'B'; h[1] = 'M';
+        uint32_t size = OFF + (uint32_t)ROW * H;
         #define PUT32(o, v) do { h[o] = (uint8_t)(v); h[o + 1] = (uint8_t)((v) >> 8); h[o + 2] = (uint8_t)((v) >> 16); h[o + 3] = (uint8_t)((v) >> 24); } while (0)
-        PUT32(2, size); PUT32(10, 54); PUT32(14, 40); PUT32(18, W); PUT32(22, H);
+        PUT32(2, size); PUT32(10, OFF); PUT32(14, 40); PUT32(18, W); PUT32(22, H);
         h[26] = 1; h[28] = 24; PUT32(34, (uint32_t)ROW * H); PUT32(38, 2835); PUT32(42, 2835);   /* 72 dpi */
         #undef PUT32
-        ok = fwrite(h, 1, 54, f) == 54;
+        ok = fwrite(h, 1, OFF, f) == OFF;
+        int n = 0;                                 /* output rows in buf */
         for (int y = H / SC - 1; ok && y >= 0; y--) {   /* BMP rows go bottom-up */
-            for (int x = 0; x < W / SC; x++) {
-                uint16_t c = s_shot[y][x];
-                if (s_shot_bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
-                if (s_shot_inv) c = (uint16_t)~c;
-                uint8_t r = (uint8_t)(((c >> 11) & 0x1F) * 255 / 31), g = (uint8_t)(((c >> 5) & 0x3F) * 255 / 63),
-                        b = (uint8_t)((c & 0x1F) * 255 / 31);
-                for (int k = 0; k < SC; k++) { uint8_t *o = row + (x * SC + k) * 3; o[0] = b; o[1] = g; o[2] = r; }
+            for (int k = 0; k < SC && ok; k++) {
+                uint8_t *row = buf + (size_t)n * ROW;
+                if (k == 0 || n == 0) {           /* (a new piece cannot copy the row before it) */
+                    for (int x = 0; x < W / SC; x++) {
+                        uint16_t c = s_shot[y][x];
+                        if (s_shot_bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
+                        if (s_shot_inv) c = (uint16_t)~c;
+                        uint8_t r = (uint8_t)(((c >> 11) & 0x1F) * 255 / 31), g = (uint8_t)(((c >> 5) & 0x3F) * 255 / 63),
+                                b = (uint8_t)((c & 0x1F) * 255 / 31);
+                        for (int j = 0; j < SC; j++) { uint8_t *o = row + (x * SC + j) * 3; o[0] = b; o[1] = g; o[2] = r; }
+                    }
+                } else memcpy(row, row - ROW, ROW);
+                if (++n == rows) {
+                    ok = fwrite(buf, 1, ROW * n, f) == ROW * (size_t)n; n = 0;
+                    vTaskDelay(1);                 /* let the drawing task (same core, lower priority) run */
+                }
             }
-            for (int k = 0; k < SC && ok; k++) ok = fwrite(row, 1, ROW, f) == ROW;
         }
+        if (ok && n) ok = fwrite(buf, 1, ROW * n, f) == ROW * (size_t)n;
     }
-    free(row);
+    free(buf);
     if (f && fclose(f) != 0) ok = false;
-    if (!ok) remove(path);
-    ESP_LOGI(TAG, "Screenshot %s: %s", path, ok ? "saved" : "FAILED");
+    if (ok) { remove(path); ok = rename(tmp, path) == 0; }
+    if (!ok) remove(tmp);
+    ESP_LOGI(TAG, "Screenshot %s: %s (%lld ms, %d rows per write, internal RAM free %u)", path, ok ? "saved" : "FAILED",
+             (esp_timer_get_time() - t0) / 1000, rows, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     return ok;
 }
 
