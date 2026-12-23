@@ -1,3 +1,29 @@
+# TamaNest 1.16.2
+
+**Thank you, Rurounik,** for the battery and speed work in this update.
+
+## Fixes
+
+- **P's: DLC games and VDPs froze** when started (for example PETALGET or the Royal Change VDP). This was a mistake
+  in how TamaNest kept track of the game's flash; they now run.
+- **Meets/On: DLC folders several levels deep restarted TamaNest** when opened. Folders can now go up to 12 deep.
+- **Screenshots:** on the LCD 1.54 a screenshot could slow the game down, stop the buttons from working and leave a
+  file that could not be opened. Screenshots now save in well under a second, and an interrupted one no longer
+  leaves a broken file.
+- **WI-FI TRANSFER:** if the SD card cannot be read, the page now says so instead of showing an empty folder.
+
+## Improvements
+
+- **Better battery life for the M!X, Digimon Color and Pendulum Color** while the pet sleeps with the screen off
+  (Rurounik's timed sleep). The Digimon Color's clock is checked so it keeps time, and the Pendulum Color's shake
+  is steadier.
+- **Faster drawing** in several colour Tamagotchis (Rurounik's work).
+- **GAME SPEED:** in the colour Tamagotchis the screen now stays on for its normal time at x2 to x8, instead of
+  switching off after a few seconds.
+- **Classic toys:** menus and the pet appear whole again instead of being drawn across the screen.
+- **CHECK ONLINE:** if the install question is left waiting, Wi-Fi switches off after 45 seconds to save the battery.
+  Press B to reconnect and install.
+
 # TamaNest 1.16.1
 
 ## Fixes
