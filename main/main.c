@@ -6382,6 +6382,38 @@ static void color_grow_arm_job(void *arg)
     cg_tx=(R18GrowTxn){0};
     color_grow_set_state(CG_ARMED);
 }
+/* (2026-12-23) GAME SPEED with the screen timeout in REAL seconds (owner, tabled 2026-12-22). Every colour firmware counts
+ * the seconds since the last press in one byte and switches its screen off when it reaches 31 - in game seconds, so at
+ * x8 the screen went dark after ~4 s. Found on the Mac for each version (byte counts 0..31 from a press, stays at 31 once
+ * the screen is off; a press resets it). While GAME SPEED is above x1 and the screen is on, the byte may rise only once
+ * per real second: TamaNest writes the smaller value back. Everything else (age, hunger, ...) still runs fast. */
+typedef struct { uint32_t rv; uint16_t a; } ScrTimeout;   /* a: as in CARE (0x8000 = DSTRAM) */
+static const ScrTimeout SCR_TO[] = {
+    { 0x00C2F0ECu, 0x80B5 }, { 0x00C4215Eu, 0x80BF },                            /* Plus Color, Hexagontchi */
+    { 0x00C907FAu, 0x806D }, { 0x00C939EAu, 0x806D },                            /* iD, iD Lovely Melody */
+    { 0x024CA8FEu, 0x80E1 }, { 0x024CA942u, 0x80E1 }, { 0x024CAA72u, 0x80E1 },   /* iD L JP, v050, EN */
+    { 0x024BD18Au, 0x80E1 }, { 0x024C14F6u, 0x80E1 },                            /* iD L 15th (as Spacy), Princess Spacy */
+    { 0x024FDFE6u, 0x1455 }, { 0x024F6256u, 0x1425 }, { 0x024C680Au, 0x1519 },   /* P's, 4U+, 4U */
+};
+static void scr_timeout_step(Emu *e)
+{
+    static uint32_t rv_seen; static const ScrTimeout *to;
+    static uint8_t last = 0xFF, base; static int64_t t0;
+    if (s_time_warp == 1 || !e->lcd.disp_on || !e->lcd.sleep_out) { last = 0xFF; return; }
+    const uint32_t rv = mem_read32(e, e->dev.ttbr_reset);
+    if (rv != rv_seen) {
+        rv_seen = rv; to = NULL; last = 0xFF;
+        for (size_t i = 0; i < sizeof SCR_TO / sizeof SCR_TO[0]; i++) if (SCR_TO[i].rv == rv) to = &SCR_TO[i];
+    }
+    if (!to) return;
+    uint8_t *p = care_p(e, to->a);
+    uint8_t v = *p;
+    const int64_t now = esp_timer_get_time();
+    if (last == 0xFF || v < last || v > 31) { last = v > 31 ? 0xFF : v; base = v; t0 = now; return; }   /* start / a press */
+    const int64_t allowed = base + (now - t0) / 1000000;
+    if (v > allowed) { v = (uint8_t)allowed; *p = v; }
+    last = v;
+}
 static void color_grow_step(void)
 {
     int state=color_grow_state();
@@ -6741,6 +6773,7 @@ static void emu_task(void *arg)
         if (mix && mix_sleep_phase()==MIX_REPLAY && !mix_nap.minute.left) mix_sleep_paid();   /* (Rurounik PIX13) */
         if (mix_pet) ezgrow_step(0, s_btn_mask);                   /* (Rurounik R26: M!X EZGROW, the Meets/On way) */
         else if (color_grow_state() != CG_IDLE) color_grow_step();   /* (EZGROW) */
+        if (!mix_pet) scr_timeout_step(s_emu);                    /* (GAME SPEED: screen timeout in real seconds) */
         if (s_snap_req) {
             color_grow_before_snapshot(); snap_capture();
             if (s_pg_live) s_save_hold = true;     /* (2026-12-20) the save writes the game's own pages: wait for it */
