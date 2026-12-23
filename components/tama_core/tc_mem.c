@@ -111,11 +111,16 @@ void tc_dg_pc_add(uint32_t pc, uint32_t h)
 }
 uint32_t tc_dg_slow, tc_dg_blk[128];
 uint32_t tc_side_last;               /* (diagnostics 2026-12-06) ROM reads through the slow path, per 64 KB block */
+/* (TamaNest 2026-12-23) a free slot has base 0xFFFFFFFF, and "off - base < OVL_SIZE" then holds for off 0..0x1FFE
+ * (off + 1 wraps round): with a slot freed in front of the real one, the first 8 KB of the flash were read from and
+ * written to the free slot, one byte out, while code was fetched from the real part (tc_fetch_window matches exactly).
+ * P's copies a downloaded game (and the VDP loader) there before running it: DLC games / VDPs froze. Free slots never match. */
+static inline bool ovl_hit(const Emu *e, int i, uint32_t off) { return e->ovl.base[i] != 0xFFFFFFFFu && off - e->ovl.base[i] < OVL_SIZE; }
 __attribute__((noinline)) static const uint8_t *rom_slow(Emu *e, uint32_t off)
 {
     tc_dg_slow++; tc_dg_blk[(off >> 16) & 127u]++;
     for (int i = 0; i < e->ovl.n; i++)
-        if (off - e->ovl.base[i] < OVL_SIZE) return e->ovl.mem[i] + (off - e->ovl.base[i]);
+        if (ovl_hit(e, i, off)) return e->ovl.mem[i] + (off - e->ovl.base[i]);
     return rom_src_ptr(e, off);
 }
 /* rom_blk is set only for blocks without written copies (see tc_blk_update). */
@@ -141,7 +146,7 @@ __attribute__((noinline, minsize))   /* 1.7.3: room for the unpacking (only when
 static uint8_t *rom_wptr(Emu *e, uint32_t off)
 {
     for (int i = 0; i < e->ovl.n; i++)
-        if (off - e->ovl.base[i] < OVL_SIZE) return e->ovl.mem[i] + (off - e->ovl.base[i]);
+        if (ovl_hit(e, i, off)) return e->ovl.mem[i] + (off - e->ovl.base[i]);
     uint32_t base, size; sector_of(e, off, &base, &size);
     if (size > OVL_SIZE) {
         /* 64 KB sector: kept in 8 KB parts like the parameter sectors (v0.9.2). Before, these
