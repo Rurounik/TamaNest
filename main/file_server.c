@@ -306,7 +306,13 @@ static esp_err_t h_list(httpd_req_t *r)
     if (!qarg(r, "d", d, sizeof d)) strcpy(d, "/");
     if (!path_ok(d)) return send_json_err(r, "400 Bad Request", "Not a valid folder name.");
     full_path(full, sizeof full, d);
+    errno = 0;
     DIR *dir = opendir(full);
+    if (!dir && errno != ENOENT) {
+        ESP_LOGW(TAG, "Could not open a folder: %s (internal RAM free %u, largest %u)", strerror(errno),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        return send_json_err(r, "500 Internal Server Error", "TamaNest could not read the SD card just now. Please try again.");
+    }
     if (!dir) return send_json_err(r, "404 Not Found", "That folder is not there any more.");
     uint64_t tot = 0, fr = 0;
     esp_vfs_fat_info(ROOT, &tot, &fr);
@@ -318,8 +324,13 @@ static esp_err_t h_list(httpd_req_t *r)
     struct dirent *e;
     bool first = true;
     char fp[300 + 260];
-    while ((e = readdir(dir))) {
+    int n = 0, err = 0;
+    for (;;) {
+        errno = 0;                                   /* (2026-12-23) a failed read used to look like the end of the folder: */
+        e = readdir(dir);                            /*  a player saw an empty SD card (low memory while Wi-Fi was on?) */
+        if (!e) { err = errno; break; }
         if (e->d_name[0] == '.') continue;          /* hidden files (e.g. macOS "._" copies) */
+        n++;
         struct stat st;
         snprintf(fp, sizeof fp, "%s/%s", full, e->d_name);
         bool isdir = e->d_type == DT_DIR;
@@ -332,7 +343,14 @@ static esp_err_t h_list(httpd_req_t *r)
         httpd_resp_sendstr_chunk(r, b);
     }
     closedir(dir);
-    ESP_LOGI(TAG, "Listed a folder");
+    if (err) {
+        ESP_LOGW(TAG, "Folder listing stopped after %d entries: %s (internal RAM free %u, largest %u)", n, strerror(err),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        httpd_resp_sendstr_chunk(r, "],\"error\":\"TamaNest could not read this folder from the SD card. Please try again. "
+                                    "If it keeps happening, close WI-FI TRANSFER, restart TamaNest and open it again.\"}");
+        return httpd_resp_send_chunk(r, NULL, 0);
+    }
+    ESP_LOGI(TAG, "Listed a folder (%d entries)", n);
     httpd_resp_sendstr_chunk(r, "]}");
     return httpd_resp_send_chunk(r, NULL, 0);
 }
