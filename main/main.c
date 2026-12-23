@@ -12937,7 +12937,7 @@ static uint32_t dlc_dsig(const DlcDevice *d)     /* the index keys mix in the ga
     return (dlc_kind_at(d, 0) ? dlc_kind_at(d, 0)->base : 0) * 31u + (uint32_t)dlc_kind_count(d) * 7u + (s_t18 ? 1u : 0u);
 }
 static bool s_dlc_nomem;                           /* (2026-12-21) the last folder read found no memory to work with */
-static void dlc_read_dir(const DlcDevice *d, const char *dir)
+__attribute__((noinline)) static void dlc_read_dir(const DlcDevice *d, const char *dir)
 {
     s_dent_n = 0; s_dlc_nomem = false;
     DlcRaw *raw = heap_caps_malloc(sizeof(DlcRaw) * DLC_MAX_ENT, MALLOC_CAP_SPIRAM);
@@ -13037,7 +13037,7 @@ static void dlc_states(const DlcDevice *d)            /* ADDED / FULL from what 
                     e->state = DS_FULL;                   /* (Meets / On room: a new one replaces the old one) */
     }
 }
-static int dlc_install_ent(const DlcDevice *d, const char *dir, DlcEnt *e)
+__attribute__((noinline)) static int dlc_install_ent(const DlcDevice *d, const char *dir, DlcEnt *e)
 {
     char path[192]; snprintf(path, sizeof path, "%s/%s", dir, e->fname);
     uint8_t *p; size_t len; const char *why;
@@ -13210,7 +13210,7 @@ static void dlc_pic_fn(int idx)
 /* ITEM PAGE (2026-12-18, owner's pick): B on a DLC file shows its picture large (a 128 x 72 wallpaper fills most of
  * the width) with its name, category and state; B adds it (when it can be added), C goes back. */
 #define DLC_BIG 128
-static bool dlc_item_page(const DlcDevice *d, const char *dir, const DlcEnt *e, const char *title)
+__attribute__((noinline)) static bool dlc_item_page(const DlcDevice *d, const char *dir, const DlcEnt *e, const char *title)
 {
     char path[200]; snprintf(path, sizeof path, "%s/%s", dir, e->fname);
     uint16_t *px = heap_caps_malloc((size_t)DLC_BIG * DLC_BIG * 2, MALLOC_CAP_SPIRAM);
@@ -13263,6 +13263,11 @@ static bool dlc_item_page(const DlcDevice *d, const char *dir, const DlcEnt *e, 
     free(px);
     return add;
 }
+/* (2026-12-23, Discord: files 5 folders deep restarted TamaNest) each folder level opens the next by calling itself, on
+ * the menu task's 8 KB stack, so everything per level stays small: the helpers above are kept out of line and the
+ * subfolder's path lives on the heap. Deeper than DLC_MAX_DEPTH folders is refused with a message. */
+#define DLC_MAX_DEPTH 12
+static int s_dlc_depth;
 static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)   /* true if something was added */
 {
     dlc_wait_screen("READING THE FOLDER...");
@@ -13278,7 +13283,11 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
     const char **items = heap_caps_malloc(sizeof(char *) * (n + 1), MALLOC_CAP_SPIRAM);
     if (!rows || !items) { free(ents); free(rows); free(items); dlc_message("NOT ENOUGH MEMORY", "TIP: FAST LOAD, PIN IT"); return false; }
     if (n == 0) { char l2[48]; snprintf(l2, sizeof l2, "IN SD:%s", dir + 7); dlc_message("NO DLC FILES", l2); free(ents); free(rows); free(items); return false; }
-    DlcPics pics = { .dir = dir, .ents = ents };   /* previews (see dlc_pic_fn) */
+    DlcPics *pp = heap_caps_calloc(1, sizeof(DlcPics), MALLOC_CAP_SPIRAM);   /* previews (see dlc_pic_fn); heap: see DLC_MAX_DEPTH */
+    if (!pp) { free(ents); free(rows); free(items); dlc_message("NOT ENOUGH MEMORY", "TIP: FAST LOAD, PIN IT"); return false; }
+    DlcPics *const ppics = pp;
+    #define pics (*ppics)
+    pics.dir = dir; pics.ents = ents;
     for (int i = 0; i < DLC_PIC_SLOTS; i++) pics.owner[i] = -1;
     pics.lp = heap_caps_calloc(n + 1, sizeof(ListPic), MALLOC_CAP_SPIRAM);
     pics.tried = heap_caps_calloc(n + 1, 1, MALLOC_CAP_SPIRAM);
@@ -13305,7 +13314,7 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
             items[m] = rows[m]; m++;
         }
         if (with_pics && nfiles) {
-            pics.first = first; s_dpics = &pics;
+            pics.first = first; s_dpics = ppics;
             s_list_pics = pics.lp; s_list_pic_fn = dlc_pic_fn; s_list_pic_egg = false; s_list_rows = 5;
         }
         int r = run_list_refresh(title, items, m, &sel, 0);
@@ -13326,9 +13335,16 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
         }
         DlcEnt *e = &ents[r - first];
         if (e->dir) {
-            char sub[192]; snprintf(sub, sizeof sub, "%s/%s", dir, e->fname);
-            char t[24]; snprintf(t, sizeof t, IC_DLC " %.14s", e->name);
+            if (s_dlc_depth >= DLC_MAX_DEPTH) { dlc_message("TOO MANY FOLDERS DEEP.", "MOVE THESE FILES UP A FOLDER."); continue; }
+            char *sub = heap_caps_malloc(192 + 24, MALLOC_CAP_SPIRAM);
+            if (!sub) { dlc_message("NOT ENOUGH MEMORY", NULL); continue; }
+            char *t = sub + 192;
+            snprintf(sub, 192, "%s/%s", dir, e->fname);
+            snprintf(t, 24, IC_DLC " %.14s", e->name);
+            s_dlc_depth++;
             if (dlc_browse(d, sub, t)) changed = true;
+            s_dlc_depth--;
+            free(sub);
             emu_call(job_state, s_dst);                /* the subfolder may have added things */
             memcpy(s_dent, ents, sizeof(DlcEnt) * n); s_dent_n = n; dlc_states(d); memcpy(ents, s_dent, sizeof(DlcEnt) * n);
             continue;
@@ -13351,6 +13367,8 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
         else dlc_message("THE FILE IS DAMAGED", "OR TOO BIG.");
     }
     free(ents); free(rows); free(items); free(pics.lp); free(pics.tried); free(pics.buf);
+    #undef pics
+    free(pp);
     return changed;
 }
 
@@ -13410,7 +13428,7 @@ static int dlc_find_files(const DlcDevice *d, const char *root, const uint32_t *
     free(q); free(raw);
     return found;
 }
-static bool dlc_category(const DlcDevice *d, const char *root, const DlcKind *k)   /* the items in one store; B twice removes one */
+__attribute__((noinline)) static bool dlc_category(const DlcDevice *d, const char *root, const DlcKind *k)   /* the items in one store; B twice removes one */
 {
     int sel = 0, armed = -1;
     bool changed = false;
