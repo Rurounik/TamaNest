@@ -137,7 +137,14 @@ bool tc_run(Emu *e, uint64_t ziel)
                     uint64_t delta=due>e->cycles?due-e->cycles:1;
                     if(step>delta)step=delta;
                     if(step>20000)step=20000;
-                } else if (step > 1024) step = 1024;
+                } else if (step > 1024) {
+                    /* Long M!X replay slices stop at the next RTC tick. A
+                     * hard HALT without a scheduled peripheral IRQ needs
+                     * just one mix_tick, including all timer residues. */
+                    if (step <= 20000 || step > 30000000 || !tc_is_mix(e) ||
+                        !e->halt_hard || e->last_tick != e->cycles ||
+                        periph_next(e) != UINT32_MAX) step = 1024;
+                }
 #endif
                 if (!e->halt_hard && e->wake_at > e->cycles && e->wake_at - e->cycles < step) step = e->wake_at - e->cycles;
                 if (!step) step = 1;

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "nest_minute.h"
+// UI task only, after the active emulator worker has parked.
+// Nothing is saved or written to the SD card by this routine.
+static bool nest_usb_online(void){return usb_serial_jtag_is_connected();}
+static bool nest_on_battery(void)
+{
+    return s_pm_awake && !s_bat_chg && s_bat_pct>LOW_BAT_PCT &&
+           !nest_usb_online() && !battery_usb_power();
+}
+static bool nest_timer_wake;
+static uint8_t nest_wake_key;
+static int64_t nest_key_until;
+static uint8_t nest_input(int64_t now) {
+    return s_keys ? s_keys&7 : now<nest_key_until ? nest_wake_key : 0;
+}
+static bool nest_key_down(void)
+{
+    for(int i=0;i<3;i++)
+        if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])return true;
+    return false;
+}
+
+static bool nest_board_sleep_mode(bool pix,int64_t wake_us,bool keep_dark)
+{
+    if(!nest_on_battery() || nest_key_down() || s_power_req)return false;
+    if(s_spk_dev && !s_audio_task_h)return false;
+    // Only the codec task closes I2S. Bound the wait if the driver is busy.
+    if(s_audio_task_h){
+        __atomic_store_n(&s_minute_audio,1,__ATOMIC_RELEASE);
+        xTaskNotifyGive(s_audio_task_h);
+        int64_t limit=esp_timer_get_time()+300000;
+        while(__atomic_load_n(&s_minute_audio,__ATOMIC_ACQUIRE)!=2){
+            if(esp_timer_get_time()>=limit || nest_key_down()){
+                __atomic_store_n(&s_minute_audio,0,__ATOMIC_RELEASE);
+                return false;
+            }
+            vTaskDelay(1);
+        }
+    }
+    bool ok=false;
+    const bool held=s_pm_on[2];
+    // M!X already went dark through game_present. Only that display
+    // task should resume LVGL and the panel on a native LCD-on edge.
+    if(!keep_dark){
+        panel_sleep();
+        low_power(true);
+    }
+    pm_hold(s_pm_ui,false);
+    // A/B/C already have level wake configured by keys_init. Do not
+    // change the BSP interrupt handler or reset the Pix touch controller.
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    bool armed=pix && gpio_wakeup_enable(BSP_LCD_TOUCH_INT,GPIO_INTR_LOW_LEVEL)==ESP_OK;
+    bool touch_ok=!pix || (armed && gpio_get_level(BSP_LCD_TOUCH_INT));
+#else
+    bool touch_ok=!pix;
+#endif
+    int64_t remaining;
+    if(touch_ok && s_awake_released && nest_on_battery() && !s_power_req &&
+       !nest_key_down() && esp_sleep_enable_gpio_wakeup()==ESP_OK &&
+       (remaining=pix?NEST_NAP_US:wake_us-esp_timer_get_time())>=NEST_MIN_SLEEP_US &&
+       esp_sleep_enable_timer_wakeup((uint64_t)remaining)==ESP_OK){
+        int64_t start=esp_timer_get_time();
+        ok=esp_light_sleep_start()==ESP_OK;
+        int64_t woke=esp_timer_get_time();
+        if(ok){
+            // A physical key close to the alarm is still a user wake.
+            nest_timer_wake=!pix && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
+            s_nap_n++;s_nap_ms+=(uint32_t)((woke-start)/1000);
+            uint8_t raw=0;
+            for(int i=0;i<3;i++)
+                if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])raw|=1u<<i;
+            nest_wake_key=key_orient(raw);
+            nest_key_until=woke+50000;
+        }
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    }
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    if(armed)gpio_wakeup_disable(BSP_LCD_TOUCH_INT);
+#endif
+    if(held)pm_hold(s_pm_ui,true);
+    if(!keep_dark)low_power(false);
+    __atomic_store_n(&s_minute_audio,0,__ATOMIC_RELEASE);
+    return ok;
+}
+
+static bool nest_board_sleep(bool pix,int64_t wake_us)
+{
+    return nest_board_sleep_mode(pix,wake_us,false);
+}

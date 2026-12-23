@@ -23,7 +23,12 @@ bool dmc_is_penc(uint32_t fingerprint);
 typedef enum { DMC_KEYS_GAME, DMC_KEYS_DEBUG, DMC_KEYS_IDLE } DmcKeyMode;
 DmcKeyMode dmc_key_mode(const Dmc *d);
 bool dmc_debug_screen(const Dmc *d);
-/* Sync only at home. Seconds since local midnight. */
+/* Microseconds to native HH:MM:00, or zero outside verified sleep. */
+uint32_t dmc_next_minute_us(Dmc *d);
+/* Read the live day phase only on a stable home/clock page or in
+ * verified standby. No writes to the timer wheel or the saved state. */
+bool dmc_clock_sample(Dmc *d, int64_t *local_us);
+/* Set HH:MM:SS at a safe point. Seconds since local midnight. */
 bool dmc_sync_clock(Dmc *d, uint32_t seconds);
 typedef struct { bool valid; uint8_t food, strength; } DmcMeters;
 DmcMeters dmc_meters(const Dmc *d);
@@ -34,6 +39,9 @@ bool dmc_pet_flipped(const Dmc *d);
 int32_t dmc_clock_seconds(const Dmc *d);
 const uint8_t *dmc_rom_block(const Dmc *d, unsigned i);   // TamaNest 2026-12-22: cartridge block i (64 KiB) if held in memory, else NULL   // TamaNest 2026-12-22: the game's time of day in seconds, -1 if not valid
 bool dmc_motion_listening(const Dmc *d);
+/* Read-only state of the physical contact debounce and native volume. */
+typedef struct { uint16_t timer_ms, volume; } DmcPendulumState;
+DmcPendulumState dmc_pendulum_state(const Dmc *d);
 enum { DMC_SHAKE=8 }; // bit 3 drives the separate PenC pendulum contact
 enum { DMC_SETTINGS=16 }; // one-shot request for the cartridge's own C menu
 /* Separate discovery groups for the on-cartridge protocols. The
