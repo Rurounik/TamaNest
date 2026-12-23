@@ -7966,7 +7966,10 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
     const bool ch = !s_cls_dark && cls_picture(&s_gram[0][0]);
     bool r02_publish=false;
     if (ch) { if (!s_cpic_pend) s_cpic_since = gt; s_cpic_pend = true; s_cpic_last = gt; }
-    if (s_cpic_pend && !s_cpic_fluid && gt - s_cpic_since >= 40000000ULL && gt - s_cpic_last < 25000000ULL) s_cpic_fluid = true;
+    /* (2026-12-23) "fluid" after 100 ms of drawing (was 40): P1 draws a pet frame in ~50 ms and its food menu in ~85 ms
+     * (4 bursts 10-15 ms apart), so 40 ms showed both half-drawn (Mac scrolltm: P1 1008 of 1011 pictures mid-drawing at
+     * 40 ms, 3 of 658 at 100 ms); real scrolls keep going far longer than 100 ms. */
+    if (s_cpic_pend && !s_cpic_fluid && gt - s_cpic_since >= 100000000ULL && gt - s_cpic_last < 25000000ULL) s_cpic_fluid = true;
     if (s_cpic_fluid && !s_cpic_pend && gt - s_cpic_last >= 120000000ULL) s_cpic_fluid = false;
     if (s_cpic_pend && (cls_is_pmini()            /* (Pokemon mini: whole frames, shown at once) */
                         || gt - s_cpic_last >= 25000000ULL
