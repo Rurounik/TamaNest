@@ -1,3 +1,22 @@
+# R15 · AMOLED 2.16″ and LCD 1.54″
+
+[Release downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15) · [Installation](../README.md#installing)
+
+- Digimon Bank stores backup partners and leaves the active partner in play. Select an occupied slot to swap. Withdrawals and swaps require the original edition and update its album.
+- Browse partners by edition, inspect their stats and track each player's Digidex. The catalogue includes Pendulum Color 8 and 9.
+- The Bank and the Digimon Color and Pendulum Color display paths now redraw less of the screen, including during clock transitions.
+- On button wake, the firmware waits for the game image before restoring the display. The sleep schedule still follows the game's clock.
+- The Windows build exports both full ESPConnect images. Each board has its own application-only update command.
+
+# AMOLED 2.16 R07 for TamaNest 1.16.2
+
+- Pendulum Color 8 (Celestial Walker) and 9 (Astral Sentinel) work with the 231024A BIOS.
+- Digimon Bank stores the full native backup record and checks the edition on withdrawal and swap.
+- The Digidex tracks 32 partners in PenC 8 and 33 in PenC 9. Each native album displays 31 entries.
+  Apollomon Whispered, Ceresmon Medium and Mervamon share entries with their base forms.
+- Older Bank data is upgraded on the first write. Back up the saves folder before updating
+  if you want to keep the option to return to R06.
+
 # TamaNest 1.16.2
 
 **Thank you, Rurounik,** for the battery and speed work in this update.
@@ -30,8 +49,8 @@
 
 - **Digimon Color and Pendulum Color:** dumps of played cartridges no longer say CHECK 8 MB FILE. A cartridge keeps
   its saved pet in the ROM, so its file never matched a clean dump; it now loads with that pet.
-- **English-patched Digimon Color ROMs** (Ver.1 to Ver.6) load and are listed with EN. The fan-made Ver.6 is listed
-  as DMC VER.6.
+- **English-patched Digimon Color ROMs** (Ver.1 to Ver.5) load and are listed with EN.
+  The legacy Ver.1 fan modification keeps a separate save identity.
 
 # TamaNest 1.16.0
 

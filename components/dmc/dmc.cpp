@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TamaNest AMOLED 2.16, Digimon Color and Pendulum Color adapter. 2026-12-21
 #include "dmc.h"
+#include "dmc_bank.h"
 #include "gpce4.h"
 #include <algorithm>
 #include <cerrno>
@@ -39,6 +40,8 @@ constexpr Edition editions[] = {
     {0x004b3989,0x7271b666,"6 SAIYU WARRIORS", 0x230384,0,0x85e,5,0x6c30,0x9c96,true},
     {0x8b67f6fb,0xb7801737,"7 TOHO BRAVES",    0x230384,0,0x85e,5,0x6bf8,0x9c4e,true},
     {0x271af257,0xc805e278,"PENC GODZILLA",    0x2303ab,0,0x8c6,4,0x7173,0x9687,true},
+    {0xc7fe23e5,0x41e06d33,"8 CELESTIAL WALKER",0x230384,0,0x8bc,6,0x7813,0xab2a,true},
+    {0x279c4af9,0x9e1d8ca0,"9 ASTRAL SENTINEL", 0x230384,0,0x8bc,6,0x7837,0xaae7,true},
 };
 constexpr uint32_t penc_bios_hash=0xec200594u;
 constexpr uint32_t initial=2166136261u, bios_hash=0x49cacad7u;
@@ -52,7 +55,7 @@ constexpr Body bodies[] = {
     {0xc2b6a9ab,0xd8436ff4},{0x2e3ac192,0xcaf6d920},{0x7ec74954,0xaa6c077a},{0x9cdb84c2,0xdd01e364},
     {0x2f8d8e2f,0xd1beda64},{0x9d67ab38,0x2c43e6d7},{0x7eb0e6e3,0x81ddfbff},{0xd6171aa0,0x3f8faced},
     {0x0588b694,0x3c50bbac},{0xd475afad,0x7d80caed},{0x004b3989,0xde03ff4e},{0x8b67f6fb,0x36f1f32b},
-    {0x271af257,0xb46f3f68},
+    {0x271af257,0xb46f3f68},{0xc7fe23e5,0x4cd3abad},{0x279c4af9,0xc425a35f},
 };
 uint32_t body_hash(uint32_t prefix) {
     for(const auto &b: bodies) if(b.prefix==prefix) return b.body;
@@ -60,10 +63,10 @@ uint32_t body_hash(uint32_t prefix) {
 }
 /* (TamaNest 2026-12-22) English patches: V3's patch also changes 8 bytes in the first block (0x8836, a table well away
  * from the ABC handlers), so its start fingerprint differs; tested on the Mac core like the other patched versions. */
-/* The fan-made Ver.6 is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
- * (main.c rom_identify) and passes DMC_FP_V6; it runs with Ver.1's addresses under its own name. */
+/* The legacy fan mod is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
+ * (main.c rom_identify) and passes DMC_FP_MOD; it runs with Ver.1's addresses under its own name. */
 struct Alias { uint32_t fp, edition; const char *title; };
-constexpr Alias aliases[] = { {0x685e8449,0x868e0002,nullptr}, {DMC_FP_V6,0xc0f1c9a2,"DMC VER.6"} };
+constexpr Alias aliases[] = { {0x685e8449,0x868e0002,nullptr}, {DMC_FP_MOD,0xc0f1c9a2,"DMC MOD"} };
 const Edition *lookup(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp) fp=a.edition;
     for(const auto &e: editions) if(e.prefix==fp) return &e;
@@ -102,6 +105,8 @@ struct Dmc {
     unsp_20_device c;
     SparseRom rom;
     const Edition *ed;
+    uint8_t bank_edition;
+    uint64_t bank_seen; // UI progress since the last checkpoint. Never serialized into Saved.
     void (*release)(void *);
     uint8_t *bios;
     Saved *save;
@@ -157,7 +162,7 @@ struct Dmc {
             }
         }
         const bool same_body=body && body==body_hash(ed->prefix);   // (TamaNest) a played cartridge: only its save area differs
-        /* (TamaNest 2026-12-22) a translation patch rewrites text and pictures (V1-V6 English patches: blocks 0x08-0x2c), so
+        /* (TamaNest 2026-12-22) a translation patch rewrites text and pictures (English patches: blocks 0x08-0x2c), so
          * neither hash matches; the version is known from the start of the file, so it runs as a modified cartridge.
          * A short or longer file is still refused. */
         modified=digest!=ed->image && (!ed->clean || digest!=ed->clean) && !same_body;
@@ -199,7 +204,7 @@ struct Dmc {
         c.tick_addr=ed->tick; c.callset=ed->calls; c.pendulum=ed->pendulum;
         c.debug_idle=0x200000u+ed->debug_idle;
         c.debug_status=0x200000u+ed->debug_status;
-        c.debug_jumper=ed->pendulum ? (ed->calls==4 ? 0xd31 : 0xcc9)
+        c.debug_jumper=ed->pendulum ? c.relocate_ram(0xcc9)
             : ed->calls==3 ? 0xd35 : ed->calls==2 ? 0xcc8 : ed->calls==1 ? 0xcbc : 0xcb3;
         c.debug_power=c.debug_jumper-(ed->pendulum || ed->calls==3 ? 27u : 26u);
         egg_tables();
@@ -217,13 +222,12 @@ bool dmc_is_penc(uint32_t fp) {
 bool dmc_motion_listening(const Dmc *d) {
     // IRQ2 is multiplexed. Mode 2 polls IOA1 at 1 kHz, mode 1 is link I/O.
     return d->ed->pendulum && (d->g.m_interrupt_ctrl&0x2000) &&
-           d->g.ram[d->ed->calls==4 ? 0xd08 : 0xca0]==2 && dmc_screen_on(d);
+           d->g.ram[d->c.relocate_ram(0xca0)]==2 && dmc_screen_on(d);
 }
 
 DmcPendulumState dmc_pendulum_state(const Dmc *d) {
     if(!d->ed->pendulum)return {};
     const auto *r=d->g.ram;
-    // The existing relocation map covers 0..5, Saiyu/Toho and Godzilla.
     return {r[d->c.relocate_ram(0xd3e)],r[d->c.relocate_ram(0xcac)]};
 }
 
@@ -231,8 +235,9 @@ DmcPendulumState dmc_pendulum_state(const Dmc *d) {
 // record with the pin set to output. At input the controller decodes
 // eight little-endian words. Its Timer C interrupt also serves the PenC
 // pendulum. Never treat that activity as link traffic.
-static unsigned contact_base(const Edition &e) {
-    if(e.pendulum) return e.calls==4 ? 0xd34 : 0xccc;
+static unsigned contact_base(const Dmc *d) {
+    const auto &e=*d->ed;
+    if(e.pendulum) return d->c.relocate_ram(0xccc);
     switch(e.calls){
         case 1: return 0xcbf; // Monster Hunter
         case 2: return 0xccb; // DMC Godzilla
@@ -244,7 +249,7 @@ DmcPins dmc_pins(const Dmc *d) {
     const auto &g=d->g;
     DmcPins pins{0,(g.m_iob_direction&8)!=0,false};
     if(pins.driving || !(g.m_interrupt_ctrl&0x2000) || !dmc_screen_on(d)) return pins;
-    const unsigned base=contact_base(*d->ed);
+    const unsigned base=contact_base(d);
     if(!g.ram[base] || g.ram[base]>7) return pins;
     pins.service=DMC_PORT_COLOR;
     if(d->ed->pendulum) {
@@ -282,7 +287,7 @@ static bool contact_valid(const uint16_t *words,uint8_t service) {
     return uint16_t(sum)==words[7];
 }
 bool dmc_contact_read(const Dmc *d,uint8_t service,uint8_t *bytes) {
-    const auto *words=d->g.ram+contact_base(*d->ed)+20;
+    const auto *words=d->g.ram+contact_base(d)+20;
     if(!contact_valid(words,service)) return false;
     for(unsigned i=0;i<8;i++){
         bytes[2*i]=uint8_t(words[i]);
@@ -296,7 +301,7 @@ bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
     uint16_t words[8];
     for(unsigned i=0;i<8;i++) words[i]=bytes[2*i] | (uint16_t(bytes[2*i+1])<<8);
     if(!contact_valid(words,service)) return false;
-    auto *rx=d->g.ram+contact_base(*d->ed);
+    auto *rx=d->g.ram+contact_base(d);
     std::memcpy(rx+2,words,sizeof words);
     rx[0]=6; // receiver has completed a full record, not the battle result
     return true;
@@ -319,6 +324,8 @@ DmcResult dmc_open(Dmc **out,const char *image,const char *mask,uint32_t fp,
     if(!mem) return DMC_NOMEM;
     auto d=new(mem) Dmc{};
     d->release=release; d->ed=ed;
+    const unsigned number=1+(ed-editions);
+    d->bank_edition=fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
     auto r=d->load(image,mask,alloc);
     if(r!=DMC_OK){dmc_close(d);return r;}
     d->boot(); *out=d;
@@ -407,6 +414,7 @@ struct PetLayout {
 };
 PetLayout layout(const Edition &e) {
     if(e.pendulum){
+        if(e.calls==6) return {0xcfa,0x882,5,0xd53,0xd54,7,0xd51,0xd8a};
         if(e.calls==4) return {0xd04,0x882,6,0xd5d,0xd5e,7,0xd5b,0xd95};
         return {0xc9c,0x822,5,0xcf5,0xcf6,7,0xcf3,e.calls==5 ? 0xd27u : 0xd22u};
     }
@@ -423,6 +431,9 @@ PetLayout layout(const Edition &e) {
 void remember_pet(Dmc *d) {
     const auto m=layout(*d->ed);
     auto r=d->g.ram, p=r+0x608+9*12;
+    if(r[m.home]==4 && r[m.home+1]==4 && r[m.pet]==0x9876 && !r[m.pet+m.flag] &&
+       r[m.pet+4]<dmc_bank_count(d->bank_edition))
+        d->bank_seen |= uint64_t(1)<<r[m.pet+4];
     if(r[m.home]!=4 || r[m.home+1]!=4 || r[m.home+2] || r[m.pet]!=0x9876 ||
        r[m.pet+m.flag] || r[0x7b8]<10 || r[0x7b8]>36 ||
        p[8]!=1 || p[4]!=48 || p[5]!=48 || p[11]>1 || p[0]>=0xfffe ||
@@ -432,7 +443,7 @@ void remember_pet(Dmc *d) {
         if(addr<0x200000u || addr>=0x400000u)return;
         addr-=0x200000u;
     }
-    if(d->ed->calls!=3 && d->ed->calls!=4){
+    if(d->ed->calls!=3 && !d->c.penc_byte_sprites()){
         if(addr>=SparseRom::total/2)return;
         addr*=2;
     }
@@ -667,6 +678,8 @@ DmcResult dmc_save(Dmc *d,const char *path) {
     if(errno!=EEXIST || std::remove(path)!=0 || std::rename(tmp,path)!=0) return DMC_IO;
     return DMC_OK;
 }
+
+#include "dmc_bank.inc"
 
 #ifdef DMC_TEST
 extern "C" unsigned dmc_test_xros_frame(const Dmc *d) {

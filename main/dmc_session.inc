@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Digimon Color and Pendulum Color on the AMOLED 2.16. This file is included in main.c.
+ * Digimon Color and Pendulum Color on both boards. This file is included in main.c.
  * Core 1 owns the GPCE4. Core 0 owns LVGL, menus and the SD checkpoints.
  * A pause acknowledgement transfers exclusive guest access to core 0.
  */
@@ -14,7 +14,7 @@ static int dc_phase;
 static Dmc *dc_guest;
 static bool dc_light, dc_picture;   /* guarded by s_ready_mtx */
 static uint8_t dc_rows;           /* union of unconsumed bands under s_ready_mtx */
-static unsigned dc_sent,dc_blit_peak;  /* UI counters */
+static unsigned dc_sent,dc_blit_peak,dc_draw_sum;  /* UI counters */
 
 static int dc_state(void) { return __atomic_load_n(&dc_phase, __ATOMIC_ACQUIRE); }
 static void dc_set(int phase) { __atomic_store_n(&dc_phase, phase, __ATOMIC_RELEASE); }
@@ -116,6 +116,42 @@ static void dc_radio_step(DcWire *w,Dmc *d,int64_t now)
 }
 
 #define DC_NAP_MS 500
+#define DC_STEP_US 5000
+
+/* Some cartridges enable the retained picture, clear GRAM in several
+ * writes, then repaint it. Keep the last good picture through this clear.
+ * If the very first image is black, keep the physical panel dark instead.
+ * All deadlines are in guest time, with no delay in the input/audio loop. */
+typedef struct { uint64_t limit,settle; bool dark,blank; } DcWakeFrame;
+static uint8_t dc_frame_rows(DcWakeFrame *w,Dmc *d,bool on,bool lit,bool force,bool due,uint64_t ns)
+{
+    if(!on){
+        *w=(DcWakeFrame){.dark=true};
+        return force || lit ? 0xffu : 0;
+    }
+    if(!lit && w->dark)*w=(DcWakeFrame){.limit=ns+500000000};
+    if(lit && !force && !due)return 0;
+    if(!w->limit)return force || !lit ? 0xffu : dmc_take_rows(d);
+    uint8_t rows=dmc_take_rows(d);
+    if(ns>=w->limit){
+        bool full=force || w->blank || w->settle;
+        *w=(DcWakeFrame){0};
+        return full ? 0xffu : rows;
+    }
+    /* The 96 visible lines touch bands 1 through 7. Coalesce a partial
+     * write until the same 8 ms quiet interval as the core's draw guard. */
+    if(rows && rows!=0xfeu){w->settle=ns+8000000;return 0;}
+    if(!rows && lit && !force && (!w->settle || ns<w->settle))return 0;
+    w->settle=0;
+    const uint16_t *src=dmc_screen(d);
+    for(int y=0;y<DMC_HEIGHT;y++,src+=DMC_PITCH)
+        for(int x=0;x<DMC_WIDTH;x++)if(src[x]){
+            if(w->blank)*w=(DcWakeFrame){0};
+            return 0xffu;
+        }
+    w->blank=true;
+    return 0;
+}
 /* the pet's picture (emulator task, between steps): Digimon Color draws its pet from ROM sprites (dmc_pet); the game
  * flips the sprite to turn the pet. ASSUMED: the sprites face left unflipped (check the loading-bar walk). */
 static void dc_pet_look(Dmc *d,int64_t now)
@@ -132,6 +168,7 @@ static void dc_pet_look(Dmc *d,int64_t now)
     s_pet_face_force=0;
     (void)now;
 }
+static void db_lcd_send(void);
 static void dc_worker(void *unused)
 {
     (void)unused;
@@ -140,9 +177,10 @@ static void dc_worker(void *unused)
     DcWire wire = {0};
     DcChords chord = {0};
     NestMinute minute={0};
+    DcWakeFrame wake_frame={0};
     uint8_t wake_press=0;
     uint64_t wake_until=0;
-    int64_t debt=0;
+    int64_t debt=0,settle_until=0;
     DcClock clock={.anchor=true};
     bool protected_time=false;
     int64_t last = esp_timer_get_time(), frame_at = 0;
@@ -157,7 +195,7 @@ static void dc_worker(void *unused)
             bool safe=last>=clock.nap_after && !lit && !force && !motion.active && !wire.service &&
                 !chord.pending && !chord.down && !chord.held && !chord.wait_up &&
                 !dmc_motion_listening(d) && !dmc_pins(d).service &&
-                !dmc_screen_on(d) && !dmc_voice(d) && debt<5000;
+                !dmc_screen_on(d) && !dmc_voice(d) && debt<DC_STEP_US;
             // Anchor to the last executed guest cycle, not the UI request.
             uint32_t until=safe?dmc_next_minute_us(d):0;
             last+=dc_digimon_park(&minute,until?last-debt+until:0);
@@ -181,7 +219,12 @@ static void dc_worker(void *unused)
             if(!autosave)debt=0;
             dc_set(DC_PAUSED);
             pm_hold(s_pm_emu, false);
-            while (dc_state() == DC_PAUSED) vTaskDelay(1);
+            while (dc_state() == DC_PAUSED) {
+                /* Only the Bank can hand us a finished image while paused.
+                 * This path does not read the guest, the SD or the controls. */
+                db_lcd_send();
+                vTaskDelay(1);
+            }
             if(dc_state()==DC_END)break;
             pm_hold(s_pm_emu, true);
             stats_at=esp_timer_get_time();
@@ -209,30 +252,45 @@ static void dc_worker(void *unused)
         const int speed=real ? 1 : s_time_warp;
         debt+=(now-last)*speed;
         last=now;
-        /* (2026-12-23, review of the PIX13 merge) our plain nap is kept for the times Rurounik's timed nap does not
-         * apply (on USB power, GAME SPEED, a rejected nap, no minute target): without it the dark toy kept the CPU at
-         * full speed and polled every tick. Not while a timed nap's minute is still being replayed. */
-        if(s_pet_asleep && !lit && !real && !s_btn_mask && !minute.left && debt<20000 && dc_state()==DC_RUN){
-            const int64_t n0=esp_timer_get_time();
-            pm_hold(s_pm_emu, false);
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DC_NAP_MS));
-            pm_hold(s_pm_emu, true);
-            const int64_t nd=esp_timer_get_time()-n0;
-            s_nap_n++; s_nap_ms+=(uint32_t)(nd/1000);
-            continue;
+        /* A timed sleep request often interrupts the plain wait. Finish
+         * outstanding guest steps first so the park check can accept it.
+         * During the early-wake margin, stop at the next native minute. */
+        if(s_pet_asleep && !lit && !real && !s_btn_mask && !minute.left &&
+           debt<DC_STEP_US && dc_state()==DC_RUN && !dmc_voice(d)){
+            const uint32_t until=speed==1 ? dmc_next_minute_us(d) : 0;
+            int ms=DC_NAP_MS;
+            if(until){
+                settle_until=0;
+                if(until-debt<DC_NAP_MS*1000)ms=(int)((until-debt)/1000);
+            }else if(speed==1){
+                /* The minute handler takes several steps before it either
+                 * lights the panel or returns to verified standby. Bound
+                 * this grace period for ROMs without a known timer. */
+                if(!settle_until)settle_until=now+350000;
+                if(now<settle_until)ms=0;
+            }
+            if(ms>0){
+                const int64_t n0=esp_timer_get_time();
+                pm_hold(s_pm_emu,false);
+                ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(ms));
+                pm_hold(s_pm_emu,true);
+                const int64_t nd=esp_timer_get_time()-n0;
+                s_nap_n++;s_nap_ms+=(uint32_t)(nd/1000);
+                continue;
+            }
         }
         // Repay only while the original cartridge is dark and silent.
         // Its first visible step goes back to the regular frame/audio path.
         const bool catchup=minute.left && !lit && !real && !dmc_voice(d);
         if(minute.left){
-            debt+=nest_minute_take(&minute,catchup,5000-debt);
+            debt+=nest_minute_take(&minute,catchup,DC_STEP_US-debt);
             if(catchup && s_btn_mask && !wake_press)wake_press=s_btn_mask;
         }else if(debt>(s_pet_asleep ? 2000000 : 250000))debt=s_pet_asleep ? 2000000 : 250000;   /* (a plain nap's catch-up is kept) */
         if(debt<1000 && !catchup){vTaskDelay(1);continue;}
         if(!debt){dc_minute_paid(&minute);continue;}
         const uint32_t elapsed=(uint32_t)debt;
         if(elapsed>dc_peak_debt)dc_peak_debt=elapsed;
-        const uint32_t us=elapsed>5000 ? 5000u : elapsed;
+        const uint32_t us=elapsed>DC_STEP_US ? DC_STEP_US : elapsed;
         debt-=us;
         // Never inject a wake button into the minute that already elapsed.
         uint8_t current=s_btn_mask;
@@ -259,11 +317,12 @@ static void dc_worker(void *unused)
             pet_at=now+(pet_look_often(now) ? 1000000 : 30000000);
         }
         if(s_clock_sync && now>=clock.next && !minute.left && !catchup &&
-           !real && speed==1 && !current && !buttons && !chord.pending && debt<5000)
+           !real && speed==1 && !current && !buttons && !chord.pending && debt<DC_STEP_US)
             dc_clock_check(&clock,d,now,debt,NULL);
         ns += (uint64_t)us * 1000u;
         publish_cycles(ns);
         const bool on = dmc_screen_on(d);
+        if(on)settle_until=0;
         unsigned step=(unsigned)(esp_timer_get_time()-now);
         if(step>dc_peak_step)dc_peak_step=step;
         advanced+=us;
@@ -276,8 +335,11 @@ static void dc_worker(void *unused)
                 (unsigned)dc_peak_step,(unsigned)dc_peak_debt);
             advanced=dc_peak_step=dc_peak_debt=0;stats_at=now;
         }
-        const uint8_t rows = (force || on != lit) ? 0xffu :
-            (on && now >= frame_at) ? dmc_take_rows(d) : 0;
+        const uint8_t rows=dc_frame_rows(&wake_frame,d,on,lit,force,now>=frame_at,ns);
+        /* Track the guest power edge even while the panel is waiting for
+         * a clean frame. The worker must stay responsive to buttons. */
+        lit=on;
+        force=false;
         if (rows) {
             DmcMeters meter=dmc_meters(d);
             unsigned levels=meter.valid ? 0x100u | meter.food | ((unsigned)meter.strength<<4) : 0;
@@ -293,15 +355,16 @@ static void dc_worker(void *unused)
             dc_light = on;
             dc_picture = true;
             xSemaphoreGive(s_ready_mtx);
+            /* Hand a completed picture to the UI immediately. Leave the
+             * dark-screen wait and the quick menu's input wakeups alone. */
+            if(on && !s_vlcd_direct && s_ui_task_h)xTaskNotifyGive(s_ui_task_h);
             int hz = s_colour_timing_hz ? s_colour_timing_hz : s_display_hz;
             frame_at = now + 1000000 / (hz > 0 ? hz : 60);
-            force = false;
-            lit = on;
         }
         /* Give IDLE1 a turn even on a slow card or a heavy guest draw. */
         if(catchup && !minute.left)dc_minute_paid(&minute);
-        if ((!catchup && elapsed <= 5000) || now >= yield_at) {
-            vTaskDelay(lit || elapsed > 5000 ? 1 : pdMS_TO_TICKS(5));
+        if ((!catchup && elapsed <= DC_STEP_US) || now >= yield_at) {
+            vTaskDelay(lit || elapsed >= DC_STEP_US ? 1 : pdMS_TO_TICKS(5));
             yield_at = now + 20000;
         }
     }
@@ -700,39 +763,115 @@ static void dc_border(void)
     if(dc_sb_on)dc_sb_draw();
 }
 
-/* Each source row produces at most two different panel rows. Apply LCD
- * colour and saturation independently, even at native size with FX off. */
+_Static_assert(sizeof(DcDamage)<=STRIP_BYTES,"DMC band plan");
+/* Snapshot dirty bands under s_ready_mtx. Keep the unfiltered source for
+ * screenshots and menu previews. Window merging happens after unlocking. */
+static bool dc_snapshot(DcDamage *damage,unsigned rows,bool full)
+{
+    bool changed=false;
+    for(int y=0;y<DMC_HEIGHT;y++){
+        if(!(rows&(1u<<((y+DMC_LCD_TOP)>>4))))continue;
+        const uint16_t *src=s_ready[y];
+        uint16_t *last=s_shown[y];
+        if(!full){
+            if(!memcmp(src,last,DMC_WIDTH*sizeof *src))continue;
+            const DcWord *a=(const DcWord *)(const void *)src;
+            const DcWord *b=(const DcWord *)(const void *)last;
+#if CONFIG_TAMANEST_BOARD_LCD154
+            uint32_t mask=0;
+            for(int i=0;i<DMC_WIDTH/4;i++,a+=2,b+=2)
+                if((a[0]^b[0])|(a[1]^b[1]))mask|=1u<<i;
+            damage->mask[y/2]|=mask;
+#else
+            uint32_t lo=0,hi=0;
+            for(int i=0;i<DMC_WIDTH/4;i++,a+=2,b+=2){
+                if(a[0]!=b[0])lo|=1u<<i;
+                if(a[1]!=b[1])hi|=1u<<i;
+            }
+            damage->left[y/2]|=lo;
+            damage->right[y/2]|=hi;
+            damage->mask[y/2]|=lo|hi;
+#endif
+        }
+        memcpy(last,src,DMC_WIDTH*sizeof *src);
+        changed=true;
+    }
+    return changed;
+}
+
+typedef struct { uint16_t a,b,c,d; } DcCell;
+static inline DcCell dc_cell(uint16_t raw,int z,int fx)
+{
+    uint16_t p=dc_tint(raw);
+    DcCell c={p,p,p,p};
+    if(fx==FX_GRID)c.b=c.c=c.d=dc_dim(p,z);
+    else if(fx==FX_MATRIX){
+        c.b=c.c=r02_lcd_mask(p,1,0,2,dc_strength);
+        c.d=r02_lcd_mask(p,1,1,2,dc_strength);
+    }else if(fx==FX_STRIPES){
+        c.a=c.c=r02_lcd_mask(p,0,0,1,dc_strength);
+        c.b=c.d=r02_lcd_mask(p,1,0,1,dc_strength);
+    }
+    return c;
+}
+static inline uint32_t dc_pair(uint16_t a,uint16_t b)
+{
+    return __builtin_bswap16(a)|((uint32_t)__builtin_bswap16(b)<<16);
+}
+
+#if CONFIG_TAMANEST_BOARD_LCD154
+#include "dmc_lcd154.inc"
+#else
+/* Two adjacent guest pixels occupy exactly z 32-bit words. Emit aligned
+ * panel-order pairs even when an odd zoom puts a boundary inside a word.
+ * Grid reserves one sample on the right, matrix and stripe split in half. */
+static inline void dc_emit_pair(DcWord *out,int z,bool grid,
+                                uint16_t a,uint16_t b,uint16_t c,uint16_t d)
+{
+    if(z==4){
+        out[0]=dc_pair(a,a);
+        out[1]=dc_pair(grid?a:b,b);
+        out[2]=dc_pair(c,c);
+        out[3]=dc_pair(grid?c:d,d);
+    }else if(z==5){
+        out[0]=dc_pair(a,a);
+        out[1]=dc_pair(a,grid?a:b);
+        out[2]=dc_pair(b,c);
+        out[3]=dc_pair(c,c);
+        out[4]=dc_pair(grid?c:d,d);
+    }else if(z==3){
+        out[0]=dc_pair(a,a);
+        out[1]=dc_pair(b,c);
+        out[2]=dc_pair(c,d);
+    }else{
+        out[0]=dc_pair(a,b);
+        out[1]=dc_pair(c,d);
+    }
+}
+
 static void dc_expand(uint16_t *dst,const uint16_t *src,int count)
 {
-    const int z=dc_zoom,w=z*count,fx=z>1 ? dc_effect : FX_OFF;
-    const int split=fx==FX_GRID ? z-1 : (z+1)/2;
-    const int rows=(fx==FX_GRID || fx==FX_MATRIX) ? split : z;
-    uint16_t a=0,b=0,c=0,d=0;
-    for(int x=0;x<count;x++){
-        if(!x || src[x]!=src[x-1]){
-            uint16_t p=dc_tint(src[x]);
-            a=b=c=d=p;
-            if(fx==FX_GRID){
-                b=c=d=dc_dim(p,z);
-            } else if(fx==FX_MATRIX){
-                b=c=r02_lcd_mask(p,1,0,2,dc_strength);
-                d=r02_lcd_mask(p,1,1,2,dc_strength);
-            } else if(fx==FX_STRIPES){
-                a=r02_lcd_mask(p,0,0,1,dc_strength);
-                b=r02_lcd_mask(p,1,0,1,dc_strength);
-            }
-            a=__builtin_bswap16(a); b=__builtin_bswap16(b);
-            c=__builtin_bswap16(c); d=__builtin_bswap16(d);
-        }
-        uint16_t *top=dst+x*z;
-        for(int i=0;i<z;i++)top[i]=i<split?a:b;
-        if(rows<z){
-            uint16_t *bottom=top+rows*w;
-            for(int i=0;i<z;i++)bottom[i]=i<split?c:d;
+    int z=dc_zoom,w=count*z,fx=dc_effect;
+    DcWord *top=(DcWord *)(void *)dst;
+    if(z==1){
+        for(int x=0;x<count;x+=2)*top++=dc_pair(dc_tint(src[x]),dc_tint(src[x+1]));
+        return;
+    }
+    bool grid=fx==FX_GRID;
+    int split=grid?z-1:fx==FX_MATRIX?(z+1)/2:z;
+    DcWord *bottom=top+split*w/2;
+    DcCell b={0};
+    for(int x=0;x<count;x+=2,top+=z){
+        DcCell a=x && src[x]==src[x-1]?b:dc_cell(src[x],z,fx);
+        b=src[x+1]==src[x]?a:dc_cell(src[x+1],z,fx);
+        dc_emit_pair(top,z,grid,a.a,a.b,b.a,b.b);
+        if(split<z){
+            dc_emit_pair(bottom,z,grid,a.c,a.d,b.c,b.d);
+            bottom+=z;
         }
     }
-    for(int i=1;i<z;i++)if(i!=rows)
-        memcpy(dst+i*w,dst+(i>rows ? rows*w : 0),w*sizeof(*dst));
+    for(int i=1;i<z;i++)if(i!=split)
+        memcpy(dst+i*w,dst+(i>split?split*w:0),w*sizeof(*dst));
 }
 
 static bool dc_send(const DcRegion *windows,unsigned count,bool dual)
@@ -742,13 +881,20 @@ static bool dc_send(const DcRegion *windows,unsigned count,bool dual)
     for(unsigned i=0;i<count;i++){
         const int left=windows[i].l,right=windows[i].r,bottom=windows[i].b;
         const int w=(right-left)*z;
-        const int rows=(STRIP_BYTES/(2*w*z))&~1;
+        /* Only odd zoom needs an even guest row count for QSPI. */
+        int rows=STRIP_BYTES/(2*w*z);
+        if(z&1)rows&=~1;
         if(rows<2){if(dual)panel_cmd(0x00);return false;}
         for(int y=windows[i].t;y<bottom;y+=rows){
             int end=y+rows<bottom ? y+rows : bottom;
             uint16_t *buf=flip?dc_extra:s_strip;
-            for(int sy=y;sy<end;sy++)
-                dc_expand(buf+(sy-y)*w*z,s_shown[sy]+left,right-left);
+            for(int sy=y;sy<end;sy++){
+                uint16_t *dst=buf+(sy-y)*w*z;
+                const uint16_t *src=s_shown[sy]+left;
+                if(sy>y && !memcmp(src,s_shown[sy-1]+left,(right-left)*sizeof(*src)))
+                    memcpy(dst,dst-w*z,w*z*sizeof(*dst));
+                else dc_expand(dst,src,right-left);
+            }
             if(esp_lv_adapter_dummy_draw_blit(s_disp,x0+left*z,y0+y*z,x0+right*z,y0+end*z,buf,!dual)!=ESP_OK){
                 if(dual)panel_cmd(0x00);
                 return false;
@@ -767,6 +913,7 @@ static bool dc_flush(const DcRegion *windows,unsigned count)
     const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
     return dc_send(&full,1,false);
 }
+#endif
 /* Paused menu previews never consume dirty rows, run the guest or
  * overwrite the unfiltered pixels used by screenshots and resume. */
 static void dc_preview_frame(void)
@@ -811,33 +958,41 @@ static void dc_present(bool *force)
     }
     int64_t begin=esp_timer_get_time();
     const bool waking=s_lcd_off_shown;
-    if(waking){ low_power(false); panel_wake_begin(); *force=true; ESP_LOGI(TAG,"[DMC] the game switched its screen on"); }
-    DcDamage damage; damage.n=0;
-    for(int y=0;y<DMC_HEIGHT;y++){
-        if(!(rows & (1u << ((y+DMC_LCD_TOP)>>4))))continue;
-        int a=0,b=DMC_WIDTH;
-        if(!*force){
-            if(!memcmp(s_shown[y],s_ready[y],DMC_WIDTH*2))continue;
-            while(s_shown[y][a]==s_ready[y][a])a++;
-            while(s_shown[y][b-1]==s_ready[y][b-1])b--;
-        }
-        dc_damage_add(&damage,y,a,b);
-        memcpy(s_shown[y]+a,s_ready[y]+a,(b-a)*sizeof(uint16_t));
-    }
+    if(waking)*force=true;
+    DcDamage *damage=(DcDamage *)(void *)s_strip;
+    if(!*force)memset(damage,0,sizeof(*damage));
+    bool changed=dc_snapshot(damage,rows,*force);
     xSemaphoreGive(s_ready_mtx);
-    if(!damage.n)return;
-    DcRegion windows[4];
+    if(!changed)return;
+    /* Sleep-out can wait for the panel. Let the emulator produce the next
+     * frame meanwhile, and leave brightness at zero until DMA completes. */
+    if(waking){
+        low_power(false);
+        panel_wake_begin();
+        ESP_LOGI(TAG,"[DMC] the game switched its screen on");
+    }
+    DcRegion windows[DC_MAX_WINDOWS];
     const DcRegion full={0,0,DMC_WIDTH,DMC_HEIGHT};
     unsigned count=1;
     if(*force){
         dc_border();
         windows[0]=full;
-    } else count=dc_windows(&damage,dc_zoom,windows);
+    } else {
+        count=dc_windows(damage,windows,dc_zoom);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        dc_trim(damage,windows,count);
+#endif
+    }
     pm_hold(s_pm_disp,true);
     const bool flushed=dc_flush(windows,count);
     pm_hold(s_pm_disp,false);
-    if(waking)panel_wake_end();
     if(!flushed){
+        if(waking){
+            bsp_display_brightness_set(0);
+            panel_wake_end();
+            panel_sleep();
+            low_power(true);
+        }
         *force=true;
         xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
         dc_picture=true;
@@ -845,9 +1000,15 @@ static void dc_present(bool *force)
         return;
     }
     dc_has_frame=true;
-    if(s_lcd_off_shown){bsp_display_brightness_set(s_brightness);s_lcd_off_shown=false;}
+    if(waking){
+        panel_wake_end();
+        bsp_display_brightness_set(s_brightness);
+        s_lcd_off_shown=false;
+    }
     *force=false;
     unsigned us=(unsigned)(esp_timer_get_time()-begin);
+    if(!dc_sent)dc_draw_sum=0;
+    dc_draw_sum+=us;
     if(us>dc_blit_peak)dc_blit_peak=us;
     dc_sent++;
 }
@@ -941,7 +1102,8 @@ static void dc_release_keys(void)
 {
     while (s_keys) { keys_poll(); vTaskDelay(pdMS_TO_TICKS(5)); }
 }
-/* (owner 2026-12-22) the same quick menu as the other games: BRIGHTNESS, SOUND, PICTURE >, SHELL >, GAME >, SCREENSHOT,
+#include "digi_bank.inc"
+/* (owner 2026-12-22) the same quick menu as the other games: BRIGHTNESS, SOUND, PICTURE >, SHELL >, GAME >, DIGIMON BANK, SCREENSHOT,
  * then under a line SAVE & QUIT, SAVE & POWER OFF, RESTART ROM, EXPORT SAVE (the last three ask for B again). C goes
  * back to the game; saving happens on its own (every 60 s and on leaving). Digimon Color keeps its own picture settings
  * (dc_display_menu) under PICTURE. Returns true when the game should be left (saved first). */
@@ -958,12 +1120,13 @@ static bool dc_menu(Dmc *d, const char *save)
         list_item(pic, sizeof pic, IC_SCREEN " PICTURE", ">");
         list_item(shell, sizeof shell, IC_SHELL " SHELL", dc_zoom == 5 ? "1X-4X >" : ">");   /* (no shell at 5X) */
         list_item(game, sizeof game, IC_EXTRAS " GAME", ">");
-        const char *items[] = { light, volume, pic, shell, game, dc_sb_possible() ? IC_CAMERA " SCREENSHOT" : IC_CAMERA " SCREENSHOT IN 3S",
+        const char *items[] = { light, volume, pic, shell, game, IC_CDIGI " DIGIMON BANK",
+            dc_sb_possible() ? IC_CAMERA " SCREENSHOT" : IC_CAMERA " SCREENSHOT IN 3S",
             IC_QUIT " SAVE & QUIT",
             off_armed ? IC_POWER " SAVE+OFF: B AGAIN" : IC_POWER " SAVE & POWER OFF",
             restart_armed ? IC_RESTART " RESTART: B AGAIN" : IC_RESTART " RESTART ROM",
             export_armed ? IC_EXPORT " EXPORT: B AGAIN" : IC_EXPORT " EXPORT SAVE" };
-        enum { D_LIGHT, D_SOUND, D_PIC, D_SHELL, D_GAME, D_SHOT, D_QUIT, D_OFF, D_RESTART, D_EXPORT };
+        enum { D_LIGHT, D_SOUND, D_PIC, D_SHELL, D_GAME, D_BANK, D_SHOT, D_QUIT, D_OFF, D_RESTART, D_EXPORT };
         s_list_sep = D_QUIT;
         int r = run_list(IC_QUICK " QUICK MENU", items, sizeof items / sizeof items[0], sel);
         s_list_sep = -1;
@@ -977,6 +1140,17 @@ static bool dc_menu(Dmc *d, const char *save)
         else if (r == D_PIC) dc_display_menu();
         else if (r == D_SHELL) border_menu();
         else if (r == D_GAME) { if (game_menu()) return false; }
+        else if (r == D_BANK) {
+            if (dc_radio_busy() || dc_replaying()) {
+                show_error("BANK BUSY", "TRY AGAIN AT IDLE");
+                return false;
+            }
+            if (!dc_pause(false)) return false;
+            tone_reset();
+            if (db_run(d, save)) return true;
+            dc_set(DC_RUN);
+            return false;
+        }
         else if (r == D_SHOT) {
             if (dc_sb_possible()) { if (!dc_sb_on) touch_enable(true); dc_sb_on = true; s_shotbar_state = 0; dc_sb_until = 0; return false; }   /* (drawn with the border) */
             s_shot_show = 0; s_shot_at = esp_timer_get_time() + 3000000; return false;
@@ -999,6 +1173,7 @@ static bool dc_menu(Dmc *d, const char *save)
             if (!dc_pause(false)) return true;          /* (the worker has stopped) */
             save_daily_backup(s_game_file, save);
             if (dmc_save(d, save) == DMC_OK) {
+                db_checkpoint(d);
                 dc_saved(d, s_game_file);
                 if (r == D_OFF) { ESP_LOGI(TAG, "Quick menu SAVE & POWER OFF"); s_power_req = true; }
                 return true;
@@ -1023,6 +1198,8 @@ static void dc_error(DmcResult r, bool pen)
 }
 static void dmc_session(const char *filename)
 {
+    if (!db_recover()) { show_error("BANK RECOVERY", "CHECK SD CARD"); return; }
+    db_known=0;
     char path[160], save[160];
     rom_path(path, sizeof path, filename);
     save_path(save, sizeof save, filename, ".sav");
@@ -1075,8 +1252,8 @@ static void dmc_session(const char *filename)
         dmc_close(d); dc_guest = NULL; dc_error(DMC_NOMEM, pen); return;
     }
 
-    /* Only this UI task can touch the panel in DMC mode. Keep the
-     * general game_present task inactive (there is no s_emu here). */
+    /* The UI owns the panel in DMC mode, including delegation of complete
+     * Bank frames while paused. Keep game_present inactive. */
     dc_extra=NULL;
 #if !CONFIG_TAMANEST_BOARD_LCD154
     dc_extra=game_second_strip();
@@ -1106,7 +1283,13 @@ static void dmc_session(const char *filename)
         }
         dc_present(&force);
         if(now-display_at>=10000000){
-            if(dc_sent)ESP_LOGI(TAG,"[DMC] updates=%u max_draw=%u us dma=%d",dc_sent,dc_blit_peak,dc_extra?2:1);
+#if CONFIG_TAMANEST_BOARD_LCD154
+            if(dc_sent)ESP_LOGI(TAG,"[DMC] updates=%u max_draw=%u us dma=2 avg_draw=%u us lcd154",
+                               dc_sent,dc_blit_peak,dc_draw_sum/dc_sent);
+#else
+            if(dc_sent)ESP_LOGI(TAG,"[DMC] updates=%u max_draw=%u us dma=%d avg_draw=%u us amoled216",
+                               dc_sent,dc_blit_peak,dc_extra?2:1,dc_draw_sum/dc_sent);
+#endif
             dc_sent=dc_blit_peak=0;display_at=now;
         }
         bool changed=battery_update();
@@ -1162,7 +1345,7 @@ static void dmc_session(const char *filename)
                 if (quit_hold) ESP_LOGI(TAG, "[DMC] C tap + hold: save and quit");
                 save_daily_backup(filename, save);
                 if (dmc_save(d, save) != DMC_OK) show_error("SAVE FAILED", "CHECK SD CARD");
-                else dc_saved(d,filename);
+                else { db_checkpoint(d); dc_saved(d,filename); }
                 quit = true;
                 pm_hold(s_pm_ui,false);
                 s_vlcd_direct=false;
@@ -1178,7 +1361,7 @@ static void dmc_session(const char *filename)
             } else {
                 save_daily_backup(filename, save);     /* (2026-12-22) first save of the day: the old one becomes a backup */
                 if (dmc_save(d, save) != DMC_OK) ESP_LOGW(TAG, "[DMC] autosave failed, retry in 60 s");
-                else pet_write(filename);              /* (the pet's picture + walking frames, as the other games) */
+                else { db_checkpoint(d); pet_write(filename); } /* the pet's picture + walking frames */
             }
             dc_wait_until=0;
             /* (every 60 s; hourly while the toy's screen is off, as the other games) */
@@ -1193,6 +1376,7 @@ static void dmc_session(const char *filename)
             const bool slow = s_pet_asleep && !s_keys && now - last_key_t > 1000000;
             key_irq(slow);
             if (slow) { if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000))) last_key_t = esp_timer_get_time(); }
+            else if (!s_lcd_off_shown) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
             else vTaskDelay(pdMS_TO_TICKS(5));
         }
     }

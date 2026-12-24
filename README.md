@@ -1,4 +1,8 @@
-# <img src="docs/logo.png" width="44" height="44" align="absmiddle" alt="TamaNest logo"> TamaNest
+# <img src="docs/logo.png" width="44" height="44" align="absmiddle" alt="TamaNest logo"> TamaNest R15
+
+**[Download R15 for AMOLED 2.16″ or LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15)** · [Install over USB](#installing) · [Build on Windows](#build-on-windows) · [Release notes](docs/RELEASE_NOTES.md)
+
+This fork builds on [WavieGotchi 1.16.2](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). The version shown in Settings remains **1.16.2**.
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
@@ -49,8 +53,15 @@ their radios (no Wi-Fi network needed).
 Each game ROM is a `.bin` in `roms/` like the other games. The toy's own internal ROM (BIOS) is needed too, in a `bios/`
 folder on the card: `bios/internal_rom_221017A.bin` for the Digimon Color and `bios/internal_rom_231024A.bin` for the
 Pendulum Color (TamaNest says CHECK BIOS FOLDER if it is missing). Dumps of played cartridges (with their own saved pet)
-and English-patched ROMs work too: patched ones are listed with EN (name the file with "patch" or "english"), and the
-fan-made Ver.6 is listed as DMC VER.6.
+and English-patched ROMs work too. A filename containing "patch" or "english" adds the EN label.
+
+R15 on both boards recognizes Pendulum Color 8 (Celestial Walker) and 9 (Astral Sentinel)
+by cartridge data. Either can use any .bin filename. PenC 6 is Saiyu Warriors.
+The numbered Digimon Color releases run from 1 through 5. A legacy Ver.1 mod retains its own save ID.
+
+Digimon Bank moves only the backup partner. Withdrawals and swaps require the originating edition.
+Each player has a separate Digidex. The first successful Bank write upgrades an R04–R06 book
+to include both new editions. Keep a copy of the old saves directory if you plan to go back to R06.
 
 ### Classic toys (CLASSIC TMGC, CLASSIC DIGIMON and CLASSIC OTHER)
 
@@ -98,17 +109,25 @@ PICTURE > PALETTE gives the LCD other colours (22 sets, or your own).
 
 ## Installing
 
-1. Open the TamaNest installer page, https://waviegotchi.github.io/TamaNest, in **Chrome or Edge** on a computer, or in
-   **Chrome on an Android phone or tablet** (connected with a USB-C cable or adapter).
-2. Connect your device with a USB-C data cable and press **INSTALL / UPDATE** under your board. The installer
-   checks the device first and warns you if you picked the other board's version.
-3. First install: select the erase.
+1. Back up your microSD saves, including the Digimon Bank, before switching editions.
+2. Download the full image for your exact display from [the R15 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15).
+3. Connect the board with a USB data cable. In ESPConnect select the matching file and flash at **`0x0`**.
 
-Later updates: do NOT select erase — settings, saves, and your ROMs will not be erased.
+| Waveshare display | Full USB image | Update an existing compatible R15 project |
+| --- | --- | --- |
+| AMOLED 2.16″ | `TamaNest_AMOLED216.bin` | `FAST_UPDATE.cmd` |
+| LCD 1.54″ | `TamaNest_LCD154.bin` | `FAST_UPDATE_LCD.cmd` |
 
-Coming from a version before 1.4.0? Reinstall once from the installer page (without erase). 1.4.0 divides the
-device's memory differently to make room for future updates; TamaNest reminds you after each update until
-it is done.
+The full images include the bootloader, partition table and initial OTA data. Flashing one resets the active slot and may reset settings. Keep these files out of the microSD update folder. The Wavie online updater and web installer distribute upstream firmware.
+
+## Build on Windows
+
+1. Extract the R15 source ZIP into its own folder. Install Python 3.10 or newer and Git.
+2. Run `00_PREPARAR.cmd` once to set up ESP-IDF 6.1.
+3. Run `01_BUILD_INCREMENTAL.cmd` to generate both full images under `build/ESPConnect/`. This step leaves the board untouched.
+4. For an application-only update on a compatible installation, close the serial monitor, connect just one board and run the matching fast update script above.
+
+The incremental ZIP is for an existing **R14** project only. Extract it over the project root, then build or run the board-specific update script. For any other edition start with the full R15 source.
 
 ## The LCD 1.54
 
@@ -238,18 +257,16 @@ top to bottom).
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download and delete files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
 | **Battery friendly** | The device sleeps while the ROM sleeps (about 0.7 % per hour for the colour toys on the AMOLED 2.16; the On and Meets sleep too, in short naps between bursts of game time); the TamaNest menus sleep after 1 minute of inactivity. |
-| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen (AMOLED 2.16) or with the buttons, set it up from your phone with SET UP BY PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
+| **Updates** | Use the R15 [USB instructions](#installing) to stay on this fork. The online update follows the upstream channel. |
+
 | **Safe updates** | Updates must be signed by TamaNest, so a changed or unofficial file is refused. A new version that fails to start falls back to the previous one automatically. |
 
 ## If something goes wrong
 
-TamaNest cannot permanently damage your device: the ESP32-S3's built-in installer mode is always available.
-
 - **Frozen?** AMOLED 2.16: hold the middle key (PWR) for a few seconds to switch off, then press/hold it to switch on.
   LCD 1.54: hold the middle key for 5 seconds and let go; if nothing happens, unplug the USB cable and the battery for
   a moment, then switch on with the middle key.
-- **Will not start / reinstall:** hold the **BOOT key** (left key when the buttons are on top) while plugging the device into a computer (or Android
-  phone/tablet), open the installer page in Chrome (or Edge) and press INSTALL. Reinstalling does not touch the SD card (settings, saves, ROMs).
+- **Reinstalling R15** — Hold the **BOOT key** (left key when the buttons are on top) while connecting to your computer. Follow the [USB instructions](#installing).
 - **A game crashed:** TamaNest does not save a ROM that stopped working; your last good save is kept (and the copy
   from before each session is in `saves/` as `.sav.prev`). Older copies, one per day for the last 7 days, are in
   `saves/backups/`: copy one into `saves/` and rename it to `<game>.sav` to go back to it. If a game misbehaves,

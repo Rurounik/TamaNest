@@ -12,9 +12,9 @@ typedef enum {
     DMC_OK, DMC_NOMEM, DMC_BIOS, DMC_IMAGE, DMC_IO, DMC_BAD_SAVE, DMC_CORE
 } DmcResult;
 enum { DMC_WIDTH=96, DMC_HEIGHT=96, DMC_PITCH=128, DMC_LCD_TOP=18 };
-/* TamaNest 2026-12-22: the fan-made Ver.6 starts like Ver.1; the launcher passes this fingerprint for it
- * (its 64 KiB block 0x1a hashes to DMC_V6_BLOCK1A). */
-enum { DMC_FP_V1 = 0xc0f1c9a2u, DMC_FP_V6 = 0xd6c00006u, DMC_V6_BLOCK1A = 0xbfbd2e71u };
+/* TamaNest 2026-12-22: the legacy Ver.1 mod starts like Ver.1; the launcher passes this fingerprint for it
+ * (its 64 KiB block 0x1a hashes to DMC_MOD_BLOCK1A). */
+enum { DMC_FP_V1 = 0xc0f1c9a2u, DMC_FP_MOD = 0xd6c00006u, DMC_MOD_BLOCK1A = 0xbfbd2e71u };
 /* FNV-1a of the first 64 KiB provided by the launcher's ROM index. */
 const char *dmc_title(uint32_t fingerprint);
 /* True for the Pendulum Color cartridges using mask ROM 231024A. */
