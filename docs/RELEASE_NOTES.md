@@ -1,4 +1,6 @@
-# R15 · AMOLED 2.16″ and LCD 1.54″
+# Rurounik R15 · AMOLED 2.16″ and LCD 1.54″
+
+Modified from [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest). [Source for Rurounik R15](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15).
 
 [Release downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15) · [Installation](../README.md#installing)
 

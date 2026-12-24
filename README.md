@@ -1,8 +1,8 @@
-# <img src="docs/logo.png" width="44" height="44" align="absmiddle" alt="TamaNest logo"> TamaNest R15
+# Rurounik R15
 
 **[Download R15 for AMOLED 2.16″ or LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15)** · [Install over USB](#installing) · [Build on Windows](#build-on-windows) · [Release notes](docs/RELEASE_NOTES.md)
 
-This fork builds on [WavieGotchi 1.16.2](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). The version shown in Settings remains **1.16.2**.
+Rurounik R15 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). Settings shows the upstream version **1.16.2**. [Source for this edition](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15).
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
