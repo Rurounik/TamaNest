@@ -1,18 +1,20 @@
-name: Build and publish TamaNest R15
+name: Build and publish Rurounik R15
 on:
   push:
     branches: [main]
     paths: [.github/workflows/publish-r15.yml]
 permissions:
   contents: write
-concurrency: tamanest-r15-release
+concurrency:
+  group: tamanest-r15-release
+  cancel-in-progress: true
 jobs:
   release:
     if: github.repository == 'Rurounik/TamaNest'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      REV: 4a86b7715c66bfb7e16550d79a1478172ad81f85
+      REV: b766715e75e1a08ca2cde9ed8d763f9ee5f816ec
       TAG: wavie-1.16.2-r15
       GH_REPO: Rurounik/TamaNest
     steps:
@@ -23,14 +25,16 @@ jobs:
           git init -q src
           git -C src fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/release-r15
           test "$(git -C src rev-parse FETCH_HEAD)" = "$REV"
-          test "$(git -C src rev-parse "$REV^{tree}")" = c4d81448dc458e1ee3a0bdfa4a9d540d255e279d
+          test "$(git -C src rev-parse "$REV^{tree}")" = 94b84fb5fa4ee386e68ec1458adb9115a73e8bc1
           mkdir work dist
           git -C src archive --format=tar "$REV" | tar -xf - -C work
           git -C src archive --format=zip "$REV" > dist/TamaNest_R15_Source.zip
-          git -C src archive --format=zip "$REV" -- main/dmc_damage.h main/dmc_lcd154.inc main/dmc_session.inc > dist/TamaNest_R14_to_R15.zip
+          git -C src archive --format=zip "$REV" -- main/dmc_damage.h main/dmc_lcd154.inc main/dmc_session.inc main/main.c main/about_qr.h README.md docs/RELEASE_NOTES.md > dist/TamaNest_R14_to_R15.zip
           unzip -tq dist/TamaNest_R15_Source.zip
           unzip -tq dist/TamaNest_R14_to_R15.zip
           test "$(find work -type f | wc -l)" = 372
+          grep -q "RUROUNIK R15" work/main/main.c
+          grep -q "github.com/Rurounik/TamaNest/tree/release-r15" work/main/about_qr.h
       - name: Build both full images with ESP-IDF 6.1
         shell: bash
         run: |
@@ -59,6 +63,7 @@ jobs:
               table = target.table.read_bytes()
               tn.check_table(table)
               version = check_image(app, project=target.project)
+              assert b'RUROUNIK R15' in app
               assert version == '1.16.2', version
               assert image[0] == 0xe9 and len(image) == 0x612000
               assert image[0x8000:0x8000+len(table)] == table
@@ -81,9 +86,9 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/git/ref/heads/release-r15" --jq .object.sha)" = "$REV"
           cat > notes.md <<'NOTES'
-          ## TamaNest R15 · Digimon Bank and Digidex
+          ## Rurounik R15 · Digimon Bank and Digidex
 
-          Based on Wavie 1.16.2 for **Waveshare ESP32-S3 AMOLED 2.16″** and **LCD 1.54″**. Settings still shows 1.16.2. R26 PIX13 and R45 remain available as separate editions.
+          An independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest) for **Waveshare ESP32-S3 AMOLED 2.16″** and **LCD 1.54″**. Look for **Rurounik R15** on the home screen and **R15 / 1.16.2** in Settings. R26 PIX13 and R45 remain available as separate editions.
 
           | Display | Full ESPConnect firmware | Windows app-only update |
           | --- | --- | --- |
@@ -107,7 +112,7 @@ jobs:
           Both images passed the ESP32-S3 build, partition and image checks in CI. Physical wake behaviour and battery life still need device testing.
           NOTES
           gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R15_Source.zip dist/TamaNest_R14_to_R15.zip dist/SHA256SUMS \
-            --title "TamaNest R15 · Digimon Bank · AMOLED 2.16″ + LCD 1.54″" --notes-file notes.md --target "$REV" --latest
+            --title "Rurounik R15 · Digimon Bank · AMOLED 2.16″ + LCD 1.54″" --notes-file notes.md --target "$REV" --latest
           gh release download "$TAG" --dir verified
           cmp dist/SHA256SUMS verified/SHA256SUMS
           (cd verified && sha256sum --check SHA256SUMS)
