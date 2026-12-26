@@ -32,7 +32,9 @@ enum { CLS_TAMA = 0, CLS_TAMA_ALT = 1, CLS_DIGI = 2,   /* LCD wiring: icon segme
        CLS_DEVIL = 11,
        /* (2026-12-22) Pocket Pikachu (1998): Rurounik's M37520 core (classic/pikachu_m37520.h, after BrickEmuPy's
         * M37520 model, CC0); 36x30 dots, five digits and three indicators; 4 MHz; steps from the motion sensor */
-       CLS_PIKA = 12 };
+       CLS_PIKA = 12,
+       /* Pocket Pikachu Color, 40x31 four-color LCD plus segment row */
+       CLS_PIKA2 = 13 };
 /* where the game keeps its clock in RAM (nibbles; found on the Mac 2026-12-07, scratchpad clk/):
  * CLK_24 at 0x010: sec ones, tens, min ones, tens, hour 0..23 as low nibble + high bit (P1, P1J, P2, Angel, Morino)
  * CLK_12 at 0x01a: sec ones, tens, min ones, tens, hour 1..12, PM flag (Genjintchi, Mothra, Digimon V1-V4)
@@ -52,7 +54,7 @@ enum { CLS_CLK_NONE = 0, CLS_CLK_24, CLS_CLK_12, CLS_CLK_UMI, CLS_CLK_OTCH, CLS_
 /* a motion input: CLS_MOT_OTCH = Tamaotch's shake switch on K03, read by a sampling loop that wants short pulses
  * (see cls_shake) */
 enum { CLS_MOT_NONE = 0, CLS_MOT_OTCH, CLS_MOT_DTECT, CLS_MOT_CASE, CLS_MOT_DPOW,
-       CLS_MOT_STEP };   /* CLS_MOT_STEP: steps only (pedometer, cls_dt_step), no touch */   /* CLS_MOT_DTECT: D-Tector's step counter, light sensor and
+       CLS_MOT_STEP };   /* CLS_MOT_STEP: pedometer via cls_dt_step, D-pad handled separately */   /* CLS_MOT_DTECT: D-Tector's step counter, light sensor and
                                                          * trigger (cls_extra) */
 
 typedef struct {
@@ -133,8 +135,25 @@ void cls_dp_touch(uint8_t bits);
  * game square's size in picture pixels (main.c's size tables: the 96x64 screen is placed at ((n-96)/2, (n-64)/2) so it
  * scales by a whole number) */
 enum { CLS_PM_UP = 8, CLS_PM_DOWN = 16, CLS_PM_LEFT = 32, CLS_PM_RIGHT = 64, CLS_PM_SELECT = 128 };   /* (SELECT: Pocket Pikachu) */
+static inline bool cls_pocket_kind(unsigned kind) { return kind == CLS_PIKA || kind == CLS_PIKA2; }
+static inline bool cls_pm_pad(unsigned kind) { return kind == CLS_PMINI || cls_pocket_kind(kind); }
+/* touch_panel has already rotated and scaled these coordinates. A single
+ * nearest edge wins, including at corners. No SELECT on a drag across center. */
+static inline uint8_t cls_pm_point(int x, int y, int side, bool select, bool *from_edge)
+{
+    if (x < 0 || x >= side || y < 0 || y >= side) { *from_edge = false; return 0; }
+    int d = x;
+    uint8_t key = CLS_PM_LEFT;
+    if (side - 1 - x < d) { d = side - 1 - x; key = CLS_PM_RIGHT; }
+    if (y < d) { d = y; key = CLS_PM_UP; }
+    if (side - 1 - y < d) { d = side - 1 - y; key = CLS_PM_DOWN; }
+    if (d >= side / 3) return select && !*from_edge ? CLS_PM_SELECT : 0;
+    *from_edge = true;
+    return key;
+}
 void cls_pm_bios(const uint8_t *bios);
 void cls_pm_touch(uint8_t bits);
+bool cls_pm_pressed(void);
 void cls_pm_layout(int n);
 bool cls_is_pmini(void);
 void cls_dp_card(uint32_t us, uint32_t window);
@@ -152,6 +171,12 @@ int cls_bump(int *event);                               /* 0 / 1 game waits for 
 /* the LCD as a 128x128 RGB565 picture (dot matrix + icons); true when it changed since the last call */
 bool cls_picture(uint16_t *pic128);
 void cls_force_picture(void);
+/* The old OFF / ON preferences are 0 / 1. Only the game matrix changes. */
+enum { CLS_PK_OFF, CLS_PK_LCD, CLS_PK_VIVID, CLS_PK_MODES };
+int cls_pocket_mode(void);
+void cls_set_pocket_mode(int mode);
+typedef struct { uint16_t dot[4], grid[4]; } ClsPocketPaint;
+void cls_pocket_sample(ClsPocketPaint *paint, bool colour, int mode);
 /* PALETTE (2026-12-08): the LCD's colours - paper, light, mid, dark (RGB565); NULL = TamaNest's original colours.
  * 1-bit toys use paper and dark; Tama-Go / Friends all four. cls_ink / cls_paper: the colours in use. */
 void cls_set_palette(const uint16_t *p4);

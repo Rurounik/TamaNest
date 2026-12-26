@@ -18,6 +18,7 @@ static void ez_forget(void);
 #include "classic/friends_link.h"   /* (Friends: the local link, after Rurounik's Friends V8) */
 #include "classic/dpower/dpower_port.h"   /* (D-Power: Rurounik's core, C++) */
 #include "classic/pikachu_m37520.h"       /* (Pocket Pikachu: Rurounik's M37520 core) */
+#include "classic/pikachu2.h"
 #include "classic/dpower/dpower_input.h"
 #include "classic/pokemini/pmmini_core.h"   /* (Pokemon mini: PokeMini by JustBurn through Rurounik's wrapper) */
 /* (from classic/t7/t7.h; not included whole: its FLAG_* names would clash) */
@@ -90,6 +91,7 @@ static const ClsInfo KNOWN[] = {
     { "POKEMON BREEDER", "2001", 0xc0460385u, 524288, 4000000, CLS_PMINI,   false, 150, 190, 230, CLS_CLK_NONE, CLS_ICO_TAMA, 0, 0 },
     /* (2026-12-22) Pocket Pikachu (1998, beta): Rurounik's M37520 core; a pedometer (steps from the motion sensor) */
     { "POCKET PIKACHU", "1998", PP_ROM_CRC, PP_ROM_SIZE, PP_HZ, CLS_PIKA, false, 246, 214, 96, CLS_CLK_NONE, CLS_ICO_TAMA, CLS_MOT_STEP, 0 },
+    { "POCKET PIKACHU 2", "1999", PK2_ROM_CRC, PK2_ROM_SIZE, PK2_HZ, CLS_PIKA2, false, 171, 190, 216, CLS_CLK_NONE, CLS_ICO_TAMA, CLS_MOT_STEP, 0 },
 };
 #define NKNOWN ((int)(sizeof KNOWN / sizeof KNOWN[0]))
 int cls_known_count(void) { return NKNOWN; }
@@ -265,6 +267,8 @@ static uint8_t *s_dsnap;
 /* Pocket Pikachu (CLS_PIKA): s_pk = the core (state inside), s_pksnap = its save copy */
 static pp_core *s_pk;
 static pp_state *s_pksnap;
+static pk2_core *s_pk2;
+static pk2_state *s_pk2snap;
 static uint8_t s_pkpix[36 * 30], s_pkdig[8]; static uint16_t s_pk_keys;   /* (keys | step << 8) */
 static uint64_t s_pk_step_end, s_pk_step_next;    /* (master cycles x 512, like the core's clock) */
 static uint8_t s_dpix[512];
@@ -275,7 +279,8 @@ static bool s_pm, s_pm_bad, s_pm_new;
 static uint8_t *s_pmsnap, *s_pmfr, *s_pmwk;
 static const uint8_t *s_pm_bios;
 static uint64_t s_pm_frames;
-static uint8_t s_pm_touch, s_pm_keys;
+static volatile uint8_t s_pm_touch;             /* game loop -> emulator task */
+static uint8_t s_pm_keys;
 static uint8_t s_pk_user, s_pk_lat; static uint32_t s_pk_lat_r[8];   /* (Pocket Pikachu: presses held until read) */
 static int s_pm_n = 96;
 /* GPL191X toys (CLS_MINI, CLS_DTECT): the core keeps its state itself (mini191x.c, ~1 KB); s_g = one is open */
@@ -426,6 +431,16 @@ bool cls_open(const ClsInfo *ci, const uint8_t *rom)
         cls_rebase();
         return true;
     }
+    if (ci->kind == CLS_PIKA2) {
+        if (!rom || ci->size != PK2_ROM_SIZE || ci->crc != PK2_ROM_CRC) return false;
+        s_pk2 = CLS_ALLOC_FAST(sizeof *s_pk2);
+        if (!s_pk2) s_pk2 = CLS_ALLOC_BIG(sizeof *s_pk2);
+        s_pk2snap = CLS_ALLOC_BIG(sizeof *s_pk2snap);
+        if (!s_pk2 || !s_pk2snap) { cls_close(); return false; }
+        s_ci = ci; s_rom = rom;
+        cls_reset();
+        return true;
+    }
     if (ci->kind == CLS_PIKA) {
         s_pk = CLS_ALLOC_FAST(sizeof *s_pk);
         s_pksnap = CLS_ALLOC_BIG(sizeof *s_pksnap);
@@ -470,6 +485,7 @@ void cls_close(void)
     CLS_FREE(s_gsnap); s_gsnap = NULL; s_g = false;
     if (s_dp) dp_release();
     CLS_FREE(s_dsnap); s_dsnap = NULL; s_dp = false;
+    CLS_FREE(s_pk2); s_pk2 = NULL; CLS_FREE(s_pk2snap); s_pk2snap = NULL;
     CLS_FREE(s_pk); s_pk = NULL; CLS_FREE(s_pksnap); s_pksnap = NULL;
     if (s_dv) devil_close(s_dv);
     s_dv = NULL; CLS_FREE(s_dvsnap); s_dvsnap = NULL;
@@ -581,9 +597,9 @@ static void cls_rebase(void)
     if (s_dv) s_dvbase = devil_cycles(s_dv);
     if (s_dm && s_dm->active) cl_dm_end(s_dm, s_c, false);
     s_dm_req = 0;
-    s_base = s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
+    s_base = s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
     s_pk_step_end = s_pk_step_next = 0; s_pk_keys = 0xFFFF; s_pm_touch = 0; s_pk_user = s_pk_lat = 0;
-    s_hz = s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
+    s_hz = s_pk2 ? pk2_tone(&s_pk2->s) : s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
     s_pm_frames = 0; s_pm_keys = 0xff;
     dp_reset_inputs();
     s_force = true; s_sh_left = 0; s_keys_prev = 0; s_ct_req = 0; s_ct_until = 0; s_gkeys = 0; cls_clock_follow_reset(); dt_reset_inputs();
@@ -595,6 +611,7 @@ static void hb_lcd_on(void) { if (s_c && cls_is_homebrew(s_ci)) s_c->s.io[0x71] 
 void cls_reset(void)
 {
     ez_forget();
+    if (s_pk2) { pk2_init(s_pk2, s_rom); cls_rebase(); return; }
     if (s_pk) { pp_init(s_pk, s_rom); pp_input(s_pk, 0, false); cls_rebase(); return; }
     if (s_v3) { s_vc->reset(); cls_rebase(); return; }   /* (its EEPROM stays, like the real toy's) */
     if (s_t7) {                                       /* restart with the EEPROM kept, like the real toy's */
@@ -704,7 +721,11 @@ void cls_extra(uint8_t bits) { s_gx = bits & 0x30; }
 static uint8_t s_dt_pend, s_dt_ph, s_dt_wlast, s_dt_prevt;
 static bool s_dt_hi, s_dt_hold, s_dt_glow;
 static uint64_t s_dt_due, s_dt_wend;
-void cls_dt_step(void) { if (s_dt_pend < 32) s_dt_pend++; }
+void cls_dt_step(void)
+{
+    uint8_t *count = s_pk2 ? &s_pk2->s.steps_due : &s_dt_pend;
+    if (*count < 32) (*count)++;
+}
 static void dt_reset_inputs(void) { s_dt_pend = s_dt_ph = s_dt_wlast = s_dt_prevt = 0; s_dt_hi = s_dt_hold = s_dt_glow = false; s_dt_due = s_dt_wend = 0; }
 static uint8_t dt_inputs(uint8_t k)
 {
@@ -910,6 +931,7 @@ static void dp_run_us_keys(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, 
  * the middle key powers the board off in the power chip, so A must not be the middle key.) */
 void cls_pm_bios(const uint8_t *bios) { s_pm_bios = bios; }
 void cls_pm_touch(uint8_t bits) { s_pm_touch = bits & (CLS_PM_UP | CLS_PM_DOWN | CLS_PM_LEFT | CLS_PM_RIGHT | CLS_PM_SELECT); }
+bool cls_pm_pressed(void) { return s_pm_touch != 0; }
 void cls_pm_layout(int n) { if (n >= 96 && n <= 128 && n != s_pm_n) { s_pm_n = n; s_force = true; } }
 bool cls_is_pmini(void) { return s_pm; }
 static void pm_run_us(uint32_t us, uint8_t keys)
@@ -922,6 +944,53 @@ static void pm_run_us(uint32_t us, uint8_t keys)
         if (pmm_core_frame(s_pmwk) < 0) { s_pm_bad = true; break; }
         s_pm_frames++;
         if (memcmp(s_pmwk, s_pmfr, PMM_PIXELS)) { memcpy(s_pmfr, s_pmwk, PMM_PIXELS); s_pm_new = true; }
+    }
+}
+/* A short tap must last through one key scan even on the slower M37520.
+ * A new direction replaces any pending direction. Let the ROM repeat holds. */
+static uint8_t pk_latch_keys(uint8_t u, uint32_t reads)
+{
+    if (u == s_pk_user && !(s_pk_lat & ~u)) return u;
+    const uint8_t nw = u & ~s_pk_user;
+    s_pk_user = u;
+    if (nw & 0xf0) s_pk_lat &= 0x0f;
+    for (unsigned b = 0; b < 8; b++) {
+        const uint8_t m = (uint8_t)(1u << b);
+        if (nw & m) { s_pk_lat |= m; s_pk_lat_r[b] = reads; }
+        else if ((s_pk_lat & m) && !(u & m) && reads != s_pk_lat_r[b]) s_pk_lat &= (uint8_t)~m;
+    }
+    return u | s_pk_lat;
+}
+
+/* Color's port is wired differently from the 1998 unit. The motion sensor
+ * already filters footsteps. Pulse the switch and let the ROM award watts. */
+static void pk2_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
+{
+    pk2_state *s = &s_pk2->s;
+    while (us && !s->fault) {
+        /* Timer 2 is shared with the sound effects. Wait for rearm, even
+         * during a long effect. The sensor already enforces the 220 ms gap. */
+        if (s->steps_due && !s->step_us && (s->io[0xe8] & 1)) {
+            s->steps_due--;
+            s->step_us = 40000;
+        }
+        const uint8_t t = s_pm_touch;
+        const uint8_t u = (keys & 3) | ((keys & 4) << 1) | (t & CLS_PM_SELECT ? 4 : 0)
+                          | (t & CLS_PM_RIGHT ? 16 : 0) | (t & CLS_PM_LEFT ? 32 : 0)
+                          | (t & CLS_PM_UP ? 64 : 0) | (t & CLS_PM_DOWN ? 128 : 0);
+        /* The port stops scanning in standby. Do not carry a tap of B
+         * into the first menu when the player later wakes with A or START. */
+        const uint8_t mask = s->on ? 0xff : 0x09;
+        s_pk_lat &= mask;
+        const uint8_t k = pk_latch_keys(u & mask, s_pk2->key_reads);
+        pk2_input(s_pk2, k, s->step_us != 0);
+        uint32_t n = us > 1000 ? 1000 : us;
+        if (s->step_us && n > s->step_us) n = s->step_us;
+        pk2_run(s_pk2, n);
+        if (s->step_us) s->step_us -= n;
+        s_us += n; us -= n;
+        const unsigned hz = s->fault ? 0 : pk2_tone(s);
+        if (hz != s_hz) { s_hz = hz; if (tone) tone(s_us * 1000u, hz); }
     }
 }
 /* Pocket Pikachu: our A = its A, B = B, C = its START; the touch screen's edges = its D-pad, the middle = SELECT
@@ -937,17 +1006,7 @@ static void pk_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsig
         const uint8_t t = s_pm_touch;
         const uint8_t u = (uint8_t)((keys & 7) | (t & CLS_PM_SELECT ? 8 : 0) | (t & CLS_PM_DOWN ? 16 : 0) | (t & CLS_PM_RIGHT ? 32 : 0)
                                     | (t & CLS_PM_UP ? 64 : 0) | (t & CLS_PM_LEFT ? 128 : 0)), step = clk < s_pk_step_end;
-        /* (2026-12-22, owner: taps on the D-pad often did nothing) the toy reads its buttons only about twice a second
-         * (found on the Mac), so a quick tap between two reads never reached it. Each press now stays down for the
-         * game until it has read the buttons once while it was down; after that the key follows the player's finger.
-         * (On the Mac 20 ms of release between two such presses was enough for the game to count both.) */
-        const uint8_t nw = u & ~s_pk_user; s_pk_user = u;
-        for (int b = 0; b < 8; b++) {
-            const uint8_t m = (uint8_t)(1u << b);
-            if (nw & m) { s_pk_lat |= m; s_pk_lat_r[b] = s_pk->key_reads; }
-            else if ((s_pk_lat & m) && !(u & m) && s_pk->key_reads != s_pk_lat_r[b]) s_pk_lat &= (uint8_t)~m;
-        }
-        const uint8_t k = u | s_pk_lat;
+        const uint8_t k = pk_latch_keys(u, s_pk->key_reads);
         if ((uint16_t)(k | step << 8) != s_pk_keys) {
             s_pk_keys = (uint16_t)(k | step << 8); pp_input(s_pk, k, step);
         }
@@ -961,6 +1020,7 @@ static void pk_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsig
 }
 void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
 {
+    if (s_pk2) { pk2_run_us(us, keys, tone); return; }
     if (s_pk) { if (!s_pk->s.illegal) pk_run_us(us, keys, tone); return; }
     if (s_pm) { pm_run_us(us, keys); return; }
     if (s_dp) { dp_run_us_keys(us, keys, tone); return; }
@@ -1026,7 +1086,7 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
         if (s_c->s.illegal) break;
     }
 }
-uint64_t cls_time_ns(void) { return s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk ? s_us * 1000u : s_c ? ep_profile_ns(s_c->s.ticks - s_base, s_ci->osc3) : 0; }
+uint64_t cls_time_ns(void) { return s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? s_us * 1000u : s_c ? ep_profile_ns(s_c->s.ticks - s_base, s_ci->osc3) : 0; }
 unsigned cls_tone_hz(void) { return s_hz; }
 
 /* ---- The game's own clock (see CLS_CLK_* in classic_game.h) ---- */
@@ -1218,7 +1278,7 @@ bool cls_clock_follow(int board, int *was)
     return true;
 }
 static bool v3_screen_on(void) { int m; s_vc->vram(&m); return m != 0; }
-bool cls_screen_on(void) { return s_pk ? (s_pk->s.io[0x39] & 8) != 0 : s_dv ? true : s_pm ? true : s_dp ? dp_lcd_on() : s_t7 ? true : s_v3 ? v3_screen_on() : s_g ? dt_lcd_on() : s_c && !(s_c->s.io[0x71] & 8); }
+bool cls_screen_on(void) { return s_pk2 ? s_pk2->s.on : s_pk ? (s_pk->s.io[0x39] & 8) != 0 : s_dv ? true : s_pm ? true : s_dp ? dp_lcd_on() : s_t7 ? true : s_v3 ? v3_screen_on() : s_g ? dt_lcd_on() : s_c && !(s_c->s.io[0x71] & 8); }
 
 /* ---- The picture: the toy's LCD drawn on the 128x128 game screen. 32x16 dots at a 4 px pitch (3x3 dot,
  * 1 px gap) in the middle (y 32..95), four icons above and four below (16x16, our own art). Dots and icons
@@ -1552,7 +1612,7 @@ bool cls_has_pet(void)                                /* the menus show a pet pi
 {
     /* Pokemon mini: a picture; D-Power, Yasashii: no walking pet; Pocket Pikachu (2026-12-22, owner): its speech
      * letters ("PIKA") were taken for the pet - off for now */
-    return s_ci && !s_pm && !s_dp && !s_pk && s_ci->kind != CLS_YAS;
+    return s_ci && !s_pm && !s_dp && !s_pk && !s_pk2 && s_ci->kind != CLS_YAS;
 }
 int cls_dots(uint8_t *out, int max, int *w, int *h)
 {
@@ -1629,25 +1689,140 @@ static void pk_icon(uint16_t *pic, int x0, int y0, int k, bool on)
         for (int x = 0; x < 12; x++)
             if (PK_ICON[k][y] & (0x800 >> x)) fill(pic, x0 + x, y0 + y, 1, 1, on ? INK : off);
 }
+static int s_pocket_mode = CLS_PK_LCD;
+int cls_pocket_mode(void) { return s_pocket_mode; }
+void cls_set_pocket_mode(int mode)
+{
+    if ((unsigned)mode >= CLS_PK_MODES) mode = CLS_PK_LCD;
+    if (mode == s_pocket_mode) return;
+    s_pocket_mode = mode;
+    cls_force_picture();  /* also redraw a stationary LCD with no new writes */
+}
+
+/* Four samples in the dot, five in the grid. Balance their RGB565 channels
+ * against the solid colour so the paper no longer washes out a lit cell.
+ * Dark ink has a lighter grid. Full black/white and pure primaries have no
+ * headroom, so use a small contrast step to keep those dots distinct. */
+static void pk_vivid(uint16_t c, uint16_t *dot, uint16_t *grid)
+{
+    const int v[3] = { c >> 11, (c >> 5) & 63, c & 31 };
+    const bool dark = v[0] < 12 && v[1] < 24 && v[2] < 12;
+    int d[3], g[3];
+    for (int i = 0; i < 3; i++) {
+        const int max = i == 1 ? 63 : 31;
+        d[i] = dark ? 0 : v[i] + (v[i] + 1) / 3;
+        if (d[i] > max) d[i] = max;
+        g[i] = (9 * v[i] - 4 * d[i] + 2) / 5;
+    }
+    *dot = (uint16_t)((d[0] << 11) | (d[1] << 5) | d[2]);
+    *grid = (uint16_t)((g[0] << 11) | (g[1] << 5) | g[2]);
+    if (abs(d[0] - g[0]) < 5 && abs(d[1] - g[1]) < 10 && abs(d[2] - g[2]) < 5)
+        *grid = mix565(dark ? 0xffff : 0, c, 1, 5);
+}
+
+static uint16_t pk_safe_ink(uint16_t c)
+{
+    return c == CLS_KEY_BG || c == CLS_KEY_GH || c == CLS_KEY_ION || c == CLS_KEY_IOFF ? c ^ 0x0841 : c;
+}
+
+/* Build the three lit-cell styles once per changed frame, after the game's
+ * contrast adjustment. The global saturation and LCD colours still apply. */
+static void pk_paint(ClsPocketPaint *p, bool colour, int mode, int contrast, bool keyed)
+{
+    const uint16_t bg = colour && !s_pal4 ? RGB565(220, 227, 209) : PAPER;
+    const uint16_t fg = colour && !s_pal4 ? RGB565(31, 33, 36) : INK;
+    p->grid[0] = bg;
+    p->dot[0] = mode == CLS_PK_OFF ? bg : colour ? mix565(fg, bg, 3, 64) : GHOST;
+    const int bias = contrast - 32;
+    for (int j = 1; j <= 3; ++j) {
+        uint16_t c = fg;
+        if (colour && j != 3)
+            c = s_pal4 ? s_pal[j] : j == 1 ? RGB565(255, 215, 30) : RGB565(215, 70, 49);
+        if (bias < 0) c = mix565(bg, c, -bias, 48);
+        if (bias > 0) c = mix565(fg, c, bias, 56);
+        if (mode == CLS_PK_VIVID) pk_vivid(c, &p->dot[j], &p->grid[j]);
+        else {
+            p->dot[j] = c;
+            p->grid[j] = mode == CLS_PK_OFF ? c : bg;
+        }
+        if (keyed) {
+            p->dot[j] = pk_safe_ink(p->dot[j]);
+            p->grid[j] = pk_safe_ink(p->grid[j]);
+        }
+    }
+}
+
+void cls_pocket_sample(ClsPocketPaint *paint, bool colour, int mode)
+{
+    pk_paint(paint, colour, mode, 32, false); /* neutral example, no reads from the running toy */
+}
+
+/* One 2x2 dot on a 3-pixel pitch. LCD PIXEL leaves the skin visible
+ * between dots. VIVID PIXEL shades only the grids of lit cells. */
+static inline void pk_cell(uint16_t *q, unsigned v, const ClsPocketPaint *p)
+{
+    if (!v && s_pocket_mode == CLS_PK_OFF) return;
+    if (!v && !s_keyed && s_sk_bg) {
+        for (int j = 0; j < 2; ++j) for (int i = 0; i < 2; ++i) {
+            uint16_t *a = &q[128*j + i];
+            *a = mix565(INK, *a, 3, 64);
+        }
+        return;
+    }
+    uint16_t *mid = q + 128;
+    q[0] = q[1] = mid[0] = mid[1] = !v && s_keyed ? CLS_KEY_GH : p->dot[v];
+    if (v && s_pocket_mode != CLS_PK_LCD) {
+        uint16_t *bottom = mid + 128;
+        q[2] = mid[2] = bottom[0] = bottom[1] = bottom[2] = p->grid[v];
+    }
+}
 static bool pk_picture(uint16_t *pic)
 {
     uint8_t px[36 * 30], dg[8];
     pp_frame(s_pk, px, dg);
     if (!s_force && !memcmp(px, s_pkpix, sizeof px) && !memcmp(dg, s_pkdig, sizeof dg)) return false;
     s_force = false; memcpy(s_pkpix, px, sizeof px); memcpy(s_pkdig, dg, sizeof dg);
-    const uint16_t off = s_keyed ? CLS_KEY_GH : GHOST;
+    ClsPocketPaint paint;
+    pk_paint(&paint, false, s_pocket_mode, 32, s_keyed);
     for (int i = 0; i < 128 * 128; i++) pic[i] = s_keyed ? CLS_KEY_BG : s_sk_bg ? s_sk_bg[i] : PAPER;
     for (int y = 0; y < 30; y++)
         for (int x = 0; x < 36; x++)
-            fill(pic, 10 + x * 3, 34 + y * 3, 2, 2, px[y * 36 + x] ? INK : off);
+            pk_cell(pic + (34 + y*3)*128 + 10 + x*3, px[y*36 + x] ? 3 : 0, &paint);
     for (int i = 0; i < 5; i++) pk_digit(pic, 60 + i * 13, 8, dg[i]);
     pk_icon(pic, 9, 12, 0, dg[6]);                     /* (clock, gift, coins) */
     pk_icon(pic, 24, 12, 1, dg[7]);
     pk_icon(pic, 39, 12, 2, dg[5]);
     return true;
 }
+/* LCD line 0 is wired to three icons and five groups of seven segments.
+ * The remaining 31 rows are packed MSB first. Use the latched LCD, including
+ * the digit blanks and leading zero suppression chosen by the program. */
+static bool pk2_picture(uint16_t *pic)
+{
+    if (!s_force && !s_pk2->dirty) return false;
+    s_force = false;
+    s_pk2->dirty = 0;
+    const pk2_state *s = &s_pk2->s;
+    ClsPocketPaint paint;
+    pk_paint(&paint, true, s_pocket_mode, s->contrast, s_keyed);
+    for (int i = 0; i < 128 * 128; ++i) pic[i] = s_keyed ? CLS_KEY_BG : s_sk_bg ? s_sk_bg[i] : paint.grid[0];
+    if (!s->on) return true;
+    for (unsigned y = 1; y < 32; ++y)
+        for (unsigned x = 0; x < 40; ++x)
+            pk_cell(pic + (29 + (y-1)*3)*128 + 4 + x*3, pk2_pixel(s, x, y), &paint);
+    static const uint8_t segment[7] = { 0, 5, 6, 4, 3, 2, 1 };
+    for (int i = 0; i < 5; ++i) {
+        uint8_t d = 0;
+        for (int j = 0; j < 7; ++j)
+            if (pk2_pixel(s, 5+i*7+j, 0)) d |= 1u << segment[j];
+        pk_digit(pic, 60 + i*13, 5, d);
+    }
+    for (int i = 0; i < 3; ++i) pk_icon(pic, 6 + 16*i, 9, i, pk2_pixel(s, i, 0) != 0);
+    return true;
+}
 bool cls_picture(uint16_t *pic)
 {
+    if (s_pk2) return pk2_picture(pic);
     if (s_pk) return pk_picture(pic);
     if (s_pm) return pm_picture(pic);
     if (s_t7) return t7_picture(pic);
@@ -1709,6 +1884,11 @@ typedef struct { uint32_t magic, version, rom_crc, size; } ClsHdr;
 #define CLS_MAGIC 0x31434E54u   /* "TNC1" */
 bool cls_snapshot(void)
 {
+    if (s_pk2) {
+        if (!s_pk2snap || !pk2_valid(&s_pk2->s)) return false;
+        *s_pk2snap = s_pk2->s;
+        return true;
+    }
     if (s_pk) { if (!s_pksnap || s_pk->s.illegal) return false; *s_pksnap = s_pk->s; return true; }
     if (s_g) { if (!s_gsnap) return false; mini_save(s_gsnap); return true; }
     if (s_dp) { if (!s_dsnap) return false; dp_save(s_dsnap); return true; }
@@ -1739,8 +1919,8 @@ bool cls_write_snapshot(const char *path)
     if (!s_ci) return false;
     const bool g = gpl(s_ci), v = v3kind(s_ci), t = s_ci->kind == CLS_T7, d = s_ci->kind == CLS_DPOW, m = s_ci->kind == CLS_PMINI,
                dv = s_ci->kind == CLS_DEVIL;
-    const void *data = s_pk ? (const void *)s_pksnap : dv ? (const void *)s_dvsnap : m ? (const void *)s_pmsnap : d ? (const void *)s_dsnap : t ? (const void *)s_tsnap : v ? (const void *)s_vsnap : g ? (const void *)s_gsnap : (const void *)s_snap;
-    const uint32_t size = s_pk ? (uint32_t)sizeof(pp_state) : dv ? DEVIL_SAVE_BYTES : m ? PMM_STATE_SIZE : d ? dp_state_size() : t ? T7_SAVE_SIZE : v ? s_vc->state_size() : g ? mini_state_size() : (uint32_t)sizeof(ep_state);
+    const void *data = s_pk2 ? (const void *)s_pk2snap : s_pk ? (const void *)s_pksnap : dv ? (const void *)s_dvsnap : m ? (const void *)s_pmsnap : d ? (const void *)s_dsnap : t ? (const void *)s_tsnap : v ? (const void *)s_vsnap : g ? (const void *)s_gsnap : (const void *)s_snap;
+    const uint32_t size = s_pk2 ? (uint32_t)sizeof *s_pk2snap : s_pk ? (uint32_t)sizeof(pp_state) : dv ? DEVIL_SAVE_BYTES : m ? PMM_STATE_SIZE : d ? dp_state_size() : t ? T7_SAVE_SIZE : v ? s_vc->state_size() : g ? mini_state_size() : (uint32_t)sizeof(ep_state);
     if (!data) return false;
     char tmp[200];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -1756,17 +1936,28 @@ bool cls_write_snapshot(const char *path)
 }
 static bool pk_load_file(const char *path)
 {
-    if (!s_pk || !s_pksnap) return false;
+    void *data = s_pk2 ? (void *)s_pk2snap : (void *)s_pksnap;
+    const uint32_t size = s_pk2 ? sizeof *s_pk2snap : sizeof *s_pksnap;
+    if (!data) return false;
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     ClsHdr h; uint32_t crc = 0;
     bool ok = fread(&h, sizeof h, 1, f) == 1 && h.magic == CLS_MAGIC && h.version == 1 && h.rom_crc == s_ci->crc
-              && h.size == sizeof(pp_state) && fread(s_pksnap, sizeof *s_pksnap, 1, f) == 1 && fread(&crc, 4, 1, f) == 1
-              && crc == cls_crc32(s_pksnap, sizeof *s_pksnap);
+              && h.size == size && fread(data, size, 1, f) == 1 && fread(&crc, 4, 1, f) == 1
+              && crc == cls_crc32(data, size);
     fclose(f);
-    if (!ok || !pp_state_valid(s_pksnap)) return false;
-    s_pk->s = *s_pksnap;
-    pp_input(s_pk, 0, false);
+    if (!ok) return false;
+    if (s_pk2) {
+        if (!pk2_valid(s_pk2snap)) return false;
+        pk2_init(s_pk2, s_rom);
+        s_pk2->s = *s_pk2snap;
+        s_pk2->step = s_pk2->s.step_us != 0;
+        pk2_step_pin(s_pk2);
+    } else {
+        if (!pp_state_valid(s_pksnap)) return false;
+        s_pk->s = *s_pksnap;
+        pp_input(s_pk, 0, false);
+    }
     cls_rebase();
     return true;
 }
@@ -1879,7 +2070,7 @@ bool cls_load(const char *path)
     if (s_v3) return v3_load(path);
     if (s_g) return gpl_load(path);
     if (s_dp) return dp_load_file(path);
-    if (s_pk) return pk_load_file(path);
+    if (s_pk || s_pk2) return pk_load_file(path);
     if (s_dv) return dv_load_file(path);
     if (s_pm) return pm_load_file(path);
     if (!s_c || !s_snap) return false;

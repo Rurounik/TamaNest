@@ -1,0 +1,57 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "dmc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Digivice Digivice;
+enum { DV_SIDE=128, DV_BYTES=0x2000000, DV_FIFO=25 };
+typedef enum { DV_UNKNOWN, DV_D3, DV_ARK, DV_25 } DvModel;
+enum { DV_OK=1, DV_BACK=2, DV_POWER=4, DV_PREV=8, DV_NEXT=16, DV_SLASH=32 };
+enum { DV_MORE, DV_WAIT, DV_FRAME, DV_OFF, DV_ERROR };
+#define DV_HEADER 0x532d5047u
+#define DV_SAVE ".dv.sav"
+
+DvModel dv_model(uint32_t fp);
+const char *dv_title(DvModel model, uint32_t edition);
+uint32_t dv_edition(FILE *rom, DvModel model);
+uint16_t dv_pins(DvModel model, unsigned input);
+Digivice *dv_open(const char *file, uint32_t fingerprint, const char **why);
+void dv_close(Digivice *d);
+bool dv_save(Digivice *d, const char *path);
+bool dv_load(Digivice *d, const char *path);
+int dv_run(Digivice *d, unsigned elapsed_us, unsigned keys, unsigned budget);
+// Called only by the guest worker. Reading completes the timed TX turn.
+DmcPins dv_link_pins(Digivice *d,bool attached);
+bool dv_contact_read(Digivice *d,uint8_t service,uint8_t bytes[DMC_PACKET]);
+bool dv_contact_write(Digivice *d,uint8_t service,const uint8_t bytes[DMC_PACKET]);
+// At DV_FRAME, raise the cartridge's active accelerometer interrupt.
+// The core copies the whole batch. False if the guest masked the input.
+bool dv_motion_live(Digivice *d, const int16_t xyz[DV_FIFO][3]);
+// Only after a native DV_OFF. The ROM consumes 25 readings at 50 Hz.
+int dv_motion(Digivice *d, const int16_t xyz[DV_FIFO][3]);
+// Presentation only. Change shape before starting or with the worker parked.
+bool dv_has_mask(const Digivice *d);
+void dv_square(Digivice *d,bool enabled);
+// Per-row bounds for the most recent render. Valid until the next
+// render. Compare the full image if the previous frame was not consumed.
+typedef struct { uint8_t left[DV_SIDE],right[DV_SIDE]; } DvBounds;
+const DvBounds *dv_bounds(const Digivice *d);
+const uint16_t *dv_display(const Digivice *d);
+// Realtime worker only. Keep due_us minus the result for the next slice.
+unsigned dv_slice_us(const Digivice *d,unsigned due_us);
+bool dv_audio(Digivice *d,unsigned samples,void (*emit)(int16_t));
+typedef struct { unsigned cache_kib,page_reads,hits,misses,voice,music,io_ms,io_peak_us,dma_kib,stream_gap[2]; } DvStats;
+DvStats dv_stats(const Digivice *d);
+// Wall time of the last native composition, including any tile reads.
+// Excludes guest execution, panel transfer and display-only tweening.
+uint32_t dv_last_render_us(const Digivice *d);
+uint32_t dv_pc(const Digivice *d);
+const char *dv_stop_reason(const Digivice *d);
+#ifdef __cplusplus
+}
+#endif

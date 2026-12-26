@@ -22,6 +22,8 @@ static inline __attribute__((always_inline)) uint8_t *f_ramp(Emu *e, uint32_t a,
     if (o <= IVRAM_MAX - n) return e->ivram + o;
     o = a - 0x84000u;
     if (o <= DSTRAM_MAX - n) return e->dstram + o;
+    if (a-0x100000u <= TC_PS_SRAM-n && e->dev.ps_unit && tc_ps_state)
+        return tc_ps_state->ram+(a-0x100000u);
     return 0;
 }
 #ifdef TC_JIT

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TamaNest AMOLED 2.16, Digimon Color and Pendulum Color adapter. 2026-12-21
 #include "dmc.h"
+#include "digi_contact.h"
 #include "dmc_bank.h"
 #include "gpce4.h"
 #include <algorithm>
@@ -269,38 +270,14 @@ DmcPins dmc_pins(const Dmc *d) {
 }
 // The guest still constructs all records, checks the opcode and checksum,
 // and computes the outcome. Reject malformed frames before writing any RAM.
-static bool contact_valid(const uint16_t *words,uint8_t service) {
-    unsigned first, magic;
-    switch(service){
-        case DMC_PORT_COLOR:  magic=0x4c43; first=0; break;
-        case DMC_PORT_PEN:    magic=0x4470; first=0x10; break;
-        case DMC_PORT_JOGRES: magic=0x4470; first=0x14; break;
-        case DMC_PORT_XROS:   magic=0x5758; first=0x20; break;
-        default: return false;
-    }
-    if(words[0]!=0x4744 || words[1]!=magic) return false;
-    // Some pairs stop after 14/15, others require 16/17 as well.
-    // Keep the native failure/cancel records available to the guest.
-    if(unsigned(words[2])-first>=4 && words[2]!=0xf0 && words[2]!=0xf1) return false;
-    unsigned sum=0;
-    for(unsigned i=0;i<7;i++) sum+=words[i];
-    return uint16_t(sum)==words[7];
-}
 bool dmc_contact_read(const Dmc *d,uint8_t service,uint8_t *bytes) {
-    const auto *words=d->g.ram+contact_base(d)+20;
-    if(!contact_valid(words,service)) return false;
-    for(unsigned i=0;i<8;i++){
-        bytes[2*i]=uint8_t(words[i]);
-        bytes[2*i+1]=uint8_t(words[i]>>8);
-    }
-    return true;
+    return digi_contact::encode(d->g.ram+contact_base(d)+20,service,bytes);
 }
 bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
     const auto pins=dmc_pins(d);
     if(!pins.ready || !service || pins.service!=service) return false;
     uint16_t words[8];
-    for(unsigned i=0;i<8;i++) words[i]=bytes[2*i] | (uint16_t(bytes[2*i+1])<<8);
-    if(!contact_valid(words,service)) return false;
+    if(!digi_contact::decode(bytes,service,words)) return false;
     auto *rx=d->g.ram+contact_base(d);
     std::memcpy(rx+2,words,sizeof words);
     rx[0]=6; // receiver has completed a full record, not the battle result

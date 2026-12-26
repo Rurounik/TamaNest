@@ -46,7 +46,8 @@ enum { DMC_SHAKE=8 }; // bit 3 drives the separate PenC pendulum contact
 enum { DMC_SETTINGS=16 }; // one-shot request for the cartridge's own C menu
 /* Separate discovery groups for the on-cartridge protocols. The
  * service is selected by the guest, including on PenC and Xros Wars. */
-enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J', DMC_PACKET=16 };
+enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J',
+       DMC_PORT_D3='3', DMC_PORT_ARK='A', DMC_PORT_25='V', DMC_PACKET=16 };
 typedef struct { uint8_t service; bool driving, ready; } DmcPins;
 DmcPins dmc_pins(const Dmc *d);
 bool dmc_contact_read(const Dmc *d, uint8_t service, uint8_t bytes[DMC_PACKET]);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "nest_minute.h"
+#include "mix_night.h"
 
 // Caller owns the M!X guest. A dark screen alone is not a HALT.
 static inline bool mix_sleep_quiet(Emu *e)
@@ -29,8 +30,7 @@ static inline NestNapPlan mix_sleep_plan(Emu *e,const MixPet *pet,
     uint32_t rtc=periph_rtc_get(e);
     if(!rtc)return none;
     unsigned pet_sec=e->a0ram[pet->seconds];
-    const uint8_t *counter=e->a0ram+pet->seconds+4;
-    unsigned call=counter[0]+256u*counter[1];
+    unsigned call=mix_call_counter(e,pet);
     if(call>1200)return none;
     unsigned seconds=60-rtc%60;
     if(60-pet_sec<seconds)seconds=60-pet_sec;

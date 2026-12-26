@@ -1,14 +1,23 @@
-# Rurounik R15 · AMOLED 2.16″ and LCD 1.54″
+# Rurounik R41 · AMOLED 2.16″ and LCD 1.54″
 
-Modified from [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest). [Source for Rurounik R15](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15).
+Based on [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest). [R41 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41) · [USB installation](../README.md#installing) · [Windows build](../README.md#build-on-windows)
 
-[Release downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15) · [Installation](../README.md#installing)
+## P's and Pocket Designer
 
-- Digimon Bank stores backup partners and leaves the active partner in play. Select an occupied slot to swap. Withdrawals and swaps require the original edition and update its album.
-- Browse partners by edition, inspect their stats and track each player's Digidex. The catalogue includes Pendulum Color 8 and 9.
-- The Bank and the Digimon Color and Pendulum Color display paths now redraw less of the screen, including during clock transitions.
-- On button wake, the firmware waits for the game image before restoring the display. The sleep schedule still follows the game's clock.
-- The Windows build exports both full ESPConnect images. Each board has its own application-only update command.
+The P's can receive items from the Pocket Designer and the Kanto Station over ESP-NOW. The Designer has an English menu overlay with a Japanese option. Place your own dumps in `roms/COLOUR TMGC/PS/`.
+
+R41 fixes a long **AWAY** wait after a Designer shop transfer. The receiver now reads the current emulated flash, including pages changed by patches installed through the DLC menu. It checks the shop and delay routines before shortening the visit. Other peers and unknown code keep their original timing. The P's handles the return and gift animation as usual. Update the receiver if the Designer already runs R40.
+
+The timing fix was tested in emulation with simulated page mappings. The exact translated save and physical transfers still need testing.
+
+## Other additions since R15
+
+- Digivice Color Evolution supports the 25th, D-3 and D-Ark families, motion input, D-Ark touch card swipes and ESP-NOW battles. Native is the default. Smooth remains experimental.
+- Tamagezi EN adds Colour VPets, picture and audio controls, EZ tools and ESP-NOW.
+- Pocket Pikachu and Pocket Pikachu 2 add step counting, touch controls and pixel options under CLASSIC OTHER.
+- Digimon Bank and Digidex from R15 remain available. This edition also includes wake, audio and night-time behaviour fixes for Digimon Color, Pendulum Color and M!X.
+
+The new cores and accessories are in beta. Supply your own game data. The online updater follows upstream releases.
 
 # AMOLED 2.16 R07 for TamaNest 1.16.2
 

@@ -1,28 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "dmc.h"
+#include "digivice.h"
 #include "mix_now.h"
 
-/* Only the GPCE4 worker touches this state. The radio owns the ESP-NOW
+/* Exactly one cartridge owns a contact at a time. */
+typedef struct { Dmc *dmc; Digivice *dv; } DcGuest;
+
+/* Only the emulation worker touches this state. The radio owns the ESP-NOW
  * driver and exchanges bytes through the two existing SPSC rings. */
 typedef struct {
-    int64_t started,idle_since,request_until,reserved_until,pulse_until;
+    int64_t started,idle_since,request_until,reserved_until,pulse_until,release_at;
     unsigned sent,received,rejected;
     uint8_t service,packet[DMC_PACKET];
     bool driving,pending,closing,failed,held,asked,grant;
 } DcWire;
 
-/* Native records always start with 0x44. Two one-byte controls reserve the
- * first turn. Only a local B edge can request a turn or trigger a B pulse.
+/* The native headers never start with F8/F9. Reserve the first turn
+ * only after a local confirm edge (B on GPCE4, A on Color Evolution).
  * If both press at once, the transport session IDs break the tie. */
 enum { DC_REQUEST_TURN=0xf8, DC_GRANT_TURN=0xf9 };
 
-static inline uint8_t dc_wire_keys(DcWire *w,uint8_t keys,int64_t now)
+static inline uint8_t dc_wire_keys(DcWire *w,uint8_t keys,int64_t now,
+                                   uint8_t confirm,uint8_t cancel)
 {
-    const bool press=(keys&2) && !w->held;
-    w->held=(keys&2)!=0;
+    const bool press=(keys&confirm) && !w->held;
+    w->held=(keys&confirm)!=0;
     if(!w->service || w->closing || w->idle_since)return keys;
-    if(keys&4){
+    if(keys&cancel){
         w->request_until=w->pulse_until=0;
         w->asked=w->grant=false;
         return keys;
@@ -31,10 +36,10 @@ static inline uint8_t dc_wire_keys(DcWire *w,uint8_t keys,int64_t now)
     if(press && !w->sent && !w->received && !w->driving &&
        now>=w->reserved_until && !w->request_until)
         w->request_until=now+1500000;
-    return (keys&~2u) | (now<w->pulse_until ? 2u : 0u);
+    return (keys&~confirm) | (now<w->pulse_until ? confirm : 0u);
 }
 
-static inline void dc_wire_input(DcWire *w,Dmc *guest,NestNowView v,int64_t now)
+static inline void dc_wire_input(DcWire *w,DcGuest guest,NestNowView v,int64_t now)
 {
     uint8_t tag;
     if(!v.rx || !nest_ir_peek(v.rx,&tag,1))return;
@@ -55,7 +60,9 @@ static inline void dc_wire_input(DcWire *w,Dmc *guest,NestNowView v,int64_t now)
     }
     uint8_t bytes[DMC_PACKET];
     if(nest_ir_peek(v.rx,bytes,sizeof bytes)!=sizeof bytes)return;
-    if(dmc_contact_write(guest,w->service,bytes))w->received++;
+    const bool accepted=guest.dv ? dv_contact_write(guest.dv,w->service,bytes)
+                                 : dmc_contact_write(guest.dmc,w->service,bytes);
+    if(accepted)w->received++;
     else w->rejected++;
     nest_ir_consume(v.rx,sizeof bytes);
 }
@@ -67,7 +74,7 @@ static inline void dc_wire_close(DcWire *w,int64_t now,bool aborting)
     if(!v.closing)w->service=0;
 }
 
-static inline void dc_wire_poll(DcWire *w,Dmc *guest,DmcPins pins,
+static inline void dc_wire_poll(DcWire *w,DcGuest guest,DmcPins pins,
                                 bool memory_ready,int64_t now)
 {
     if(w->closing){dc_wire_close(w,now,false);return;}
@@ -75,11 +82,23 @@ static inline void dc_wire_poll(DcWire *w,Dmc *guest,DmcPins pins,
         if(!pins.service)return;
         *w=(DcWire){.started=now,.service=pins.service,.held=w->held};
     }
+    /* GPCE4 bit-bangs its own data line. Color Evolution needs the
+     * timer peripheral to finish a roughly 190 ms turn. Never block the
+     * CPU, audio or radio task while the timer runs. */
+    if(guest.dv){
+        if(!pins.driving)w->release_at=0;
+        else if(!w->release_at)w->release_at=now+190000;
+        else if(now>=w->release_at){
+            pins.driving=false;
+            w->release_at=0;
+        }
+    }
     /* IOB3 stays in output mode for roughly 200 ms, far longer than
      * a 1..5 ms worker slice. Capture the eight native words only on
      * release, including the last turn (which leaves RX disabled). */
     if(w->driving && !pins.driving){
-        if(w->pending || !dmc_contact_read(guest,w->service,w->packet))w->rejected++;
+        if(w->pending || !(guest.dv ? dv_contact_read(guest.dv,w->service,w->packet)
+                                   : dmc_contact_read(guest.dmc,w->service,w->packet)))w->rejected++;
         else w->pending=true;
     }
     w->driving=pins.driving;

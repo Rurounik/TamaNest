@@ -355,9 +355,17 @@ static inline int io_read_quiet(uint32_t a) { return a == 0x300380u || (a >= 0x3
 #else
 #define IOT(acc, x) do { x; } while (0)
 #endif
+/* Station runs from the low window and uses the high alias both for
+ * data and for actual flash commands. Both must see the same save pages. */
+static inline uint32_t ps_bus(const DeviceProfile *d, uint32_t a)
+{
+    return d->ps_unit == TC_PS_STATION && a-0x02000000u<0x800000u ? a-0x01800000u : a;
+}
 uint8_t mem_read8(Emu *e, uint32_t a)
 {
     DEV;
+    a=ps_bus(dev,a);
+    if (a-0x100000u<TC_PS_SRAM && dev->ps_unit && tc_ps_state) return tc_ps_state->ram[a-0x100000u];
     tc_prof.mem_rd++; tc_slow_ops++;
 #ifdef LCDRD_DEBUG
     if (a == dev->lcd_cmd_addr || a == dev->lcd_data_addr) { g_lcdrd++; int k; for (k = 0; k < g_np && g_lcdrd_pc[k] != e->pc; k++); if (k == g_np && g_np < 16) g_lcdrd_pc[g_np++] = e->pc; }
@@ -377,6 +385,8 @@ uint8_t mem_read8(Emu *e, uint32_t a)
 void mem_write8(Emu *e, uint32_t a, uint8_t v)
 {
     DEV;
+    a=ps_bus(dev,a);
+    if (a-0x100000u<TC_PS_SRAM && dev->ps_unit && tc_ps_state) { tc_ps_state->ram[a-0x100000u]=v; return; }
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - 0x8000u < 0x8000u && tc_is_mix(e)) { tc_mix_ram(e)[a - 0x8000u] = v; return; }
     if (a - dev->a0ram_base < dev->a0ram_size) { e->a0ram[a - dev->a0ram_base] = v; return; }
@@ -391,6 +401,7 @@ void mem_write8(Emu *e, uint32_t a, uint8_t v)
 uint16_t mem_read16(Emu *e, uint32_t a)
 {
     DEV;
+    a=ps_bus(dev,a);
     tc_prof.mem_rd++; tc_slow_ops++;
     if (a - dev->rom_base < dev->rom_size - 1) {
         if (e->flash_busy || e->flash_autoselect) tc_side_ops++;
@@ -410,6 +421,7 @@ uint16_t mem_read16(Emu *e, uint32_t a)
 uint32_t mem_read32(Emu *e, uint32_t a)
 {
     DEV;
+    a=ps_bus(dev,a);
     tc_prof.mem_rd++; tc_slow_ops++;
     if (a - dev->rom_base < dev->rom_size - 3) {
         if (e->flash_busy || e->flash_autoselect)
@@ -428,6 +440,7 @@ uint32_t mem_read32(Emu *e, uint32_t a)
 void mem_write16(Emu *e, uint32_t a, uint16_t v)
 {
     DEV;
+    a=ps_bus(dev,a);
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - dev->a0ram_base < dev->a0ram_size - 1) {
         e->a0ram[a - dev->a0ram_base] = (uint8_t)v;
@@ -442,6 +455,7 @@ void mem_write16(Emu *e, uint32_t a, uint16_t v)
 void mem_write32(Emu *e, uint32_t a, uint32_t v)
 {
     DEV;
+    a=ps_bus(dev,a);
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - dev->a0ram_base < dev->a0ram_size - 3) {
         uint8_t *p = e->a0ram + (a - dev->a0ram_base);

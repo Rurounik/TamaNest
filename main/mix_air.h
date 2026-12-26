@@ -6,7 +6,7 @@
 enum { MIX_HEADER=18, MIX_DATA=224, MIX_MTU=MIX_HEADER+MIX_DATA };
 typedef struct {
     nest_ir_ring tx,rx;
-    uint8_t peer[6],service;  /* 'X' legacy UART, 'D', 'P', 'W' or 'J' Digimon */
+    uint8_t peer[6],service;  /* 'X' UART, Digimon per contact protocol, or Tamagezi */
     uint32_t local, remote, seen_at, sent_at, retry_at, first_at, hello_ms;
     uint32_t sent, received, retries, duplicates, rejected;
     uint16_t next, received_seq, outstanding;

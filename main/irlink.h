@@ -10,6 +10,7 @@ void irl_set_gpio(bool on);                       /* Plus Color / Hexagontchi: m
 void irl_chunk_begin(uint64_t c0, uint32_t hz);   /* before each tc_run (cycle <-> link time) */
 void irl_set_emu_task(TaskHandle_t emu);
 void irl_game_end(void);                  /* radio off, core link off (any game) */
+uint8_t irl_peer_kind(void);                      /* emulator task only, last accepted payload */
 bool irl_busy(void);                      /* bytes are flowing: 1 ms chunks, no naps */
 bool irl_hold(void);                      /* this board is ahead: wait before running */
 void irl_wait(void);                      /* wait up to a tick or a frame from the partner */

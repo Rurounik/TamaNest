@@ -25,3 +25,7 @@ typedef struct {
 NestNowView nest_now_poll(bool open,bool memory_ready,bool preempt,int64_t now_us);
 /* Digimon uses a separate wire service. Never share its frames with UART. */
 NestNowView digimon_now_poll(uint8_t service,bool open,bool memory_ready,bool preempt,int64_t now_us);
+
+/* Five game tags, gifts and marriage occupy distinct discovery domains. */
+enum { TGZ_NOW_BASE=0xa0, TGZ_NOW_GIFT=TGZ_NOW_BASE+5, TGZ_NOW_MARRY=TGZ_NOW_BASE+6 };
+NestNowView tamagezi_now_poll(uint8_t service,bool open,bool memory_ready,bool preempt,int64_t now_us);

@@ -48,7 +48,7 @@ typedef struct __attribute__((packed)) { uint32_t magic; uint32_t run; uint16_t 
 typedef struct { uint8_t mac[6]; uint16_t len; irl_frame_t f; } irl_item_t;
 
 static bool s_game;                    /* the running game uses the link */
-static uint8_t s_kind;                 /* game kind sent in frames (log only) */
+static uint8_t s_kind, s_peer_kind;    /* models in the existing ESP-NOW header */
 static TaskHandle_t s_emu;
 static atomic_int s_radio;             /* 0 off, 1 starting, 2 on, 3 stopping, 4 failed this game */
 static irl_item_t *s_q;                /* PSRAM ring, written by the Wi-Fi task, read by the emulator task */
@@ -197,7 +197,7 @@ static void radio(bool on)
 }
 static void peer_set(const uint8_t *mac)
 {
-    memcpy(s_peer, mac, 6); s_have_peer = true; s_peer_seq_ok = false; s_nak = false; s_nak_t = 0;
+    memcpy(s_peer, mac, 6); s_have_peer = true; s_peer_kind = 0; s_peer_seq_ok = false; s_nak = false; s_nak_t = 0;
     esp_now_peer_info_t p = { .channel = IRL_CH, .ifidx = WIFI_IF_STA }; memcpy(p.peer_addr, mac, 6);
     esp_now_add_peer(&p);
     esp_now_rate_config_t rc = { .phymode = WIFI_PHY_MODE_11G, .rate = WIFI_PHY_RATE_24M };
@@ -213,7 +213,7 @@ void irl_game_start(uint32_t mode_flag, uint32_t ctx_ptr, uint8_t kind, TaskHand
     if (!s_hist) s_hist = heap_caps_calloc(IRL_HIST, sizeof(irl_frame_t), MALLOC_CAP_SPIRAM);
     if (!s_q || !s_hist) return;
     tc_ir_setup(mode_flag, ctx_ptr);
-    s_game = true; s_kind = kind; s_emu = emu;
+    s_game = true; s_kind = kind; s_peer_kind = 0; s_emu = emu;
     atomic_store(&s_qh, 0); atomic_store(&s_qt, 0);
     s_tx_n = 0; s_rx_h = s_rx_t = 0; s_run = 0; s_run_ns = 0;
     s_use_t = s_act_t = s_last_rx_t = 0; s_lk_on = false; s_have_peer = false; s_seq = 0; n_resync = 0; s_peer_seq_ok = false;
@@ -234,6 +234,7 @@ void irl_game_end(void)
     if (atomic_load(&s_radio) == 2) { radio(false); for (int i = 0; i < 400 && atomic_load(&s_radio) == 3; i++) vTaskDelay(pdMS_TO_TICKS(10)); }
 }
 bool irl_radio_on(void) { int st = atomic_load(&s_radio); return s_game && (st == 1 || st == 2); }
+uint8_t irl_peer_kind(void) { return s_game && s_have_peer ? s_peer_kind : 0; }
 bool irl_busy(void) { return s_game && atomic_load(&s_radio) == 2 && s_lk_on; }
 static void take_frames(int64_t now);
 static int64_t s_ctl_t;
@@ -325,7 +326,7 @@ static void take_frames(int64_t now)
                 if (n_resync++ < 3) ESP_LOGI(TAG, "Infrared link: clock difference %ld -> %ld ms (the other board keeps time)", (long)s_off, (long)-it->f.off);
                 s_off = -it->f.off;
             }
-            if (it->f.n) s_act_t = s_use_t = now;
+            if (it->f.n) { s_act_t = s_use_t = now; s_peer_kind = it->f.kind; }
             if (s_gpio) { mk_take(it->f.d, it->f.n, s_off); atomic_store(&s_qh, h + 1); continue; }
             const uint32_t due = it->f.run - (uint32_t)s_off + (uint32_t)s_delay;   /* the sender's ms in our time + the fixed delay */
             for (unsigned i = 0; i < it->f.n; i++) if (s_rx_t - s_rx_h < sizeof s_rx) { s_rx_st[s_rx_t % sizeof s_rx] = due; s_rx[s_rx_t++ % sizeof s_rx] = it->f.d[i]; }

@@ -47,6 +47,9 @@ typedef struct DeviceProfile {
     uint8_t  ir_gpio_rx_bit;
     bool     ir_gpio;
     bool     nfc_pn512;   /* 4U/4U+: the PN512 NFC chip answers on the IR UART (1.6.8) */
+    /* Last alignment byte of the existing profile. Old saves keep their
+     * layout, and the profile is always re-established from the ROM. */
+    uint8_t ps_unit;
 } DeviceProfile;
 
 #define A0RAM_MAX   0x00008000u
@@ -169,6 +172,21 @@ typedef struct Emu {
 static inline bool tc_is_mix(const Emu *e) { return e->dev.ttbr_reset == 0x02000000u; }
 static inline uint8_t *tc_mix_ram(Emu *e) { return e->ovl.mem[0] + MIX_SLOTS * OVL_SIZE; }
 void tc_profile_mix(DeviceProfile *d);
+
+enum { TC_PS_STATION=1, TC_PS_DESIGNER=2, TC_PS_W=220, TC_PS_H=176,
+       TC_PS_SRAM=0x40000, TC_PS_PIXELS=TC_PS_W*TC_PS_H };
+#define TC_PS_STATION_RV  0x00CEA40Au
+#define TC_PS_DESIGNER_RV 0x02409F94u
+typedef struct {
+    uint8_t ram[TC_PS_SRAM];
+    uint16_t frame[TC_PS_H][TC_PS_W];
+} TcPsState;
+extern TcPsState *tc_ps_state; /* allocated only for a running accessory */
+void tc_profile_ps_unit(DeviceProfile *d, unsigned unit);
+void tc_ps_dma(Emu *e);
+void tc_pd_overlay(uint16_t out[TC_PS_H][TC_PS_W]);
+static inline bool tc_ps_active(const Emu *e) { return e && e->dev.ps_unit != 0; }
+
 
 /* cpu */
 void cpu_reset(Emu *e);
