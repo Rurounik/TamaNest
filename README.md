@@ -10,41 +10,46 @@
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [Rurounik R15](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15)
+## Latest · [Rurounik R41](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r41)
 
-**Digimon Bank & Digidex** &nbsp; · &nbsp; AMOLED 2.16″ and LCD 1.54″ &nbsp; · &nbsp; 24 December 2026
+**Pocket Designer & P's Station · Digivice Color Evolution · Colour VPets** &nbsp; · &nbsp; 26 December 2026
 
-This edition builds on [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). Use [R26 PIX13](#previous-editions) for Tamagotchi Pix.
+Built on [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). The new devices and accessory features are in beta. For Tamagotchi Pix, see [R26 PIX13](#previous-editions).
 
 ## Choose your board
 
 | Waveshare ESP32-S3 | Full firmware for ESPConnect | App-only update from source |
 | --- | --- | --- |
-| **AMOLED 2.16″** · 480 × 480 | [**TamaNest_AMOLED216.bin** ↓](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_AMOLED216.bin) | `FAST_UPDATE.cmd` |
-| **LCD 1.54″** · 240 × 240 | [**TamaNest_LCD154.bin** ↓](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_LCD154.bin) | `FAST_UPDATE_LCD.cmd` |
+| **AMOLED 2.16″** · 480 × 480 | [**TamaNest_AMOLED216.bin** ↓](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_AMOLED216.bin) | `FAST_UPDATE.cmd` |
+| **LCD 1.54″** · 240 × 240 | [**TamaNest_LCD154.bin** ↓](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_LCD154.bin) | `FAST_UPDATE_LCD.cmd` |
 
-[Full R15 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_R15_Source.zip) · [R14 → R15 incremental ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_R14_to_R15.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/SHA256SUMS) · [Build on Windows](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15#build-on-windows)
+[Full R41 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_R41_Source.zip) · [R15 → R41 incremental ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_R15_to_R41.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/SHA256SUMS) · [Build on Windows](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#build-on-windows)
 
 > [!IMPORTANT]
-> Back up your saves. In ESPConnect, flash **one full image** for your display over USB at **`0x0`**. This writes the bootloader and partition table, resets the active OTA slot and may reset settings. Use these images only over USB. Supply your own ROMs and BIOS files.
+> Back up your microSD saves and Digimon Bank. In ESPConnect, flash **one full image** for your display over USB at **`0x0`**. This resets the OTA slot and may reset settings. Keep these files out of the SD update folder. Supply your own ROMs and BIOS files.
 
-### What's in R15
+### What's new in R41
 
-- **Digimon Bank** stores the backup partner and keeps the active partner in play. Browse by edition, inspect stats and swap with a stored partner. Withdrawals and swaps check the original edition and update its album.
-- **Digidex** records each player's collection, including Pendulum Color 8 and 9.
-- **Both displays** redraw smaller areas in the Bank and during clock transitions. On button wake, the screen waits for the game image to reduce flashing.
+| Device | Highlights |
+| --- | --- |
+| [Pocket Designer and P's Station](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#ps-station-and-pocket-designer-colour-tmgc) | Send items to a P's over ESP-NOW. Designer has English and Japanese menus. The P's now checks patched memory pages when shortening the **AWAY** wait after a shop visit. |
+| [Digivice Color Evolution](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#digivice-color-evolution-colour-digimon) | 25th, D-3 and D-Ark support motion input and [ESP-NOW battles](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#esp-now-battles). Swipe vertically to use Card Slash on D-Ark. Start with Native video. Smooth is experimental. |
+| [Tamagezi EN](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#colour-vpets) | Colour VPets adds audio modes, picture settings, EZ tools and ESP-NOW. |
+| [Pocket Pikachu and Pocket Pikachu 2](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#classic-toys-classic-tmgc-classic-digimon-and-classic-other) | Use touch directions, track steps and choose between solid, LCD Pixel and Vivid Pixel styles. |
 
-[Games and setup](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15#supported-firmwares) · [microSD folders](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15#sd-card) · [Release notes](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r15/docs/RELEASE_NOTES.md)
+[Games and controls](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#supported-firmwares) · [microSD folders](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41#sd-card) · [Release notes](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r41/docs/RELEASE_NOTES.md)
 
 ### Instalação em português
 
-1. Faça uma cópia dos saves e do Bank. Baixe o BIN da sua tela na tabela acima.
-2. Conecte a placa por USB. No ESPConnect, selecione esse único arquivo e grave em **`0x0`**. A gravação completa pode redefinir configurações. Use os BINs somente por USB.
-3. Confira **RUROUNIK R15** no menu inicial. Em **Settings → Update**, aparece **R15 / 1.16.2**. O atualizador online segue o firmware da Wavie.
+1. Faça uma cópia dos saves e do Digimon Bank. Baixe o BIN da sua tela na tabela acima.
+2. Conecte a placa por USB. No ESPConnect, selecione esse único BIN e grave em **`0x0`**. A instalação completa pode redefinir configurações. Use os BINs somente por USB.
+3. Confira **RUROUNIK R41** no menu inicial e **R41 / 1.16.2** em **Settings → Update**. O atualizador online segue o firmware da Wavie.
 
-Para compilar no Windows, extraia o ZIP completo da R15. Rode `00_PREPARAR.cmd` uma vez e depois `01_BUILD_INCREMENTAL.cmd`. Os dois BINs ficam em `build/ESPConnect/`. Use o ZIP incremental apenas sobre a R14. Para atualizar só o aplicativo de uma instalação compatível, use o comando da sua tela na tabela.
+Para compilar no Windows, extraia os fontes completos da R41. Rode `00_PREPARAR.cmd` uma vez e depois `01_BUILD_INCREMENTAL.cmd`. Os dois BINs ficam em `build/ESPConnect/`. O ZIP incremental serve apenas para a pasta da R15 publicada. Para atualizar só o aplicativo de uma instalação compatível, use o comando da sua placa na tabela.
 
 ## Previous editions
+
+**[R15 · Digimon Bank and Digidex](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15)** · [AMOLED 2.16″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_AMOLED216.bin) · [LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_LCD154.bin) · [Source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_R15_Source.zip)
 
 [R26 PIX13 · AMOLED 2.16″](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-pix13) · [R45 · LCD 1.54″](https://github.com/Rurounik/TamaNest/tree/release-r45)
 
@@ -94,9 +99,9 @@ See [the connection guide](https://github.com/Rurounik/TamaNest/tree/release-amo
 
 ## Credits
 
-**Rurounik** is an independent modification of [TamaNest by WavieGotchi](https://github.com/WavieGotchi/TamaNest). The emulator builds on [TamaEmu by maragotchi](https://github.com/maragotchi/tamaemu) and [Paramix Studio by mameise](https://github.com/mameise/Paramix-Studio). R15 and the R26 AMOLED edition use [Fakonov's GPCE4 port and code from MAME](https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/components/dmc/ORIGIN.md). The Pix core adapts the Sonix machine from [TamaCube by maragotchi](https://github.com/maragotchi/tamacube/tree/051a652308737c4a21d20c64f2577df758bd77bb/firmware/pix/pc_core) under GPL-3.0.
+**Rurounik** is an independent modification of [TamaNest by WavieGotchi](https://github.com/WavieGotchi/TamaNest). The emulator builds on [TamaEmu by maragotchi](https://github.com/maragotchi/tamaemu) and [Paramix Studio by mameise](https://github.com/mameise/Paramix-Studio). R41, R15 and the R26 AMOLED edition use [Fakonov's GPCE4 port and code from MAME](https://github.com/Rurounik/TamaNest/blob/release-amoled-r26/components/dmc/ORIGIN.md). The Pix core adapts the Sonix machine from [TamaCube by maragotchi](https://github.com/maragotchi/tamacube/tree/051a652308737c4a21d20c64f2577df758bd77bb/firmware/pix/pc_core) under GPL-3.0.
 
-[R15 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15) · [R15 notices](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r15/NOTICE.md) · [R26 AMOLED source](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) · [R45 LCD source](https://github.com/Rurounik/TamaNest/tree/release-r45) · [Base source](https://github.com/Rurounik/TamaNest/tree/main) · [GPL-3.0](LICENSE) · [Notices](NOTICE.md)
+[R41 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41) · [R41 notices](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r41/NOTICE.md) · [R15 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15) · [R15 notices](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r15/NOTICE.md) · [R26 AMOLED source](https://github.com/Rurounik/TamaNest/tree/release-amoled-r26) · [R45 LCD source](https://github.com/Rurounik/TamaNest/tree/release-r45) · [Base source](https://github.com/Rurounik/TamaNest/tree/main) · [GPL-3.0](LICENSE) · [Notices](NOTICE.md)
 
 <details>
 <summary>Full credits and licence terms</summary>
