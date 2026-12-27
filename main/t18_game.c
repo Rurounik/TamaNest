@@ -228,22 +228,22 @@ static void raw_find(void)
 static uint32_t s_tick_timer, s_tick_flag;           /* guest addresses, 0 = not found */
 static uint64_t s_tick_since; static uint16_t s_tick_prev_t; static uint8_t s_tick_prev_f; static bool s_tick_valid;
 static int s_draw_mode = 2;
-static uint32_t s_fill_seen;                       /* t18_hle_done at the last picture taken */
 static uint64_t s_pic_cyc;                         /* when the last picture was taken (master ticks) */
 static uint16_t *s_probe;
 static uint32_t s_probe_src, s_probe_len;
 static uint64_t s_probe_due;
 static bool s_probe_valid;
 static unsigned s_native_rate = 40;
-extern uint32_t t18_wg_windows,t18_wg_area;
-static r02_colour_gate_t wg_gate;
-static uint32_t wg_area;
+extern uint32_t t18_fill_area, t18_hle_pc;
+extern volatile uint32_t t18_hle_done;
+static r02_colour_gate_t window_gate;
+static uint32_t window_area;
 static struct {
     uint64_t deadline,selected;
     uint8_t target;
 } wg_key;
 #define WG_PAGE 0xd804u
-static uint64_t wg_scan;
+static uint64_t next_scan, s_fill_cyc;
 extern unsigned t18_wg_accelerate;
 static struct {
     uint64_t expires, quiet;
@@ -258,20 +258,20 @@ static void wg_cancel(void)
     wg_turn.done=false;
     t18_wg_accelerate=0;
 }
-static void wg_reset_gate(void)
+static void reset_window_gate(void)
 {
     wg_cancel();
     wg_turn.published=false;
-    wg_gate=(r02_colour_gate_t){0};
-    wg_area=0; wg_scan=0; wg_key.deadline=0;
+    window_gate=(r02_colour_gate_t){0};
+    window_area=0; next_scan=0; wg_key.deadline=0;
 }
 static void frame_probe_reset(void) { s_probe_valid = false; s_probe_due = 0; }
 void t18g_set_native_rate(unsigned hz)
 {
     if (hz != 0 && hz != 40) hz = 40;
-    if (s_native_rate != hz) { s_native_rate = hz; frame_probe_reset(); wg_reset_gate(); }
+    if (s_native_rate != hz) { s_native_rate = hz; frame_probe_reset(); reset_window_gate(); }
 }
-void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; if (s_draw_mode != mode) { frame_probe_reset(); wg_reset_gate(); } s_draw_mode = mode; t18_pres_hz = mode == 0 || (mode == 2 && s_probe) ? 60u : 30u; }
+void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; if (s_draw_mode != mode) { frame_probe_reset(); reset_window_gate(); } s_draw_mode = mode; t18_pres_hz = mode == 0 || (mode == 2 && s_probe) ? 60u : 30u; }
 static uint32_t s_lcd_src, s_lcd_len;               /* the LCD controller's picture (latest refresh) */
 static void capture(uint32_t src, uint32_t len);
 static void present(void *u, uint32_t src, uint32_t len)
@@ -283,9 +283,9 @@ static void present(void *u, uint32_t src, uint32_t len)
      * taken in t18g_run_us when the game waits for its next frame (all drawing done: no half-drawn sprites or label
      * boxes); here only when the game has not waited for 120 ms (a scene that never waits), with the BALANCED rule. */
     int t18_hle_busy(void);
-    if (s_lcd_src != src || s_lcd_len != len) { frame_probe_reset(); wg_reset_gate(); }
+    if (s_lcd_src != src || s_lcd_len != len) { frame_probe_reset(); reset_window_gate(); }
     s_lcd_src = src; s_lcd_len = len;
-    if ((s_probe || t18_wg_cart) && s_draw_mode >= 2) return;
+    if ((s_probe || t18_hle_pc>1u) && s_draw_mode >= 2) return;
     { int t18_hle_en(void); if (t18_hle_en()) return; }      /* (English patcher: finished fills only, fill_done_cb) */
     /* (2026-12-03, owner: the real On never shows half-drawn pictures) no picture in the middle of a full-screen redraw in
      * any mode; AUTHENTIC = every refresh otherwise, up to 60 a second like the real panel */
@@ -373,20 +373,20 @@ static void frame_probe(void)
 /* A native fill corresponds to an M!X LCD window. Defer the copy
  * until the last window finishes, including adjacent labels and icons.
  * Direct ARM writes outside a recognised fill retain a periodic probe. */
-static void wg_window_step(void)
+static void t18_window_step(void)
 {
     int t18_hle_busy(void);
     if (!s_pic || !s_lcd_src) return;
     const uint64_t now=tg18_cycles(T);
     const uint64_t ns=(now/12u)*125u; /* 96 MHz master */
     const bool complete=!t18_hle_busy();
-    const uint64_t writes=((uint64_t)t18_wg_windows<<32) | t18_raw_n;
-    bool ready=colour_window_ready(&wg_gate,ns,writes,complete,wg_area,s_native_rate!=0,0,0);
+    const uint64_t writes=((uint64_t)t18_hle_done<<32) | t18_raw_n;
+    bool ready=colour_window_ready(&window_gate,ns,writes,complete,window_area,s_native_rate!=0,0,0);
     /* Keep the displayed room stable until the ROM changes page AND
      * the matching full window has finished. An unrelated pending
      * sprite or the periodic SRAM probe must not escape this fence. */
     bool commit=false;
-    if (wg_turn.expires) {
+    if (t18_wg_cart && wg_turn.expires) {
         unsigned page=t18_sram[WG_PAGE];
         /* A menu may consume B without selecting a new page. Give the
          * normal drawing path control again after 70 ms in that case. */
@@ -404,25 +404,24 @@ static void wg_window_step(void)
          * after t18g_load. The game may reuse its SRAM on the next step. */
         capture(s_lcd_src,s_lcd_len);
         wg_turn.published=commit && s_pic_new;
-        wg_gate.pending=wg_gate.meta_pending=false;
-        wg_area=0;
-        wg_scan=now+T18G_HZ/20;
-    } else if (complete && !wg_gate.pending && now>=wg_scan) {
+        window_gate.pending=window_gate.meta_pending=false;
+        window_area=0;
+        next_scan=now+T18G_HZ/20;
+    } else if (complete && !window_gate.pending && now>=next_scan) {
         /* Covers direct writes and wake notifications without scanning
          * the 32 KiB buffer every 2 ms between completed windows. */
         if (s_probe) frame_probe();
         else capture(s_lcd_src,s_lcd_len);
-        if (!s_probe_valid) wg_scan=now+T18G_HZ/20;
+        if (!s_probe_valid) next_scan=now+T18G_HZ/20;
     }
 }
-static uint64_t s_fill_cyc;
 static void fill_done_cb(void)
 {
     int t18_hle_en(void);
-    if (t18_wg_cart && s_draw_mode>=2 && !t18_hle_en()) {
-        if (t18_wg_area>wg_area) wg_area=t18_wg_area;
-        if (wg_turn.expires && t18_sram[WG_PAGE]==wg_turn.to &&
-                t18_wg_area==T18G_W*T18G_H) wg_turn.done=true;
+    if (s_draw_mode>=2 && !t18_hle_en()) {
+        if (t18_fill_area>window_area) window_area=t18_fill_area;
+        if (t18_wg_cart && wg_turn.expires && t18_sram[WG_PAGE]==wg_turn.to &&
+                t18_fill_area==T18G_W*T18G_H) wg_turn.done=true;
         return;
     }
     if (T && s_pic && s_lcd_src && t18_hle_en()) { s_fill_cyc = tg18_cycles(T); frame_probe_reset(); capture(s_lcd_src, s_lcd_len); return; }
@@ -663,7 +662,7 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
 void t18g_close(void)
 {
     { void t18_wg_dispatch(int); t18_wg_dispatch(0); }
-    t18_wg_cart = 0; wg_reset_gate(); t18_wg_windows=t18_wg_area=0;
+    t18_wg_cart = 0; s_fill_cyc=0; reset_window_gate(); t18_fill_area=0;
     { extern void (*t18_hle_done_fn)(void); t18_hle_done_fn = NULL; }
     if (T && s_state_own) free(T);
     T = NULL;
@@ -674,7 +673,7 @@ void t18g_close(void)
     free(s_snap); s_snap = NULL; s_snap_len = 0;
 }
 
-void t18g_reset(void) { wg_reset_gate(); s_tick_timer = 0; s_tick_valid = false; if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_delivered = false; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc, t18_pix_pc; t18_hle_pc = t18_pix_pc = 1u; s_hle_look = 0; s_hle_tries = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
+void t18g_reset(void) { s_fill_cyc=0; reset_window_gate(); s_tick_timer = 0; s_tick_valid = false; if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_delivered = false; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc, t18_pix_pc; t18_hle_pc = t18_pix_pc = 1u; s_hle_look = 0; s_hle_tries = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
 
 /* (2026-12-16) FAST MENUS: the home screen's half-second tick. The firmware's timer routine (RAM, found by its code) counts a
  * one-shot timer (u16, ms, taken down in 100 ms steps) and sets bit 0x20 of a flag byte when it runs out; the home loop draws
@@ -797,7 +796,7 @@ void t18g_run_us(uint32_t us, int mask)
     /* the firmware's picture fill runs natively once found (it copies it into its RAM after start-up) */
     if (t18_hle_pc == 1u && tg18_cycles(T) >= s_hle_look) {
         s_hle_look = tg18_cycles(T) + T18G_HZ / 2;
-        if (t18_hle_find()) { ESP_LOGI(TAG, "T18: native picture fill at 0x%08lx", (unsigned long)t18_hle_pc); natives_log(); }
+        if (t18_hle_find()) { ESP_LOGI(TAG, "T18 R59: M!X raster at 0x%08lx", (unsigned long)t18_hle_pc); natives_log(); }
         else if (++s_hle_tries == 6 || s_hle_tries == 20) {   /* 3 s / 10 s: a patched drawing routine - the rest natively anyway */
             t18_hle_find_others();
             ESP_LOGW(TAG, "T18: picture fill NOT recognised (patched firmware?) - drawing runs slower");
@@ -819,7 +818,7 @@ void t18g_run_us(uint32_t us, int mask)
         }
     }
     /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
-    if (t18_wg_cart && s_draw_mode >= 2 && t18_hle_pc>1u) wg_window_step();
+    if (s_draw_mode >= 2 && t18_hle_pc>1u) t18_window_step();
     else if (s_probe && s_draw_mode >= 2) frame_probe();
     else if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
         && s_native_rate && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / s_native_rate) {
@@ -980,7 +979,7 @@ bool t18g_load(const char *path)
     fclose(f);
     if (ok && tg18_load_state(T, st, h.state_len) != 0) ok = false;
     if (ok) {
-        wg_reset_gate(); frame_probe_reset();
+        reset_window_gate(); frame_probe_reset();
         memcpy(t18_sram, ram, T18_SRAM_SIZE);
         for (uint32_t i = 0; i < h.nsec && ok; i++) {
             uint32_t idx; memcpy(&idx, secs + i * (4 + SEC), 4);

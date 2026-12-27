@@ -37,7 +37,7 @@ static uint8_t hf_fb;                /* TamaNest: the last pixel came from the p
 uint32_t t18_hle_q = T18_HLE_Q;
 volatile uint32_t t18_hle_done;
 void (*t18_hle_done_fn)(void);   /* (TamaNest 2026-12-03: the platform takes the finished picture right here) */   /* fills finished (T18_PRES_FILL in main.c: a finished picture goes out) */
-int t18_hle_busy(void) { return hv.on; }
+int t18_hle_busy(void) { return t18_hle_pc > 1u && hv.on; }
 /* (2026-12-16) the English patcher's version: its area routine writes real colours straight into the picture (the
  * Japanese one writes colour numbers the real toy never shows), so the platform shows only finished fills */
 int t18_hle_en(void) { return t18_hle_pc > 1u && hv.en; }
@@ -388,13 +388,13 @@ static inline uint32_t pixel(arm7_t *c, const hrow_t *rw, const uint8_t *R0, uin
          * nibble surcharge while avoiding the transformed-image path. */
         if (m == 0 && E->p) {
             uint32_t odd = (uint32_t)dx & 1u;
-            v = (E->p[(uint32_t)dx >> 1] >> (odd << 2)) & 15u;
+            v = mix_row_texel(E->p, (uint32_t)dx, 0);
             *cy += E->sc + (odd ? hc[K_B4O] : 0u);
         } else
 #endif
         if (m & MSLOW) v = smp(c, e, (uint32_t)dx & 0xFFu, (y - g16(e + 6)) & 0xFFu, cy, hc);
         else {
-            uint32_t xx = (m & MXF) ? E->w - 1u - (uint32_t)dx : (uint32_t)dx;
+            uint32_t xx = mix_sprite_x(E->w, m, (uint32_t)dx);
 #ifdef T18_HLE_CHECK
             { uint32_t f = g16(e + 14); if (f & 0x20u) HK(K_YF); if (f & 0x10u) HK(K_XF); if (f & 0x400u && !(m & M8)) HK(K_B10); if (m & MB10) HK(K_B10Y); }
 #endif
@@ -411,7 +411,7 @@ static inline uint32_t pixel(arm7_t *c, const hrow_t *rw, const uint8_t *R0, uin
         }
         if (m & MDIV) {   /* the firmware's signed divide helper: only positive values here, 0 for a divisor 0 */
             uint32_t d = hr8(c, g32(e) + 2u); HKC(K_DIV); v = d ? (~v & 0xFFFFu) % d : 0u; }
-        if (v) { HKC(K_SH); *cy += E->pre; hf_hit = E->i; return (v + g16(e + 12)) & 0xFFFFu; }
+        if (v) { HKC(K_SH); *cy += E->pre; hf_hit = E->i; return mix_colour_index(mix_u16(e + 12), v); }
         HKC(K_S0);
     }
     HKC(K_NOHIT); *cy += rw->tail; hf_hit = -1;
@@ -512,13 +512,16 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
     const uint8_t *T = sp_(hv.tr + hv.toff);   /* the colour tables: SRAM outside the hole (checked by the search) */
     uint32_t y = hv.y, x = hv.x, idx = hv.idx;
     hrow_t rw;
-    const unsigned mix=wg_can_mix() && x1<128 && y1<128;
+    const unsigned mix=t18_can_mix() && x1<128 && y1<128 && x0<=x1 && x<=x1 &&
+            fb-0xf8000000u<=T18_SRAM_SIZE-32768u && !(fb&1u) &&
+            idx==y*128u+x && mix_disjoint(fb,hv.tr+hv.toff,1536u) &&
+            mix_disjoint(fb,hv.L,hv.rec+n*MIX_LAYER_BYTES);
     /* Spend less guest time only on the full redraw that the verified
      * Wonder page handler has selected. Test the same charge at every
      * interrupt boundary. Never accelerate the ARM clock or its timers. */
-    const unsigned shift = 4u + (mix && t18_wg_accelerate && t18_hle_q==1 &&
+    const unsigned shift = 4u + (t18_can_mix() && t18_wg_cart && hv.kind==2 && !hv.en && t18_wg_accelerate && t18_hle_q==1 &&
             x0==0 && x1==127 && !(hv.a0&255u) && y1==127);
-    wg_palette_t colours;
+    mix_palette_t colours;
     if (mix) memset(&colours,0,sizeof colours);
     const uint64_t slice_origin = c->cycles;
     const uint32_t slice_limit = hle_slice_limit(slice_origin, target, mult);
@@ -532,25 +535,96 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
             uint32_t first = 0;
 #ifndef T18_HLE_CHECK
             if (!rw.slow) {
-                if (x >= span_end) span_first = hle_reject_prefix(&rw, x, hc, &span_end, &span_cost);
+                if (x >= span_end) {
+                    span_first = hle_reject_prefix(&rw, x, hc, &span_end, &span_cost);
+                    if (span_end > x1+1u) span_end=x1+1u;
+                }
                 first = span_first;
+                /* The prefix proves no higher layer can enter this run.
+                 * Decode mapped packed pixels in order. A transparent texel
+                 * resumes the normal stack at that same pixel. Never read
+                 * ahead across a CPU deadline or an indirect memory access. */
+                if (mix && fp && first<rw.n && slice_limit!=UINT32_MAX &&
+                        c->cycles==slice_origin) {
+                    const hent_t *e=rw.e+first;
+                    unsigned sx=x-(int32_t)e->lx;
+                    if (!e->m && e->p && sx<e->w && span_end-x<=e->w-sx) {
+                        unsigned base=mix_u16(R0+MIX_LAYER_BYTES*e->i+12);
+                        /* Both kinds charge zero for PIX/ST1/ST2. The sky
+                         * gradient and unusual palettes use the full shader. */
+                        if (base<=496u && (hi<=lo || base>=hi || base+15<lo)) {
+                            const uint32_t hit=span_cost+e->sc+hc[K_SH]+e->pre;
+                            const uint32_t odd=hc[K_B4O];
+                            const uint32_t costq=t18_hle_q;
+                            /* A whole span fits BEFORE the next interrupt?
+                             * Decode both nibbles per byte, with a single
+                             * charge per pair. Stop at the first alpha. */
+                            const uint32_t worst=(span_end-x)*(hit+odd);
+                            if (span_end-x>=4 && !(sx&1u) && costq<=16u &&
+                                    cyc<=(UINT32_MAX>>4)-worst &&
+                                    (((cyc+worst)*costq)>>shift)<slice_limit &&
+                                    mix_disjoint(fb,e->ga,(e->w+1u)/2u)) {
+                                const uint32_t start=x;
+                                while (x+1<span_end) {
+                                    unsigned packed=e->p[sx>>1];
+                                    unsigned a=mix_packed(packed,0), b=mix_packed(packed,1);
+                                    if (!a || !b) break;
+                                    *fp++=mix_rgb565(&colours,T,base+a);
+                                    *fp++=mix_rgb565(&colours,T,base+b);
+                                    x+=2; sx+=2;
+                                }
+                                uint32_t charge=(hit*2u+odd)*((x-start)>>1);
+#ifdef T18_WG_VERIFY
+                                uint32_t check=0;
+                                for (unsigned pos=start;pos<x;++pos) {
+                                    check+=span_cost;
+                                    hf_fb=0;
+                                    uint32_t v=pixel(c,&rw,R0,pos,y,fb,&check,hc,first);
+                                    assert(!hf_fb && v<512u && *(fp-(x-pos))==mix_rgb565(&colours,T,v));
+                                    wg_test_pixels++;
+                                }
+                                assert(check==charge);
+#endif
+                                idx+=x-start; cyc+=charge;
+                                if (x==span_end) continue;
+                            }
+                            do {
+                                uint32_t value=mix_row_texel(e->p,sx,0);
+                                if (!value) break;
+                                uint32_t colour=mix_colour_index(base,value);
+                                uint32_t charge=hit+((sx&1u)?odd:0u);
+#ifdef T18_WG_VERIFY
+                                uint32_t check=span_cost;
+                                hf_fb=0;
+                                assert(pixel(c,&rw,R0,x,y,fb,&check,hc,first)==colour &&
+                                       !hf_fb && charge==check);
+                                wg_test_pixels++;
+#endif
+                                *fp++=mix_rgb565(&colours,T,colour);
+                                cyc+=charge;
+                                ++idx; ++x; ++sx;
+                                if (x<=x1 && ((cyc*costq)>>shift)>=slice_limit) goto suspend_fill;
+                            } while (x<span_end);
+                            if (x>=span_end) continue;
+                        }
+                    }
+                }
                 cyc += span_cost;
             }
 #endif
             hf_fb = 0;
             uint32_t v = rw.slow ? pixel_all(c,R0,n,x,y,fb,&cyc,hc) :
-                mix ? wg_checked_index(c,&rw,R0,x,y,fb,&cyc,hc,first) :
-                      pixel(c,&rw,R0,x,y,fb,&cyc,hc,first);
+                                   pixel(c,&rw,R0,x,y,fb,&cyc,hc,first);
 #ifdef T18_HLE_CHECK
             rej_count(R0, n, y);
 #endif
             uint32_t R, G, B, px;
+            if (hv.en && hf_fb) { px = v; goto put; }  /* Already RGB565, even when v<512. */
             if (mix && v<512u && (v<lo || v>=hi)) {
-                px=wg_palette(&colours,T,v);
+                px=mix_rgb565(&colours,T,v);
                 cyc+=hc[K_PIX]+(v<lo ? hc[K_ST1] : hc[K_ST2]);
                 goto put;
             }
-            if (hv.en && hf_fb) { px = v; goto put; }     /* (English patcher: the buffer's colour as it is) */
             if (v < 0x200u) { R = T[v]; G = T[0x200u + v]; B = T[0x400u + v]; }
             else { uint32_t a = hv.tr + hv.toff + v; R = hr8(c, a); G = hr8(c, a + 0x200u); B = hr8(c, a + 0x400u); }
             if (lo > v) { HK(K_ST1); cyc += HC(K_ST1); }
@@ -572,6 +646,9 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
             idx = (idx + 1u) & 0xFFFFu; x = (x + 1u) & 0xFFu;
             if (HF_SLICE && x <= x1 && hle_slice_due(c->cycles, slice_origin, target, mult,
                                                      (cyc * t18_hle_q) >> shift, slice_limit)) {
+#ifndef T18_HLE_CHECK
+            suspend_fill:
+#endif
                 hv.y = (uint8_t)y; hv.x = (uint8_t)x; hv.idx = (uint16_t)idx;
                 c->cycles += (uint64_t)((cyc * t18_hle_q) >> shift) * mult;
                 return 1;
@@ -588,14 +665,11 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
 #if defined(T18_HLE_CHECK) || defined(T18_HLE_COUNT)
     t18_hle_n++;
 #endif
-    if (t18_wg_cart && hv.kind==2 && !hv.en && x1<128 && y1<128) {
-        t18_wg_area=(x1>=x0 && y1>=(hv.a0&255u)) ?
-            (1u+x1-x0)*(1u+y1-(hv.a0&255u)) : 0;
-        t18_wg_windows++;
+    t18_fill_area=(x1<128 && y1<128 && x1>=x0 && y1>=(hv.a0&255u)) ?
+        (1u+x1-x0)*(1u+y1-(hv.a0&255u)) : 0;
 #ifdef T18_WG_VERIFY
-        wg_test_windows++;
+    wg_test_windows++;
 #endif
-    }
     t18_hle_done++;
     if (t18_hle_done_fn) t18_hle_done_fn();
 #ifdef T18_HLE_LOG
@@ -645,23 +719,36 @@ static int t18_hle_pix(arm7_t *c)
     if (n > T18_HLE_MAXL) return 0;
     uint32_t fb = rd32a(c, hv.fbv), cyc = 0, x = c->r[0] & 0xFFFFu, y = c->r[1] & 0xFFFFu;
     const uint16_t *hc = hv.en ? hct_en : HCT[hv.kind - 1u];
-    /* the fill's own path (the layers of the row picked out, as verified against the firmware); pixel_all only for
-     * rows with very many layers, as in the fill. The row is reused while calls stay on it (the label routine walks
-     * rows left to right) and the layer list is unchanged (checked by a sum of the records). */
+    /* Label writers visit the same layers for every pixel on a line.
+     * Compare the small, aligned record list directly instead of hashing
+     * every word on every call. Larger lists and mutable image headers
+     * are re-picked, so stale strides cannot leak across guest events. */
     extern uint32_t t18_flash_gen;
-    static hrow_t rw; static uint32_t rw_gen, rw_sum, rw_n;
-    uint32_t sum = 2166136261u;
-    for (uint32_t i = 0; i < n * 20u; i += 4) sum = (sum ^ g32(R0 + i)) * 16777619u;
-    if (y != pix_row_y || sum != rw_sum || n != rw_n || rw_gen != t18_flash_gen) {
-        row_pick(c, &rw, R0, n, y, hc);
-        pix_row_y = y; rw_sum = sum; rw_n = n; rw_gen = t18_flash_gen;
+    static hrow_t rw;
+    static uint32_t rw_gen, rw_n, snapshot[MIX_LAYER_BYTES*HLE_MAXR/4];
+    const uint32_t bytes=n*MIX_LAYER_BYTES;
+    if (y!=pix_row_y || n!=rw_n || rw_gen!=t18_flash_gen ||
+        bytes>sizeof snapshot || memcmp(snapshot,R0,bytes)) {
+        row_pick(c,&rw,R0,n,y,hc);
+        pix_row_y=UINT32_MAX;
+        if (bytes<=sizeof snapshot) {
+            memcpy(snapshot,R0,bytes);
+            rw_n=n; rw_gen=t18_flash_gen; pix_row_y=y;
+            for (unsigned i=0;i<rw.n;i++) {
+                const hent_t *e=rw.e+i;
+                if (!(e->m&(MFB|MSLOW)) &&
+                    g32(R0+e->i*MIX_LAYER_BYTES)-0x20000000u>=0x800000u) {
+                    pix_row_y=UINT32_MAX;
+                    break;
+                }
+            }
+        }
     }
     hf_fb = 0;
     uint32_t v = rw.slow ? pixel_all(c,R0,n,x,y,fb,&cyc,hc) :
-                  wg_can_mix() ? wg_checked_index(c,&rw,R0,x,y,fb,&cyc,hc,0) :
                                  pixel(c,&rw,R0,x,y,fb,&cyc,hc,0);
 #ifdef T18_WG_VERIFY
-    if (wg_can_mix() && !rw.slow) wg_test_labels++;
+    if (t18_can_mix() && !rw.slow) wg_test_labels++;
 #endif
     if (hv.en && hf_fb) v = ~v;                    /* (English patcher: a buffer colour comes back inverted) */
 #ifdef T18_PIX_CHECK

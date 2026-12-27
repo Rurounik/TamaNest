@@ -2256,7 +2256,7 @@ static bool wg_prepare_lines(void)
     const size_t reserve=s_game_restored ? 1152u*1024u : 44u*65536u+1200u*1024u;
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=sizeof(WgLines)+reserve)
         wg_lines=heap_caps_malloc(sizeof(WgLines),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    ESP_LOGI(TAG,"WG22 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
+    ESP_LOGI(TAG,"T18 R59 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
     return wg_lines!=NULL;
 }
 static inline void wg_line(int y,int sy,bool shade,const uint16_t *src,int width)
@@ -2279,6 +2279,7 @@ static void wg_retry_frame(void)
 /* Copy already composed lines into the two internal DMA buffers.
  * No panel command is issued until the complete rectangle is available. */
 static esp_err_t panel_cmd(uint8_t c);
+static void shotbar_overlay(int,int,int,int,uint16_t *);
 static bool wg_send_lines(int x0,int y0,int x1,int y1,int rows,bool dual)
 {
     const int w=x1-x0;
@@ -2293,6 +2294,8 @@ static bool wg_send_lines(int x0,int y0,int x1,int y1,int rows,bool dual)
             const uint16_t *src=(yy>y && id==wg_lines->row[i-1]) ? dst-w : wg_lines->pixels[id];
             memcpy(dst,src,(size_t)w*2);
         }
+        /* Staged rows can exceed a strip. Overlay only this DMA slice. */
+        shotbar_overlay(x0,x1,y,end,dma);
         const int64_t t=esp_timer_get_time();
         esp_err_t rc=esp_lv_adapter_dummy_draw_blit(s_disp,x0,y,x1,end,dma,!dual);
         if (rc!=ESP_OK) {
@@ -2690,9 +2693,9 @@ static void game_display_begin(void)
     esp_lv_adapter_set_dummy_draw(s_disp, true);
 #if !CONFIG_TAMANEST_BOARD_LCD154
     memset(&wg_disp,0,sizeof wg_disp);
-    wg_disp.active=s_t18 && t18g_wonder();
+    wg_disp.active=s_t18; /* TG18 display path only. Page shortcuts stay Wonder-only. */
     wg_try_lines=wg_disp.active;
-    if (wg_disp.active) ESP_LOGI(TAG,"WG22 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
+    if (wg_disp.active) ESP_LOGI(TAG,"T18 R59 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
 #endif
     panel_fill_black(0, 0, SCR_W, SCR_H);
     bezel_draw();
@@ -2979,13 +2982,13 @@ static void game_present(void)
     if (!r02_committed) xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
     s_ready_new = false;
 #if !CONFIG_TAMANEST_BOARD_LCD154
-    const bool wonder=s_t18 && wg_disp.active;
-    const bool first_visible=wonder && wg_first_visible(&wg_disp,(const uint16_t *)s_ready,GRAM_W*GRAM_H);
-    const bool dual=s_strip2 && !(wonder && wg_disp.retry);
+    const bool t18_panel=s_t18 && wg_disp.active;
+    const bool first_visible=t18_panel && wg_first_visible(&wg_disp,(const uint16_t *)s_ready,GRAM_W*GRAM_H);
+    const bool dual=s_strip2 && !(t18_panel && wg_disp.retry);
     /* Keep the proven startup/wake, recovery, and Bluetooth loan paths. */
-    const bool wg_can_stage=wonder && !s_show_all && !wg_disp.retry && !peer_strip_request &&
+    const bool wg_can_stage=t18_panel && !s_show_all && !wg_disp.retry && !peer_strip_request &&
         __atomic_load_n(&wg_disp.first,__ATOMIC_ACQUIRE);
-    if (wonder) {
+    if (t18_panel) {
         __atomic_store_n(&wg_disp.pending,0,__ATOMIC_RELEASE);
         if (first_visible || wg_disp.retry) s_show_all=true;
     }
@@ -3013,7 +3016,7 @@ static void game_present(void)
 #if !CONFIG_TAMANEST_BOARD_LCD154
     WgTicket wg_ticket={0};
     uint32_t wg_begin=0;
-    if (wonder) {
+    if (t18_panel) {
         wg_ticket=wg_disp.ticket; wg_disp.ticket.token=0;
         wg_begin=(uint32_t)esp_timer_get_time();
     }
@@ -3263,7 +3266,10 @@ static void game_present(void)
             memcpy(o, ((grid && s_edge[py]) ? lineG : lineN) + lx0, (size_t)w * 2);
             o += w;
         }
-        shotbar_overlay(X0, X1, Y, Ye, sb);             /* (screenshot bar at the bigger sizes) */
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        if (!stage)
+#endif
+            shotbar_overlay(X0, X1, Y, Ye, sb);
         const int64_t tb = esp_timer_get_time();
 #if CONFIG_TAMANEST_BOARD_LCD154
         bsp_r02_frame_stage(X0, Y, X1, Ye, sb);        /* (Rurounik R02: staged, sent as one batch at the end) */
@@ -3279,7 +3285,7 @@ static void game_present(void)
         /* R19 transport. Only the two existing internal buffers enter
          * the panel driver. A retry uses one buffer and waits per strip. */
         esp_err_t rc=esp_lv_adapter_dummy_draw_blit(s_disp,X0,Y,X1,Ye,sb,!dual);
-        if (wonder && rc!=ESP_OK) {
+        if (t18_panel && rc!=ESP_OK) {
             if (dual) panel_cmd(0x00);
             wg_retry_frame();
             return;
@@ -3307,9 +3313,9 @@ static void game_present(void)
         const int64_t tb=esp_timer_get_time();
         const esp_err_t rc=panel_cmd(0x00);
         s_sm_blit_us+=(uint32_t)(esp_timer_get_time()-tb);
-        if (wonder && rc!=ESP_OK) { wg_retry_frame(); return; }
+        if (t18_panel && rc!=ESP_OK) { wg_retry_frame(); return; }
     }
-    if (wonder) wg_completed(&wg_disp,wg_ticket,first_visible,wg_begin,(uint32_t)esp_timer_get_time());
+    if (t18_panel) wg_completed(&wg_disp,wg_ticket,first_visible,wg_begin,(uint32_t)esp_timer_get_time());
 #endif
 }
 
@@ -16008,7 +16014,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R58 / %.12s", now);
+        snprintf(vv, sizeof vv, "R59 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -16019,7 +16025,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R58 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R59 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -16711,9 +16717,9 @@ static void datetime_menu(void)
 static void about_screen(void)
 {
     /* Keep the six pages and all upstream credits. The first two pages identify this fork. */
-    static const char title[] = IC_ABOUT " RUROUNIK R58";
+    static const char title[] = IC_ABOUT " RUROUNIK R59";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.16.2",
-                                      "FREE SOFTWARE  -  GPL-3.0", "", "R58 SOURCE IN BUILD ZIP",
+                                      "FREE SOFTWARE  -  GPL-3.0", "", "R59 SOURCE IN BUILD ZIP",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/RELEASE-R41", "QR FOR R41 BASE" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
@@ -16743,7 +16749,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 10, "SCAN FOR R41 BASE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R58 SOURCE IN YOUR ZIP", 2);
+            vlcd_text_small_center(y0 + w + 18, "R59 SOURCE IN YOUR ZIP", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -17049,7 +17055,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R58", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R59", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

@@ -1,8 +1,8 @@
-# Rurounik R58 · Tamagotchi nano Colorful Blue Lock
+# Rurounik R59 · Meets and ON graphics test
 
-**[R58 source](./)** · [Windows build](#build-on-windows) · [Blue Lock](#nano-blue-lock) · [VS Others](#esp-now-battles) · [Release notes](docs/RELEASE_NOTES.md)
+**[R59 source](./)** · [Windows build](#build-on-windows) · [Blue Lock](#nano-blue-lock) · [VS Others](#esp-now-battles) · [Release notes](docs/RELEASE_NOTES.md)
 
-Rurounik R58 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). This source package builds on [R41](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41). The home screen shows **RUROUNIK R58** and Settings shows **R58 / 1.16.2**. The About QR points to the R41 base. This package includes the R42 and R43 fixes, FULL and standby from R44, the R45 battle shake fix and the R47 AMOLED transfer fix.
+Rurounik R59 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). This source package builds on [R41](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41). The home screen shows **RUROUNIK R59** and Settings shows **R59 / 1.16.2**. The About QR points to the R41 base. This package includes the R42 and R43 fixes, FULL and standby from R44, the R45 battle shake fix and the R47 AMOLED transfer fix.
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
@@ -18,6 +18,7 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 ## Changes since R15
 
+- **R59 test** uses M!X indexed sprites for both supported Meets and ON drawing routines. Select Smooth to group completed updates on both boards. The original display modes remain available. See the [test notes](docs/RELEASE_NOTES.md).
 - [Blue Lock](#nano-blue-lock) joined COLOUR TMGC in R55. R58 restores the missing sidesteps, reduces drawing work on both boards and limits weight training to visible A prompts.
 - [Pocket Designer and P's Station](#ps-station-and-pocket-designer-colour-tmgc) support ESP-NOW transfers. The P's checks the active flash pages when deciding how long to display **AWAY** after a Designer visit.
 - [Digivice Color Evolution](#digivice-color-evolution-colour-digimon) adds the 25th, D-3 and D-Ark families. Start with Native video. Smooth is experimental.
@@ -634,7 +635,7 @@ The full images include the bootloader, partition table and initial OTA data. Fl
 
 ## Build on Windows
 
-1. Extract the R58 source ZIP into its own folder. Install Python 3.10 or newer and Git.
+1. Extract the R59 source ZIP into its own folder. Install Python 3.10 or newer and Git.
 2. Run `00_PREPARAR.cmd` once to set up ESP-IDF 6.1.
 3. Run `01_BUILD_INCREMENTAL.cmd` to generate both full images under `build/ESPConnect/`. This step leaves the board untouched.
 4. For an application-only update on a compatible installation, close the serial monitor, connect just one board and run the matching fast update script above.

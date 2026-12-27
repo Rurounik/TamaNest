@@ -1,6 +1,31 @@
-# Rurounik R58 · Nano Blue Lock
+# Rurounik R59 · Meets and ON test
 
 This is a modified build of TamaNest 1.16.2 by WavieGotchi. [Complete source](../) · [Controls and installation](../README.md) · [R41 base](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41)
+
+## R59 · Meets and ON rendering
+
+Extract the incremental ZIP over R58 or unpack the full source ZIP into an
+empty directory. Use `FAST_UPDATE.cmd` for AMOLED 2.16 or `FAST_UPDATE_LCD.cmd`
+for LCD 1.54. R59 retains the R58 save format and partitions.
+
+The ARM core checks the drawing code in guest RAM. Both known layer layouts
+use the M!X decoder and a per-slice RGB565 palette. Opaque spans can emit
+two pixels per byte. Transparent pixels resume the layer walk, and masks,
+blending, live RGB565 and rotated sprites keep their specific sampling rules.
+The guest can interrupt a draw at the same pixel as before. A label row
+requires matching layer records and flash generation for reuse.
+
+Smooth groups completed windows and scans for direct RAM writes. The
+English patcher's direct-colour path still captures completed fills.
+Wonder Garden retains its own room, button and audio hooks. AMOLED can
+prepare large rectangles before internal DMA transfers if PSRAM permits.
+The camera bar is overlaid one DMA strip at a time. LCD keeps its batched
+transfer. The game clock, radio protocols and growth rules are unchanged.
+
+Run `bash tests/t18_host/check.sh` on Linux to compare the two samplers.
+Optional positional arguments are local 8 MiB cartridges to replay.
+The test firmware contains no ROMs or saves. Hardware timing, sound output
+and panel behaviour need on-device checks.
 
 ## R58 · Blue Lock training and standby checks
 

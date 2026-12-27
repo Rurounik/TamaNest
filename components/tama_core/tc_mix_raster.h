@@ -1,4 +1,4 @@
-/* M!X indexed sprite decoder. The S1C33 and the Wonder Garden adapter
+/* M!X indexed sprite decoder. The S1C33 and the Meets/On adapter
  * use the same 20-byte records and low-nibble-first texels. Keep addresses,
  * guest timing, visibility and palette conversion with each machine. */
 #ifndef TC_MIX_RASTER_H
