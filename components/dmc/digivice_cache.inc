@@ -70,8 +70,15 @@ void memo_init() {
     inner_math=inner[model];
     math_loop=sites[model][0]+20;
     draw.add_bp(math_loop);
-    candidates[inner_math&255]=inner_math>>8;
-    for(U ip:sites[model])if(ip)candidates[ip&255]=ip>>8;
+    // The verified D-Ark helper can run without recording scratch RAM.
+    if(!draw.ratio)candidates[inner_math&255]=inner_math>>8;
+    for(U ip:sites[model])if(ip) {
+        // With the direct descriptor helpers, tracing this volatile
+        // allocation loop costs more than walking the live entries.
+        if(ip==0x3951e && draw.find && draw.ark_alloc && draw.ark_desc &&
+           draw.bank[0] && draw.bank[1] && draw.div16)continue;
+        candidates[ip&255]=ip>>8;
+    }
 }
 
 // Called at a guest CALL or a repeatable loop boundary. A miss runs the
@@ -89,9 +96,11 @@ unsigned reuse(U target,U status,unsigned left) {
     if(inner)key^=r[3]*41+r[4]*19;
     unsigned set=(key^(key>>5)^(key>>12))&(Memo::sets-1);
     // Keep the many short-lived inner iterations out of the sets for
-    // the large display routines. The total allocation stays fixed.
+    // the large display routines. With the verified D-Ark ratio span
+    // the inner routine is never recorded. Use all 64 sets in that case
+    // with the same allocation and the same input and slice checks.
     if(inner)set=48+(set&15);
-    else if(set>=48)set-=32;
+    else if(!draw.ratio && set>=48)set-=32;
     Memo &m=*memo;
     for(auto &e:m.slots[set]) {
         if(!e.slots || e.entry!=target || !e.in.match(r,status,s.m_sb))continue;

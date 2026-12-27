@@ -1398,7 +1398,7 @@ static void dmc_session(const char *filename)
             dc_set(quit ? DC_END : DC_RUN);
         }
         /* (Rurounik PIX13) on battery with the toy dark and silent: light sleep until just before its next minute */
-        if(!quit && dc_minute_sleep(false,low || host.held || host.pulse>now,now))continue;
+        if(!quit && dc_minute_sleep(low || host.held || host.pulse>now,now))continue;
         {   /* (2026-12-22) asleep: look at the keys once a second, a key interrupt wakes us at once (as game_loop) */
             static int64_t last_key_t;
             if (s_keys) last_key_t = now;

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "dmc.h"
+#include "nano.h"
 #include "digivice.h"
 #include "tamagezi.h"
 #include <string.h>
@@ -287,6 +288,7 @@ static bool s_tgz_ui;
 static const uint16_t *tgz_view;
 static void tgz_preview(void);
 static bool tgz_gap(int x,int y);
+static volatile bool s_nano_active;
 static volatile bool s_dmc_active;  /* (Rurounik R26) a Digimon Color / Pendulum Color game: GPCE4 owns its CPU, so s_emu stays NULL */
 /* (Rurounik DigiNOW2.4) the DMC/PenC worker is paused throughout the Quick Menu. These hooks
  * only read the last complete panel image and the Digimon colour profile. */
@@ -639,7 +641,7 @@ static void rom_name_guess(const char *file, char *out, size_t n)   /* (fallback
  * of the 64 KB of code at that start (KNOWN_ROMS; add new dumps here). Unknown ROMs fall back to their family
  * and then to the file name. Everything per game (CPU profile, 4U NFC chip, name, year, shell colour, date
  * handling, status bars) follows the model. */
-typedef enum { M_UNKNOWN = 0, M_PLUS, M_HEXA, M_ID, M_IDL, M_PS, M_4U, M_4UP, M_IDM, M_IDL15, M_IDLSP, M_ON, M_MEETS, M_SOME, M_MIX, M_DMC, M_PENC, M_TAMAGEZI, M_DIGIVICE, M_PS_STATION, M_PS_DESIGNER } RomModel;
+typedef enum { M_UNKNOWN = 0, M_PLUS, M_HEXA, M_ID, M_IDL, M_PS, M_4U, M_4UP, M_IDM, M_IDL15, M_IDLSP, M_ON, M_MEETS, M_SOME, M_MIX, M_DMC, M_PENC, M_TAMAGEZI, M_DIGIVICE, M_PS_STATION, M_PS_DESIGNER, M_NANO } RomModel;
 typedef struct { RomModel m; int family; uint32_t fp, rv; bool known, unsupported; } RomInfo;   /* unsupported: a file in no family we can run (2026-12-21) */
 static void rom_path(char *out, size_t n, const char *file);   /* /sdcard/roms[/<folder>]/<file> (ROM folders, 2026-12-06) */   /* family: 0 unknown, 1 Plus Color, 2 iD, 3 TG18 (Meets / On, T18 core) */
 static const struct { RomModel m; const char *name, *year; } MODEL_INFO[] = {
@@ -653,7 +655,8 @@ static const struct { RomModel m; const char *name, *year; } MODEL_INFO[] = {
     { M_SOME, "TMGC SOME", "2019" },     { M_MIX, "TMGC M!X", "2016" },
     { M_DMC, "DIGIMON COLOR", "2023" }, { M_PENC, "PENDULUM COLOR", "2024" },
     { M_TAMAGEZI, "TAMAGEZI EN", "" }, { M_DIGIVICE, "DIGIVICE COLOR", "" },
-    { M_PS_STATION, "P'S STATION", "" }, { M_PS_DESIGNER, "POCKET DESIGNER", "" } };
+    { M_PS_STATION, "P'S STATION", "" }, { M_PS_DESIGNER, "POCKET DESIGNER", "" },
+    { M_NANO, "NANO BLUE LOCK", "" } };
 static bool ps_model(RomModel m) { return m==M_PS_STATION || m==M_PS_DESIGNER; }
 #define PS_KANTO_TC 0x27e2292au
 #define PS_KANTO_PATCH 0x7bff8cd0u
@@ -755,6 +758,7 @@ static void rom_identify(const char *file, RomInfo *ri)
     int hit = -1;
     for (int i = 0; have && i < s_ridx_n; i++)
         if (s_ridx[i].key == key) { if (s_ridx[i].size == (uint32_t)st.st_size && s_ridx[i].mtime == (uint32_t)st.st_mtime) hit = i; break; }
+    if (hit>=0 && nano_header(s_ridx[hit].v0, s_ridx[hit].size) && !s_ridx[hit].fp) hit=-1;
     /* R38 stored the low-window Station vector without a fingerprint. */
     if (hit>=0 && s_ridx[hit].v4==TC_PS_STATION_RV && !s_ridx[hit].fp) hit=-1;
     /* R16 did not fingerprint this layout. Refresh the old negative entry once. */
@@ -783,7 +787,7 @@ static void rom_identify(const char *file, RomInfo *ri)
         /* (2026-12-22, players' iD L English dump: 8,386,560 bytes = 2 KB short of 8 MB; the missing end is blank flash)
          * 8 MB layouts accept files up to 64 KB short - the loaders fill the rest with 0xFF */
         const bool size8 = size >= 0x7F0000 && size <= 0x800000;
-        if (v0 == DV_HEADER && size == DV_BYTES) {
+        if (nano_header(v0, size) || (v0 == DV_HEADER && size == DV_BYTES)) {
             code = 0;
         } else if (v0 == TGZ_HEADER && size == TGZ_ROM_BYTES) {
             code = 0;     /* claim this 4 MiB layout only after checking its fingerprint */
@@ -821,7 +825,11 @@ static void rom_identify(const char *file, RomInfo *ri)
             }
             if (ri->family == 4 && h == DMC_FP_V1 && f && buf_dmc_mod_check(f)) h = DMC_FP_MOD;   /* legacy Ver.1 mod */
             ri->fp = h;
-            if (v0 == DV_HEADER && size == DV_BYTES && dv_model(h)) {
+            if (nano_header(v0, size)) {
+                if (h == NANO_BL_FP) {
+                    ri->m = M_NANO; ri->family = 7; ri->known = true; ri->rv = v0;
+                }
+            } else if (v0 == DV_HEADER && size == DV_BYTES && dv_model(h)) {
                 /* Cache the edition marker in the otherwise unused second vector. */
                 if (f) v4 = dv_edition(f, dv_model(h));
                 ri->m = M_DIGIVICE; ri->family = 6; ri->known = true; ri->rv = v4;
@@ -924,7 +932,7 @@ static void rom_display_name(const char *file, char *out, size_t n)
     } else if (ri->m == M_DIGIVICE) snprintf(out, n, "%s", dv_title(dv_model(ri->fp), ri->rv));
     else if (ri->m==M_PS_STATION) snprintf(out,n,"P'S STATION%s",
         ri->fp==PS_KANTO_TC ? " TC" : ri->fp==PS_KANTO_PATCH ? " PATCH" : "");
-    else if (ri->m == M_TAMAGEZI) snprintf(out, n, "%s", MODEL_INFO[M_TAMAGEZI].name);
+    else if (ri->m == M_TAMAGEZI || ri->m == M_NANO) snprintf(out, n, "%s", MODEL_INFO[ri->m].name);
     else if (ri->m != M_UNKNOWN && (name_has(file, "export") || ends_with_ci(file, ".sav")))   /* an imported export (TamaNest, TamaEmu, Paramix) */
         snprintf(out, n, "%s EXP", MODEL_INFO[ri->m].name);
     else if (ri->m == M_MIX) snprintf(out, n, "M!X %s", mix_edition(ri->rv));
@@ -2022,7 +2030,7 @@ static void bars_draw(void)                        /* display task */
 {
     if (!s_bars_on || !s_bar_game || s_size_q > 12) return;
     const bool ps = s_bar_game == 2, idl = s_bar_game == 3, u4 = s_bar_game == 4, on = s_bar_game == 5;
-    const uint16_t (*icons)[16][16] = (ps || u4 || on) ? FOOD_BALL : FOOD_BOWL;   /* Meets / On: rice balls too */   /* rice balls: P's, 4U; rice bowls: Plus Color, iD L */
+    const FoodIconSet *icons = (ps || u4 || on) ? &FOOD_BALL : &FOOD_BOWL;
     const int hmax = s_bar_hmax > 0 ? s_bar_hmax : ps ? 4 : idl ? 19 : (u4 || on) ? 30 : 10;           /* happiness: P's 0..4 (quarters), iD L friend level 0..19 (the game's own
                                                         * maximum: 19 after candies and toys; its box looks full there), Plus Color 0..10 */
     const FoodRom *fr = (s_food_game && s_food.n) ? &s_food : NULL;   /* the game's own icons */
@@ -2053,7 +2061,7 @@ static void bars_draw(void)                        /* display task */
                     c = (full_) ? fr->ic[(k_) % fr->n][y][x] : 0; \
                     if (!c && (!(full_) || fr->under) && fr->empty_ok) c = fr->empty[y][x];   /* the game's empty circle (P's, 4U: under the food) */ \
                 } \
-                else if (full_) c = icons[(k_) & 3][y][x]; \
+                else if (full_) c = icons->colour[(k_) & 3][icons->index[y][x]]; \
                 else {                                 /* empty slot: a small plate in shades of the shell */ \
                     uint8_t m = FOOD_PLATE[y][x]; \
                     c = !m ? 0 : !bg ? (m == 1 ? RGB565(110, 110, 110) : RGB565(60, 60, 60)) \
@@ -3620,6 +3628,7 @@ static uint8_t keys_poll(void)
 #define T18_NOTE_LOOK_MS     96  /* reserve while the first note is unfinished */
 static volatile uint32_t t18_audio_starved, t18_audio_full;
 #define COLOUR_NOTE_LOOK_MS 100
+#define NANO_LATENCY_MS      32  /* four 8 ms DAC blocks */
 #define COLOUR_LATENCY_MS   100
 #define MIX_LATENCY_MS       48   /* taps and short beeps */
 #define MIX_LOOK_MS          96   /* reserve for an unfinished first note */
@@ -3673,9 +3682,22 @@ static void publish_cycles(uint64_t c)
 {
     portENTER_CRITICAL(&s_pub_lock); s_pub_cycles = c; portEXIT_CRITICAL(&s_pub_lock);
 }
-static uint64_t read_cycles(void)
+/* Nano's DAC can finish an active gate without reading the CPU thread's
+ * RAM. The time and the remaining duration must belong to the same slice. */
+static uint32_t s_nb_gate_us;
+static void publish_nano_cycles(uint64_t ns,uint32_t gate_us)
 {
-    portENTER_CRITICAL(&s_pub_lock); uint64_t c = s_pub_cycles; portEXIT_CRITICAL(&s_pub_lock);
+    portENTER_CRITICAL(&s_pub_lock);
+    s_pub_cycles=ns;
+    s_nb_gate_us=gate_us;
+    portEXIT_CRITICAL(&s_pub_lock);
+}
+static uint64_t read_cycles(uint32_t *gate_us)
+{
+    portENTER_CRITICAL(&s_pub_lock);
+    uint64_t c=s_pub_cycles;
+    *gate_us=s_nb_gate_us;
+    portEXIT_CRITICAL(&s_pub_lock);
     return c;
 }
 
@@ -3942,13 +3964,14 @@ static void audio_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-        if (s_dmc_active && !s_vlcd_direct && dc_audio_warming(&last_sound)) {
+        if ((s_dmc_active || s_nano_active) && !s_vlcd_direct && dc_audio_warming(&last_sound)) {
             started=false; hz=0;
             memset(pcm,0,AUDIO_CHUNK*sizeof(*pcm));
             esp_codec_dev_write(s_spk_dev,pcm,AUDIO_CHUNK*sizeof(*pcm));
             continue;
         }
-        uint64_t emu = read_cycles();                                   /* guest ns */
+        uint32_t gate_us;
+        uint64_t emu = read_cycles(&gate_us);                           /* guest ns */
         const bool short_classic = s_cls;
         const bool wg_audio = s_t18 && s_wg_hybrid;
         if (!wg_audio || !started) { score_pos=WG_LENGTH; score_events=false; }
@@ -3957,9 +3980,11 @@ static void audio_task(void *arg)
         if (!started || !mix_guest) tap=(MixTap){0};
         else if (!link_audio) tap.match=tap.play=0;
         const bool mix_audio = mix_guest || wg_audio;
-        const bool fast_audio = mix_audio || s_t18 || s_dmc_active;
-        const uint32_t lat_ms = mix_audio ? MIX_LATENCY_MS : (s_t18 || s_dmc_active) ? AUDIO_LATENCY_T18_MS : short_classic ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
-        const uint64_t look = (uint64_t)(mix_audio ? MIX_LOOK_MS : s_dmc_active ? AUDIO_LATENCY_T18_MS : s_t18 ? T18_NOTE_LOOK_MS : short_classic ? CLASSIC_NOTE_LOOK_MS : COLOUR_NOTE_LOOK_MS) * 1000000ULL;
+        const bool nano_audio = s_nano_active;
+        const bool direct_audio = s_dmc_active || nano_audio;
+        const bool fast_audio = mix_audio || s_t18 || direct_audio;
+        const uint32_t lat_ms = nano_audio ? NANO_LATENCY_MS : mix_audio ? MIX_LATENCY_MS : (s_t18 || s_dmc_active) ? AUDIO_LATENCY_T18_MS : short_classic ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
+        const uint64_t look = (uint64_t)(nano_audio ? NANO_LATENCY_MS : mix_audio ? MIX_LOOK_MS : s_dmc_active ? AUDIO_LATENCY_T18_MS : s_t18 ? T18_NOTE_LOOK_MS : short_classic ? CLASSIC_NOTE_LOOK_MS : COLOUR_NOTE_LOOK_MS) * 1000000ULL;
         uint64_t lat = (uint64_t)lat_ms * 1000000ULL;
         uint64_t chunk = (uint64_t)AUDIO_CHUNK * 1000000000ULL / AUDIO_RATE;   /* guest ns per chunk at real speed */
         if (emu < lat) { vTaskDelay(pdMS_TO_TICKS(5)); continue; }
@@ -3969,12 +3994,20 @@ static void audio_task(void *arg)
          * skipping silences only, so they jump only when more than 3 s behind) */
         if (!started || target > aclk + 375 * chunk) {
             aclk = target > chunk ? target - chunk : 0;
-            if (s_dmc_active && s_tone_tail!=__atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE)) {
+            if (direct_audio && s_tone_tail!=__atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE)) {
                 uint64_t first=s_tone_q[s_tone_tail & (TONE_Q-1)].ns;
                 if (first<aclk) aclk=first;
             }
             started = true; s_t18_grp_end = 0;
         }
+
+        /* A physical button can cut a gate short. If the DAC just ran
+         * ahead of the producer, don't skip a newly queued attack. */
+        if(nano_audio && s_tone_tail!=__atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE)) {
+            uint64_t first=s_tone_q[s_tone_tail & (TONE_Q-1)].ns;
+            if(first<aclk)aclk=first;
+        }
+        const uint64_t gate_end=emu+(uint64_t)gate_us*1000u;
 
         /* How much guest time this chunk covers: normally one chunk; less if the emulator is behind
          * (sound slows down with it), a little more if we are lagging (catch up gently). */
@@ -4012,8 +4045,8 @@ static void audio_task(void *arg)
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));   /* tone_hook wakes us for a sound */
             continue;
         }
-        if (!s_audio_open && s_tone_tail != s_tone_head && (!s_dmc_active || s_sound)) {
-            if (s_dmc_active && !s_vlcd_direct) continue; /* arrived during this block, warm on the next pass */
+        if (!s_audio_open && s_tone_tail != s_tone_head && (!direct_audio || s_sound)) {
+            if (direct_audio && !s_vlcd_direct) continue; /* arrived during this block, warm on the next pass */
             audio_power(true);
             last_sound = esp_timer_get_time();
             /* the queued sound plays AUDIO_LATENCY_MS after it happened; hold it back a little more if
@@ -4056,31 +4089,34 @@ static void audio_task(void *arg)
         /* The ON source can publish 2 ms at a time to the M!X clock.
          * A DAC block always costs 8 ms. Never map a partial guest block
          * to all 256 samples. Keep the unplayed data for the next write. */
-        if ((wg_audio || link_audio || s_dmc_active) && adv<chunk) {
+        if ((wg_audio || link_audio || direct_audio) && adv<chunk) {
             const bool active=score_pos<WG_LENGTH || hz || aclk<s_t18_grp_end+T18_GROUP_GAP_NS;
             const uint64_t limit=active ? emu : target;
             adv=(limit>=aclk+chunk) ? chunk : 0;
         }
+        // Only the active Nano oscillator may outlive a late producer.
+        // Keep its DAC frequency fixed, including in the final partial block.
+        if(nano_audio && hz && !adv)adv=chunk;
         if (hz && adv < chunk) {
             if (mix_audio && !wg_audio) mix_audio_starved++;
             else if (s_t18) t18_audio_starved++;
         }
         /* R12 deliberately pauses guest time during a transfer. Do not
          * sustain the last buzzer forever if that pause drains the buffer. */
-        const bool block_hold = !adv && (link_audio || s_dmc_active || (s_t18 && (wg_audio || emu <= aclk)));
+        const bool block_hold = !adv && (link_audio || direct_audio || (s_t18 && (wg_audio || emu <= aclk)));
         uint32_t inc = 0;
         bool loud = false;
         /* Meets / On (2026-12-03): the real piezo buzzer's sound (piezo_set: harmonics weighted like the owner's recording of
          * a real Tamagotchi On; the same notes and timing as the plain square wave) */
         static uint32_t pz_hz, pz_n, pz_inc[8], pz_ph[8], pz_env; static bool pz_soft; static int32_t pz_amp[8];
         static int16_t *pz_sin;                                            /* 1024 entries (PSRAM) */
-        if (!s_dmc_active && !pz_sin && (pz_sin = heap_caps_malloc(1024 * 2, MALLOC_CAP_SPIRAM)))
+        if (!direct_audio && !pz_sin && (pz_sin = heap_caps_malloc(1024 * 2, MALLOC_CAP_SPIRAM)))
             for (int k = 0; k < 1024; k++) pz_sin[k] = (int16_t)(32767.0 * sin(2.0 * M_PI * k / 1024.0));
         for (int i = 0; i < AUDIO_CHUNK; i++) {
             uint64_t c = aclk + adv * (uint64_t)i / AUDIO_CHUNK;
-            while (wg_audio ? (!block_hold && (int32_t)(wg_head-s_tone_tail)>0) : (!(s_dmc_active && block_hold) && s_tone_tail!=s_tone_head)) {
+            while (wg_audio ? (!block_hold && (int32_t)(wg_head-s_tone_tail)>0) : (!(direct_audio && block_hold) && s_tone_tail!=s_tone_head)) {
                 ToneEvt *ev = &s_tone_q[s_tone_tail & (TONE_Q - 1)];
-                if (ev->ns > c) break;
+                if (ev->ns > c || (nano_audio && ev->ns>=emu)) break;
                 hz = ev->hz;
                 if (mix_guest) {
                     if (!link_audio) mix_tap_learn(&tap,ev->ns,hz);
@@ -4108,6 +4144,7 @@ static void audio_task(void *arg)
                 }
                 s_tone_tail++;
             }
+            if(nano_audio && c>=gate_end)hz=0;
             /* A confirmed ROM score can finish on the DAC clock while
              * the ARM producer works on the next frame. No synthetic
              * button beep, and no access to game memory on this task. */
@@ -4119,8 +4156,13 @@ static void audio_task(void *arg)
                 voice=score_pos%WG_BEAT<4*WG_UNIT ? score.pitch[score_pos/WG_BEAT] : 0;
                 score_pos++;
             }
-            if (s_dmc_active && s_audio_mode == AU_PIEZO) {
-                pcm[i]=dc_piezo_sample(&dc_osc,audio_hold ? 0 : voice,AUDIO_RATE,BUZZER_AMPLITUDE*s_sound/100);
+            if ((direct_audio && s_audio_mode==AU_PIEZO) ||
+                (nano_audio && s_audio_mode==CL_AUDIO_ENHANCED)) {
+                uint32_t buzz=audio_hold ? 0 : voice;
+                if(nano_audio && buzz)buzz|=DC_NANO_PROFILE;
+                int level=BUZZER_AMPLITUDE*s_sound/100;
+                if(nano_audio && s_audio_mode==AU_PIEZO)level=level*3/4;
+                pcm[i]=dc_piezo_sample(&dc_osc,buzz,AUDIO_RATE,level);
                 if(pcm[i])loud=true;
             } else if (s_audio_mode && s_audio_mode != AU_PIEZO) {                 /* FILTERED / ENHANCED (classic_audio.h) */
                 static cl_audio cla;
@@ -4189,7 +4231,8 @@ static void audio_task(void *arg)
         /* classics with their screen on keep the speaker on: their beeps answer button presses, and waking the speaker
          * first held every beep back by AUDIO_WAKE_MS (2026-12-06). They keep the board awake anyway. */
         /* Keep the colour games' idle timeout, including DMC after a wake. */
-        const bool cls_awake = s_cls && s_cls_scr_on;
+        const bool cls_awake = (s_cls && s_cls_scr_on) ||
+            (nano_audio && !s_lcd_off_shown && s_sound && !s_vlcd_direct);
         if (cls_awake && !s_audio_open) { audio_power(true); last_sound = tnow; }
         if (s_audio_open && tnow - last_sound > AUDIO_OFF_AFTER_MS * 1000LL && !cls_awake) audio_power(false);
         if (s_audio_open) esp_codec_dev_write(s_spk_dev, pcm, AUDIO_CHUNK * sizeof(int16_t));   /* paces this loop */
@@ -4209,16 +4252,21 @@ static char s_loading_name[24];
  * distance travelled, so it really rolls (one 1/8 turn per 5 px; the egg's outline is ~40 px round). */
 static void egg_draw(int which, int fill, int xc, int by)
 {
-    const uint8_t (*f)[EGG_N] = which == 0 ? EGG_A[(fill / 5) & 7] : EGG_B[(fill / 5) & 7];
-    int bot = which == 0 ? EGG_A_BOTTOM[(fill / 5) & 7] : EGG_B_BOTTOM[(fill / 5) & 7];
+    int frame = (fill / 5) & 7;
+    const uint8_t *f = which == 0 ? EGG_A[frame] : EGG_B[frame];
+    int bot = which == 0 ? EGG_A_BOTTOM[frame] : EGG_B_BOTTOM[frame];
     int ex = xc - EGG_N / 2, ey = by - 3 - bot;
     static const uint8_t COL[7] = { 0, 0, 1, 2, 3, XSHINE, XSPOTSH };   /* see loading_eggs.h */
     /* (DARK theme: a light egg - body in the text colour, mid spots, near-black outline, white shine) */
     static const uint8_t COLD[7] = { 0, 2, 1, XDKBAR, XSHINE, XW, XSPOTSH };
     const uint8_t *cm = s_theme_dark ? COLD : COL;
-    for (int r = 0; r < EGG_N; r++)
-        for (int c = 0; c < EGG_N; c++)
-            if (f[r][c]) vlcd_rect(ex + c, ey + r, 1, 1, cm[f[r][c]]);
+    for (int r = 0; r < EGG_N; r++) {
+        const uint8_t *row = EGG_ROWS[f[r]];
+        for (int c = 0; c < EGG_N; c++) {
+            const uint8_t pixel = egg_pixel(row, c);
+            if (pixel) vlcd_rect(ex + c, ey + r, 1, 1, cm[pixel]);
+        }
+    }
 }
 /* Minimum loading time (owner 2026-11-22): a game already in the ROM store loads in a blink, so the egg only
  * flashed past. The bar never runs ahead of LOAD_MIN_MS of animation; loading_finish() rolls it to the end. */
@@ -8706,8 +8754,10 @@ static void cls_restart(void)                      /* RESTART ROM: the toy's res
 static void dmc_session(const char *filename);
 static void tgz_session(const char *filename);
 static void digivice_session(const char *filename);
+static void nano_session(const char *filename);
 static bool game_start(const char *filename)
 {
+    if (rom_info(filename)->m == M_NANO) { nano_session(filename); return false; }
     if (rom_info(filename)->m == M_DIGIVICE) { digivice_session(filename); return false; }
     if (rom_info(filename)->m == M_TAMAGEZI) { tgz_session(filename); return false; }
     /* The GPCE4 session owns its entire task and display lifecycle. */
@@ -9919,7 +9969,7 @@ static int s_rom_count;
 #define RF_DIGI "CLASSIC DIGIMON"
 #define RF_OTHER "CLASSIC OTHER"                 /* (owner 2026-12-22) Pokemon mini games, Pocket Pikachu */
 #define RF_CDIGI "COLOUR DIGIMON"                /* (owner 2026-12-22) Digimon Color / Pendulum Color: roms/COLOUR DIGIMON/DMC, PENC */
-static const char *const RF_TOYS[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "MIX", "ON", "DMC", "PENC", "DIGIVICE" };   /* (the DLC folders' names; MIX, DMC, PENC: Rurounik R26) */
+static const char *const RF_TOYS[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "MIX", "ON", "DMC", "PENC", "DIGIVICE", "NANO" };   /* (the DLC folders' names; MIX, DMC, PENC: Rurounik R26) */
 /* ROM FOLDERS (2026-12-06, owner): roms/ may hold folders (two levels since 2026-12-22), named as the player likes. Everything that
  * remembers a game (saves, ROM store, pins, shell colour, notices) uses the file NAME only, so moving a file between
  * folders changes nothing; the same name in two folders: the first one found is used. */
@@ -10034,7 +10084,7 @@ static void scan_roms(void)
     for (int i = 0; i < s_rom_count; i++) models[i] = rom_info(s_rom_file[i])->m;
     for (int i = 0; i < s_rom_count; i++) {
         RomModel mi = models[i];
-        if (mi == M_TAMAGEZI || mi == M_DIGIVICE || ps_model(mi)) continue;
+        if (mi == M_TAMAGEZI || mi == M_DIGIVICE || mi == M_NANO || ps_model(mi)) continue;
         bool dup = false;
         for (int j = 0; j < s_rom_count; j++) if (j != i && mi != M_UNKNOWN && models[j] == mi && !name_has(s_rom_file[j], "export")) { dup = true; break; }
         if (!dup || name_has(s_rom_file[i], "export")) continue;
@@ -10205,7 +10255,7 @@ static void pet_list_entry(const char *file, uint16_t *thumb, ListPic *lp, time_
     if (!pp) pp = heap_caps_malloc(sizeof(PetPic), MALLOC_CAP_SPIRAM);
     lp->px = NULL; *t = 0; memset(age, 0, 25);
     int tw, th;
-    {   char path[160]; struct stat st; save_path(path, sizeof path, file, rom_base(file)==M_DIGIVICE ? DV_SAVE : rom_base(file)==M_TAMAGEZI ? ".tgz.sav" : ".sav");
+    {   char path[160]; struct stat st; save_path(path, sizeof path, file, rom_base(file)==M_NANO ? NANO_SAVE : rom_base(file)==M_DIGIVICE ? DV_SAVE : rom_base(file)==M_TAMAGEZI ? ".tgz.sav" : ".sav");
         if (stat(path, &st) == 0) *t = st.st_mtime;   }
     static PetPic *lfr[PET_FRAMES];                /* (the walking frames: which way the picture should face) */
     int lfn = 0; uint16_t lhb = 0;
@@ -10262,7 +10312,7 @@ static void pet_stamps(const char *file, uint32_t st[6])   /* size and date of t
     static const char *const EXT[3] = { ".sav", ".pet", ".age" };
     if (s_sst_n < 0) save_stamps_scan();
     for (int k = 0; k < 3; k++) {
-        char path[160]; save_path(path, sizeof path, file, !k && rom_base(file)==M_DIGIVICE ? DV_SAVE : !k && rom_base(file)==M_TAMAGEZI ? ".tgz.sav" : EXT[k]);
+        char path[160]; save_path(path, sizeof path, file, !k && rom_base(file)==M_NANO ? NANO_SAVE : !k && rom_base(file)==M_DIGIVICE ? DV_SAVE : !k && rom_base(file)==M_TAMAGEZI ? ".tgz.sav" : EXT[k]);
         const char *nm = strrchr(path, '/') + 1;
         const uint32_t h = rs_fnv((const uint8_t *)nm, strlen(nm));
         st[2 * k] = st[2 * k + 1] = 0xFFFFFFFFu;
@@ -10375,7 +10425,7 @@ static void rom_pets_load(ListPic *rpic, time_t *rtime, int cdigi)   /* each ROM
     for (int i = 0; i < s_rom_count; i++) {
         const RomModel b = rom_base(s_rom_file[i]);
         if (cdigi >= 0 && colour_list(b) != cdigi) { rpic[i].px = NULL; rtime[i] = 0; s_rom_sub[i][0] = 0; continue; }
-        if (b == M_TAMAGEZI || b == M_DIGIVICE || ps_model(b)) {
+        if (b == M_TAMAGEZI || b == M_DIGIVICE || b == M_NANO || ps_model(b)) {
             pet_cached_entry(s_rom_file[i], &rpic[i], &rtime[i], s_rom_sub[i], sizeof s_rom_sub[i]);
             snprintf(s_rom_sub[i], sizeof s_rom_sub[i], "%.22s\n%s", s_rom_file[i], rtime[i] ? "RESUME" : "NEW GAME");
             continue;
@@ -11709,6 +11759,7 @@ static const char *rom_folder_of(const char *file)   /* its standard folder insi
     case M_MIX:  return RF_COLOUR "/MIX";
     case M_DMC:  return RF_CDIGI "/DMC";
     case M_PENC: return RF_CDIGI "/PENC";
+    case M_NANO: return RF_COLOUR "/NANO";
     case M_DIGIVICE: return RF_CDIGI "/DIGIVICE";
     case M_TAMAGEZI: return RF_VPETS;
     case M_ON: case M_MEETS: case M_SOME: return RF_COLOUR "/ON";
@@ -12330,7 +12381,7 @@ static const char *audio_name(int m)              /* (2026-12-15, owner: same na
 }
 static void audio_pick(void)
 {
-    const int n = (s_tgz_ui || __atomic_load_n(&tgz_active,__ATOMIC_ACQUIRE) || s_dmc_active || (s_emu && !s_t18 && !s_cls)) ? AU_PIEZO + 1 : CL_AUDIO_COUNT;   /* (PIEZO: colour games; Meets/On ORIGINAL is it) */
+    const int n = (s_nano_active || s_tgz_ui || __atomic_load_n(&tgz_active,__ATOMIC_ACQUIRE) || s_dmc_active || (s_emu && !s_t18 && !s_cls)) ? AU_PIEZO + 1 : CL_AUDIO_COUNT;   /* (PIEZO: colour games; Meets/On ORIGINAL is it) */
     const char *names[AU_PIEZO + 1];
     for (int i = 0; i <= AU_PIEZO; i++) names[i] = audio_name(i);
     int r = option_pick(IC_AUDIO " TONE", names, n, s_audio_mode < n ? s_audio_mode : CL_AUDIO_ENHANCED, audio_info);
@@ -15957,7 +16008,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R41 / %.12s", now);
+        snprintf(vv, sizeof vv, "R58 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -15968,7 +16019,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R41 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R58 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -16660,10 +16711,10 @@ static void datetime_menu(void)
 static void about_screen(void)
 {
     /* Keep the six pages and all upstream credits. The first two pages identify this fork. */
-    static const char title[] = IC_ABOUT " RUROUNIK R41";
+    static const char title[] = IC_ABOUT " RUROUNIK R58";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.16.2",
-                                      "FREE SOFTWARE  -  GPL-3.0", "", "SOURCE FOR THIS EDITION",
-                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/RELEASE-R41", "SCAN QR ON NEXT PAGE" };
+                                      "FREE SOFTWARE  -  GPL-3.0", "", "R58 SOURCE IN BUILD ZIP",
+                                      "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/RELEASE-R41", "QR FOR R41 BASE" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
@@ -16691,8 +16742,8 @@ static void about_screen(void)
             for (int r = 0; r < n; r++)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
-            vlcd_text_small_center(y0 + w + 10, "SCAN FOR R41 SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "AND DOWNLOAD LINKS", 2);
+            vlcd_text_small_center(y0 + w + 10, "SCAN FOR R41 BASE", 2);
+            vlcd_text_small_center(y0 + w + 18, "R58 SOURCE IN YOUR ZIP", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -16869,6 +16920,7 @@ static void settings_menu(void)
 #include "dmc_session.inc"
 #include "tamagezi_session.inc"
 #include "digivice_session.inc"
+#include "nano_session.inc"
 
 static void ui_task(void *arg)
 {
@@ -16997,7 +17049,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R41", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R58", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }
@@ -17107,7 +17159,7 @@ static void ui_task(void *arg)
                 for (int j = 0; j < s_rom_count; j++)
                     if (rom_base(s_rom_file[j]) == b) {
                         snprintf(stwo[sn], sizeof stwo[sn], "%s\n%s", s_rom_name[j], s_rom_sub[j]);
-                        si[sn] = stwo[sn]; sy[sn] = (b == M_DMC || b == M_PENC || b == M_DIGIVICE) ? "" : rom_year(s_rom_file[j]); sp[sn] = rpic[j]; sk[sn++] = j;
+                        si[sn] = stwo[sn]; sy[sn] = (b == M_DMC || b == M_PENC || b == M_DIGIVICE || b == M_NANO) ? "" : rom_year(s_rom_file[j]); sp[sn] = rpic[j]; sk[sn++] = j;
                     }
                 if (sub_sel >= sn) sub_sel = 0;
                 s_list_right = sy; s_list_pics = sp; s_list_rows = 5; s_list_three = true;

@@ -38,6 +38,10 @@ endif()
 
 # 2026-12-03: the firmware is built for size (room for Bluetooth); main keeps -O2 (screen conversion, sound, emulator glue)
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
+# Save OTA space in setup and file tools. Keep gameplay, audio, display
+# and radio timing on the existing optimisation settings.
+set_source_files_properties(file_server.c wifi_update.c dlc.c png_out.c
+    skin_img.c jpg_thumb.c food_rom.c PROPERTIES COMPILE_OPTIONS "-Os")
 idf_component_get_property(LVGL_LIB lvgl__lvgl COMPONENT_LIB)
 target_compile_options(
     ${LVGL_LIB}

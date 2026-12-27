@@ -1,8 +1,8 @@
-# Rurounik R41
+# Rurounik R58 · Tamagotchi nano Colorful Blue Lock
 
-**[Download R41 for AMOLED 2.16″ or LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r41)** · [Install over USB](#installing) · [Build on Windows](#build-on-windows) · [Release notes](docs/RELEASE_NOTES.md)
+**[R58 source](./)** · [Windows build](#build-on-windows) · [Blue Lock](#nano-blue-lock) · [VS Others](#esp-now-battles) · [Release notes](docs/RELEASE_NOTES.md)
 
-Rurounik R41 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). The home screen shows **RUROUNIK R41**. Settings shows **R41 / 1.16.2**. [Source for this edition](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41).
+Rurounik R58 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). This source package builds on [R41](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41). The home screen shows **RUROUNIK R58** and Settings shows **R58 / 1.16.2**. The About QR points to the R41 base. This package includes the R42 and R43 fixes, FULL and standby from R44, the R45 battle shake fix and the R47 AMOLED transfer fix.
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
@@ -18,11 +18,47 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 ## Changes since R15
 
+- [Blue Lock](#nano-blue-lock) joined COLOUR TMGC in R55. R58 restores the missing sidesteps, reduces drawing work on both boards and limits weight training to visible A prompts.
 - [Pocket Designer and P's Station](#ps-station-and-pocket-designer-colour-tmgc) support ESP-NOW transfers. The P's checks the active flash pages when deciding how long to display **AWAY** after a Designer visit.
 - [Digivice Color Evolution](#digivice-color-evolution-colour-digimon) adds the 25th, D-3 and D-Ark families. Start with Native video. Smooth is experimental.
 - [Colour VPets](#colour-vpets) includes Tamagezi EN. Both Pocket Pikachu models appear under CLASSIC OTHER.
 
 The new emulators and accessory features are in beta. Back up your microSD saves and Bank before switching builds. Provide your own ROMs and BIOS files.
+
+## Nano Blue Lock
+
+Copy your own **8 MiB Blue Lock** dump to `roms/COLOUR TMGC/NANO/` on the microSD.
+The launcher identifies this revision by content. Any ordinary `.bin` filename
+works. Keep that name once you start playing so the launcher finds your save.
+Select **COLOUR TMGC → NANO BLUE LOCK**. No separate internal ROM is required.
+
+- A cycles through choices. B confirms and is the only button that wakes the screen. A short C goes back.
+- On the character screen, A opens the menu and B shows the clock. On the clock,
+  press A+C together to adjust the time.
+- Use physical buttons only. In all three training games C goes directly to
+  the cartridge on press. Finish or leave training before opening the Quick Menu.
+- In weight training, tap A repeatedly while it is visible. Release and press
+  again after the next prompt appears. Taps in the blank interval do not count.
+- Outside training, hold C alone for two seconds for the Nest Quick Menu.
+  A short C is delivered on release. The menu includes Picture,
+  brightness, sound, tone, screenshot, save and quit, power off, reset and export.
+  The default size shows the entire frame. FULL crops four guest pixels per side.
+
+**Timing** uses one calibrated cycle budget across the game. The cartridge
+selects the duration of each scene. The clock and buzzer continue during
+a late frame. See the [R58 checks](docs/RELEASE_NOTES.md) for the original
+handheld comparison, input latency and the limits of the host tests.
+
+**Audio** defaults to Enhanced. Enhanced and Piezo use the Blue Lock buzzer
+profile. Piezo is quieter. The saved mode is kept when updating from R55.
+
+On first launch the cartridge may offer **CONTINUE** and **RESET**. Choose
+CONTINUE to keep its player data. To start fresh, choose RESET and confirm YES
+inside the game. **Reset ROM** in the Nest menu restarts the virtual device and
+keeps its flash. The emulator opens the original BIN read-only. It stores its
+own state and writable sectors in `saves/<name>.nano.sav`. The previous valid
+checkpoint is kept as `.nano.bak`. Time advances while playing and during
+in-session sleep. A closed session resumes at its saved time.
 
 ## Screenshots
 
@@ -137,7 +173,14 @@ to include both new editions. Keep a copy of the old saves directory if you plan
 
 ### Digivice Color Evolution (COLOUR DIGIMON)
 
-**R38 beta for AMOLED 2.16 and LCD 1.54** supports the 32 MiB Digivice 25th White,
+**R54 for D-3, Digivice 25th and D-Ark** shares sprite composition between
+the two existing tasks in Native and Smooth. Core 1 runs the cartridge
+and sound generator. Core 0 draws a prepared scene when all required
+textures are resident. A missing texture stays on the cartridge task.
+All three models use the R47 display safeguards. Keep your ROM, save
+and settings. See the [release notes](docs/RELEASE_NOTES.md).
+
+**R54 beta for AMOLED 2.16 and LCD 1.54** supports the 32 MiB Digivice 25th White,
 D-3 Daisuke, Ken and Paildramon, and D-Ark Blue and Red cartridges tested so far.
 Place your own `.bin` files in `roms/COLOUR DIGIMON/DIGIVICE/`. No separate BIOS is needed.
 Choose any distinct filenames that fit in 63 bytes including the extension.
@@ -149,19 +192,23 @@ A rescan retries incomplete Digivice fingerprints in the SD index.
 
 | Control | Action during play |
 | --- | --- |
-| A | Confirm |
-| B | Back or cancel |
+| A | D-Ark left or back. D-3 and 25th confirm. |
+| B | D-Ark right or confirm. D-3 and 25th back. |
 | Tap C | Power on the D-3 and D-Ark. On the four-key 25th, TamaNest pauses the game and turns off the panel. Press any button to wake. |
 | Hold C for two seconds | Open the TamaNest quick menu without sending Power |
-| Left or top edge | Previous, left on the D-3 or up on the D-Ark and 25th |
-| Right or bottom edge | Next, right on the D-3 or down on the D-Ark and 25th |
-| Hold C first, then A or B on D-Ark | A moves up and B moves down. Release all buttons before using Power or the quick menu. |
+| Touch left or right | D-Ark left sends the same command as A (left/back), right as B (right/confirm). D-3 and 25th keep their usual directions. |
+| Touch top or bottom | Previous or Next, respectively |
+| Hold C first, then A or B on D-Ark | A sends Next and B sends Previous. Release all buttons before using Power or the quick menu. |
 | Vertical swipe on D-Ark | At the Card Slash prompt, swipe up or down at least a quarter of the screen in under 0.85 s. Lift your finger before the next card. |
 
-The touch zones rotate with the screen. D-Ark accepts a tap a little further
-inside each edge. Lift your finger to send a tap, or hold for native repeat.
-Short taps wait in order for the game to read its buttons. A vertical stroke
-at the Card Slash prompt does not also select a direction.
+The touch zones rotate with the screen. During the D-Ark Red four-way battle
+challenge, tap the left or right edge or the corresponding button drawn
+near the bottom. The horizontal press registers on contact. Lift your finger
+between commands. Use the top and bottom edges for up and down as before.
+Elsewhere the game waits for release or a stationary hold so that a Card
+Slash can start at either edge without also selecting a direction.
+
+**Quick menu** keeps the standard Nest controls. Hold C for two seconds. **Screenshot** captures the paused game in the microSD `screenshots` folder. **Export Save** writes a separate `.dv.sav` to `exports`. **Reset ROM** restarts the emulated device while keeping cartridge flash. Confirm reset or export with B again. A reset discards the current unsaved scene.
 
 **STEP COUNTER** defaults to ON. A previously saved OFF setting is respected.
 Hold C to change it in the quick menu. The accelerometer feeds the game during
@@ -170,9 +217,40 @@ so walk for several seconds. Completely still batches are filtered out. Active
 wireless battles take priority over motion. On the 25th, tapping C freezes the
 entire game. Let it enter sleep on its own to count steps with the screen off.
 
+**D-Ark battle shake** uses the physical accelerometer. Start shaking when
+the prompt appears and continue until it ends. The cartridge switches from
+walking batches to individual XYZ readings. The sensor can run briefly for
+a battle even with **STEP COUNTER** off. The game judges the motion.
+
+**Digivice video** keeps the R43 horizontal update regions. On AMOLED the
+UI now checks the SPI queue before reusing a strip, including when only
+one buffer is available. The LCD still uses its own transfer semaphore.
+The old **Panel Scan** preference stays in storage and is ignored.
+Keep your save and microSD files. Start with **Native**, **Square** and
+**3×** for comparison. Smooth remains experimental.
+
+**Quick Menu → Picture → Size** adds **FULL** for all Digivice Color
+models. The earlier three sizes keep their saved values. The third size
+remains the default. FULL centres the picture and crops four of the
+cartridge's 128 pixels from each edge. The clock, gameplay and screenshots
+still use the original game data. Use **Square** to show the corners on
+cartridges with a removable mask.
+
+| Board | Default | FULL option | Visible panel | Crop on each edge |
+| --- | --- | --- | --- | --- |
+| LCD 1.54 | 192 × 192 | FULL 256 X 256 | 240 × 240 | 8 hardware pixels |
+| AMOLED 2.16 | 384 × 384 | FULL 512 X 512 | 480 × 480 | 16 hardware pixels |
+
+**Standby** now turns the brightness down to zero before putting the panel
+to sleep. The separate LCD backlight stays off while the motion sensor is
+polled. The saved brightness returns after a successful redraw. On D-Ark,
+an older save made between the sprite list and its colour update resumes
+at the saved instruction and waits for the complete picture. You can keep
+your existing saves.
+
 **Quick Menu → Picture → Video** defaults to **Native**. Hold C for two
-seconds to open the menu. If you previously saved **Smooth**, select **Native**
-once to use the original cadence. The D-3 evolution footage shows about 20
+seconds to open the menu. D-Ark now remembers its own Video and Shape choices.
+New D-Ark profiles start with Native and Square. The D-3 evolution footage shows about 20
 image changes per second during motion, about 50 ms apart. Different parts
 of an animation can hold a pose for longer. The cartridge still controls
 the timing of the game, input, sound and battles.
@@ -180,8 +258,12 @@ the timing of the game, input, sound and battles.
 **Quick Menu → Picture → Shape** defaults to **Square** on the tested D-Ark
 Blue, D-Ark Red and 25th White. It reveals the original corners of the
 128 × 128 image. Choose **Round** for the original circular mask. The option
-appears only when the mask matches the cartridge graphics. Some artwork
-has its own circular border. The D-3 already displays the entire square.
+appears only when the mask matches the cartridge graphics. D-Ark Square
+expands the central 96 × 96 menu to 128 × 128 and handles both palette banks
+used by the Card and battle overlays. In Square, the verified D-Ark startup
+image fills the game area at the selected scale. The verified Crimson Mode rays and
+transition curtains are fitted behind the sprites. The D-3 already displays
+the entire square.
 
 **R34 video** applies the scale and rotation stored alongside each sprite
 centre. The renderer clips after transformation and shares a boundary between
@@ -209,17 +291,18 @@ cache size stays the same.
 Each shortcut checks the cartridge code and its operands and charges the
 same number of guest instructions. Short slices and unrecognized routines
 use ordinary decoding. The ROM still controls the game clock and animation
-timing. The audio path, save format and controller mappings are unchanged.
+timing. The save format and controller mappings are unchanged.
 
-**R37 stability update** applies to the D-3, D-Ark and 25th on both boards.
-CPU 1 finishes each native picture and prepares the changed rows. CPU 0
-groups these rows into transfer windows, draws the Smooth positions, scales
-and filters the image, and sends it to the panel. The audio output task
-retains its higher priority. The cartridge and sprite cache have one owner
-during play. The display receives completed pixels and keeps its buffers
-until the panel transfer finishes. The emulator can continue processing
-input and sound during that transfer. If the panel falls behind, the next
-update compares the latest native image against the entire mailbox.
+**Frame ownership** applies to D-3, D-Ark and 25th on both boards.
+Core 1 prepares the display list and checks its texture sources. Core 0
+can claim one frozen list. The owner completes the native picture and
+captures the changed rows. Core 0 merges these rows into transfer windows,
+draws any Smooth positions, scales and filters the image, then submits it
+to the panel. The sound output task keeps its higher priority.
+Before a page can be replaced or an overlay changed, the previous
+operation must finish. The UI holds its buffers through transfer completion.
+If the panel falls behind, the next update compares the latest native
+image against the entire mailbox.
 
 R37 keeps both cache choices from R36. The sprite layout arrays now live
 in the cartridge's video workspace to leave more stack space during SD
@@ -253,21 +336,36 @@ keeps 1,152 KiB resident, plus a separate page cache starting at 512 KiB. Each
 additional 256 KiB is requested only when the previous slots are full, up to
 3 MiB of pages. SDMMC can use an 8 KiB internal DMA buffer when there is
 enough internal memory. The game can still read pages without this buffer.
-A separate optional cache holds up to 256 decoded sprites in three size classes.
+The optional decoded texture cache uses the same 608 KiB of pixel storage for all models.
+Each model reserves 64 small, 32 medium and 64 large slots. Cached palettes
+are checked against the live colours before reuse.
 No conversion, companion file or cache directory is needed.
 
-**R32 audio** mixes two 16 kHz streams with the existing sound effects at
+**Digivice audio** mixes two 16 kHz streams with the existing sound effects at
 32 kHz. The cartridge controls music, speech, looping and playback. A verified
 G.722.1 transform uses the codebooks in your own ROM. Unknown routines run
 on the emulated CPU. An unplayed stream in an older save can restart from
 its cartridge header when the address, length and format match.
 
+For continuous playback the Digivice mixer targets a 112 ms startup
+reserve. Short completed cues can drain immediately. An optional 2.5 KiB
+scratch buffer keeps the other channels in sync for up to one late 20 ms
+DAC packet. When a new cue starts with the last one still queued, the
+worker restores the intervening silence, bounded by the available space.
+
 **USB diagnostics** are tagged `[DIGIVICE]`. Start the USB monitor before
-selecting a game. R38 reports the board and edition, any restored save and
+selecting a game. R58 reports the board and edition, any restored save and
 the first panel update. An unsuccessful launch reports the failing stage.
 If the emulator stops on a CPU or ROM error, the log includes the guest
 program counter. Keep the original save and its backup when reporting an
 error.
+
+Both boards use the [Digivice USB monitor](tests/DIGIVICE_USB.cmd) on
+Windows. The existing `tests/DARK_USB.cmd` entry point also works. Close ESPConnect, start the
+monitor before launching the game and hold C for two seconds after
+playing. The monitor saves a filtered TXT next to the script on the PC.
+It only listens over USB. On AMOLED, the SPI counters report the total strips sent
+with one buffer or two and any queue drain failures since launch.
 
 Play for at least one second and hold C for two seconds to open the quick
 menu. A pause, automatic save or standby ends the current measurement
@@ -275,15 +373,28 @@ window. Replay a similar sequence for 10–20 seconds for each comparison.
 
 | USB field | What it measures during the last play interval |
 | --- | --- |
+| `shake windows`, `XYZ IRQs`, `expired` | D-Ark requests, raw three-axis samples offered to the cartridge and discarded vectors. The game applies its own scoring rules. |
 | `CPU0`, `CPU1` | Estimated non-idle share on each core, including other tasks. Each core has its own 0–100% scale. |
 | `task samples` | The two running tasks periodically observe the opposite core during ordinary play. Samples are irregular and can miss short activity. No scheduler hook or additional wakeup is used. An unavailable estimate reads `n/a`. |
-| `CPU1 compose` | Average and peak time to assemble the native image including tile reads, in microseconds. |
+| `CPU1 compose` | Time on the cartridge task for preparation, any local composition and texture reads. Work completed separately on CPU0 is excluded. |
+| `CPU0 compose` | Frames composed by the UI task and mean and peak cost through mailbox capture. CPU1 assists count queued frames reclaimed by CPU1. Waits measure CPU1 blocking on an active composition. |
+| `CPU0 queue to ready` | Time from handing the frame to CPU0 through capture, including time in the queue. The subsequent panel transfer is measured separately. |
 | `CPU0 panel` | Average and peak time to process a posted update including the panel transfer, in microseconds. |
 | `stack free minimum` | Minimum unused stack for each task when supported by the build. The UI task survives between sessions. |
 | `ROM` / `max gap` | Native game frame rate and longest time between completed guest frames. |
+| `ROM cadence` | Guest cadence from the first through the last game frame boundary, to three decimal places. The last count shows how many intervals took at most 50,000 µs. This can precede the display update. The separate session rate includes startup and the partial interval at pause. |
+| `ROM gaps us` | Digivice intervals between completed game frames, counted once each in four bins. Up to 55 ms, over 55 through 75 ms, over 75 through 100 ms, and over 100 ms. The first frame starts the clock. |
+| `20-frame spans` | Overlapping windows of 20 consecutive ROM intervals. Counts are for 1 second or less, over 1 through 1.05 seconds, and over 1.05 seconds. Worst span is in microseconds. The first result requires 21 frames. Use `ROM gaps us` alongside this to spot uneven pacing. |
+| `spans <=1010ms` | Counts 20-interval windows up to 1.01 seconds (including the strict 1-second group) and over 1.25 seconds. The last field is the longest consecutive run of individual intervals over 55 ms. These counts overlap the previous row. |
+| `above 55ms` | How many long intervals included page reads, a motion batch, both, or neither. Overlap alone cannot establish the cause. |
+| `longest gap` | Duration and final frame composition in microseconds, page I/O in milliseconds and motion flag for the longest interval. Composition may include page I/O. |
 | `panel` / `extra` | Successful panel updates per second and the number of additional interpolated positions. Static images can have fewer updates. |
-| `panel busy` | Native frames that arrived while a previous list was still in use. |
+| `full retries` | Full redraws requested after a transfer problem. A retry can happen even when the scene is still. |
+| `panel busy` | Native frames that could not be posted because the previous image was still in use. |
 | `worker peak` / `splits` | Largest pending interval in microseconds and the number of times the worker split elapsed time into smaller slices. |
+| `model` | Cartridge edition and board, repeated at every measured pause. |
+| `PCM joins` | Gaps preserved between queued cues in this interval and the total restored silence in samples. |
+| `total DAC samples recovered` | Late samples restored to their original positions since launch. |
 | `total DAC gaps` | Missing samples in each emulated voice and music stream since opening the cartridge. |
 | `late poses` / `slow poses` | Smooth positions skipped due to lateness or cooldown, and intermediate transfers that used most of a display interval. |
 | `PCM underruns` / `dropped samples` | Audio starvation and discarded samples. Both should stay at zero. |
@@ -298,8 +409,8 @@ never write to the SD card.
 
 The cartridge is read-only. Each game uses `saves/<name>.dv.sav`, a previous
 checkpoint in `.dv.bak` and a thumbnail. After a minute of play, the autosave
-can wait up to 15 seconds for a quiet moment. Active wireless battles defer
-it until the link is free. Standby and Save & Quit save immediately.
+can wait up to 15 seconds for a quiet moment. Wireless battles and queued audio defer
+it until the link is free and playback has drained. Standby and Save & Quit save immediately.
 The PICTURE menu offers size, LCD colours,
 saturation and LCD effects. External LEDs are not emulated.
 
@@ -347,8 +458,8 @@ Each Digivice needs R28 or newer. The common mode keeps the R27 DMC and PenC wir
 | Xros Wars | VS OTHERS | CONNECT → DIGIMON |
 | Pendulum Color, including Godzilla | VS OTHERS | BATTLE → CONNECT → DIGIMON |
 
-Wait for **BATTLE** on both displays. Press **A on a Digivice** or **B on a DMC
-or PenC** to start from one side. If both players press together, TamaNest
+Wait for **BATTLE** on both displays. Start on one side with **B on D-Ark, DMC or PenC**
+or **A on D-3 or 25th**. If both players press together, TamaNest
 selects a single initiator. Each ROM controls its own eligibility, battle and
 result. PENDULUM, JOGRES and XROS use separate protocols.
 
@@ -511,10 +622,10 @@ PICTURE > PALETTE gives the LCD other colours (22 sets, or your own).
 ## Installing
 
 1. Back up your microSD saves, including the Digimon Bank, before switching editions.
-2. Download the full USB image for your display from [the R41 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r41).
+2. [Build both USB images from this source package](#build-on-windows) and choose the matching display.
 3. Connect the board with a USB data cable. In ESPConnect select the matching file and flash at **`0x0`**.
 
-| Waveshare display | Full USB image | Update an existing compatible R41 project |
+| Waveshare display | Full USB image | Update a compatible installation |
 | --- | --- | --- |
 | AMOLED 2.16″ | `TamaNest_AMOLED216.bin` | `FAST_UPDATE.cmd` |
 | LCD 1.54″ | `TamaNest_LCD154.bin` | `FAST_UPDATE_LCD.cmd` |
@@ -523,7 +634,7 @@ The full images include the bootloader, partition table and initial OTA data. Fl
 
 ## Build on Windows
 
-1. Extract the R41 source ZIP into its own folder. Install Python 3.10 or newer and Git.
+1. Extract the R58 source ZIP into its own folder. Install Python 3.10 or newer and Git.
 2. Run `00_PREPARAR.cmd` once to set up ESP-IDF 6.1.
 3. Run `01_BUILD_INCREMENTAL.cmd` to generate both full images under `build/ESPConnect/`. This step leaves the board untouched.
 4. For an application-only update on a compatible installation, close the serial monitor, connect just one board and run the matching fast update script above.
@@ -549,7 +660,7 @@ Everything works the same on both boards, with a few differences on the smaller 
 
 ```
 roms/          your ROMs (.bin), loose or in folders (two levels). TamaNest can sort them like the main menu:
-               COLOUR TMGC/ (with one folder per toy: COLOR, ID, IDL, PS, 4U, 4UPLUS, MIX, ON),
+               COLOUR TMGC/ (with one folder per toy: COLOR, ID, IDL, PS, 4U, 4UPLUS, MIX, ON, NANO),
                COLOUR DIGIMON/ (DMC, PENC), CLASSIC TMGC/, CLASSIC DIGIMON/, COLOUR VPETS/ and CLASSIC OTHER/
 bios/          the Digimon Color / Pendulum Color internal ROMs (see above)
 saves/         TamaNest saves (one per game, plus safety copies;

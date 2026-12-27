@@ -70,3 +70,65 @@ static void dv_meter_text(char text[16],DvSamples s)
     unsigned pct=(unsigned)(((uint64_t)s.busy*1000+total/2)/total);
     snprintf(text,16,"%u.%u%%",pct/10,pct%10);
 }
+
+// Gaps between completed ROM frames, including identical pictures.
+// Count overlaps separately. A page read or a motion IRQ in a slow
+// interval is a correlation, not a measurement of its entire cost.
+typedef struct {
+    unsigned bins[4],sd,motion,both;
+    unsigned pages,io_ms,peak_gap,peak_io,peak_render,peak_motion;
+    unsigned recent[20],head,count,spans,on_time,near_target;
+    unsigned within_1010,over_1250,late_run,longest_run;
+    unsigned within_frame;
+    uint64_t span_us,worst_us,gap_total;
+} DvCadence;
+
+static inline void dv_interval(DvCadence *c,unsigned gap,unsigned pages,unsigned io_ms,
+                               unsigned render_us,bool motion)
+{
+    if(gap) {
+        c->gap_total+=gap;
+        c->within_frame+=gap<=50000;
+        // One sliding sum of 20 completed ROM intervals. No new timer,
+        // per-frame logging or interpolation samples. Reset at each pause.
+        if(c->count==20)c->span_us-=c->recent[c->head];
+        else ++c->count;
+        c->recent[c->head]=gap;
+        if(++c->head==20)c->head=0;
+        c->span_us+=gap;
+        if(c->count==20) {
+            ++c->spans;
+            if(c->span_us<=1000000)++c->on_time;
+            else if(c->span_us<=1050000)++c->near_target;
+            // Keep the strict R50 bins. These two counters separately
+            // identify small timing errors and sustained drops below 16 Hz.
+            if(c->span_us<=1010000)++c->within_1010;
+            if(c->span_us>1250000)++c->over_1250;
+            if(c->span_us>c->worst_us)c->worst_us=c->span_us;
+        }
+        unsigned bin=(gap>55000)+(gap>75000)+(gap>100000);
+        ++c->bins[bin];
+        c->late_run=bin?c->late_run+1:0;
+        if(c->late_run>c->longest_run)c->longest_run=c->late_run;
+        bool sd=pages!=c->pages;
+        if(bin) {
+            if(sd && motion)++c->both;
+            else if(sd)++c->sd;
+            else if(motion)++c->motion;
+        }
+        if(gap>c->peak_gap) {
+            c->peak_gap=gap;
+            c->peak_io=io_ms-c->io_ms;
+            c->peak_render=render_us;
+            c->peak_motion=motion;
+        }
+    }
+    c->pages=pages;c->io_ms=io_ms;
+}
+
+// Count only complete intervals. A launch, menu dwell or the last partial
+// interval must not depress this measure. Keep the session FPS as well.
+static inline unsigned dv_cadence_milli(const DvCadence *c,unsigned gaps)
+{
+    return c->gap_total?(unsigned)((1000000000ULL*gaps+c->gap_total/2)/c->gap_total):0;
+}

@@ -4,26 +4,42 @@
 #include "digivice_meter.h"
 #include "digivice_damage.h"
 #include "digivice_motion.h"
+#include "digivice_handoff.h"
+#include "digivice_pcm.h"
 #include "digivice_smooth.h"
+static inline void dv_strip_input(void);
 #include "digivice_smooth.inc"
 #include "digivice_panel.inc"
 
 typedef struct {
     Digivice *core;
+    Nano *nano;  // alternate 128x128 guest, no mask, motion or interpolation
+    void (*poll_keys)(void);   // Nano, UI task only during a frame
+    const char *title;
     uint16_t *mail;
     unsigned command, state, frame, keys, taps, off, error;
-    bool walk,sensor_failed,refresh,square;
+    bool walk,sensor_failed,refresh,square,ark,restarted;
+    bool mail_pad,shown_pad;
     DvBands bands;
     unsigned nbands,posted_frames,panel_peak;
     uint64_t panel_sum;
-    DvTween *build,*play;
-    bool animate,retry;
+    DvTween *build,*play,*compose_target;
+    unsigned handed,worker_draws,draw_peak,joins;
+    uint64_t draw_sum,join_sum;
+    int64_t queued_at;
+    unsigned latency_peak;
+    uint64_t latency_sum;
+    bool animate,retry,wake_dark;
     unsigned phase,shown,extra;
-    unsigned late,slow_pose,cooldown;
-    int64_t last_change;
+    unsigned late,slow_pose,cooldown,redraws;
+    int64_t last_change,redraw_after;
     int64_t posted,started;
     int16_t xyz[2][DV_FIFO][3];
     unsigned produced,consumed;
+    // SPSC mailbox. The producer never overwrites an unread vector.
+    unsigned request,ready;
+    int16_t vector[3];
+    uint32_t sampled_at;
 } DvHost;
 static DvHost dvh;
 
@@ -51,33 +67,111 @@ static int64_t dv_deadline(void)
 {
     return dvh.started+(dvh.phase==2?16667:33333);
 }
-// The worker never hands the UI a cartridge, a decoded texture or an
-// unfinished display list. The mailbox and completed tween are immutable
-// from publication until the UI has finished using the panel buffers.
-static void dv_publish(DvTween *target,bool whole)
+
+static inline void dv_notify_ui(void)
+{
+    if(!s_ui_task_h)return;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    // A post can land between ulTaskNotifyTake and the next draw, or
+    // immediately before parking for a menu. Keep the adapter's colour
+    // completion bit clear. The UI takes and clears all bits at once.
+    xTaskNotify(s_ui_task_h,1u<<16,eSetBits);
+#else
+    xTaskNotifyGive(s_ui_task_h);
+#endif
+}
+
+// The owner of a completed canvas also builds the mailbox. This step
+// must finish before the UI can present any part of the new picture.
+static bool dv_capture_mail(DvTween *target,bool whole)
 {
     const DvBounds *bounds=whole || dvh.refresh?NULL:dv_bounds(dvh.core);
+    // R43 row pairs on both displays. A single plan for the whole picture.
     dvh.nbands=dv_capture(dvh.mail,dv_display(dvh.core),&dvh.bands,bounds);
-    if(!dvh.refresh && !dvh.nbands)return;
+    if(!dvh.refresh && !dvh.nbands)return false;
+    dvh.mail_pad=dv_battle_pad(dvh.core);
     dvh.animate=target && target->count && dvh.nbands;
+    if(dvh.animate && target->selector) {
+        // A projected selector uses different damage coordinates. Preserve
+        // the exact scaled final frame and re-map the swept rows before handoff.
+        memcpy(target->end,dvh.mail,sizeof target->end);
+        dv_project_rows(target);
+    }
     dvh.posted=esp_timer_get_time();
-    tg_put(&dvh.frame,1);
-    if(s_ui_task_h)xTaskNotifyGive(s_ui_task_h);
+    return true;
+}
+
+static void dv_publish(DvTween *target,bool whole)
+{
+    if(!dv_capture_mail(target,whole))return;
+    tg_put(&dvh.frame,DV_MAIL_READY);
+    dv_notify_ui();
+}
+
+static bool dv_claim_draw(bool ui)
+{
+    if(!dv_claim_mail(&dvh.frame))return false;
+    int64_t start=esp_timer_get_time();
+    dv_compose_staged(dvh.core);
+    bool post=dv_capture_mail(dvh.compose_target,false);
+    if(ui) {
+        const int64_t end=esp_timer_get_time();
+        unsigned draw=(unsigned)(end-start),age=(unsigned)(end-dvh.queued_at);
+        dvh.draw_sum+=draw;
+        if(draw>dvh.draw_peak)dvh.draw_peak=draw;
+        dvh.latency_sum+=age;
+        if(age>dvh.latency_peak)dvh.latency_peak=age;
+        ++dvh.handed;
+    } else ++dvh.worker_draws;
+    tg_put(&dvh.frame,post?DV_MAIL_READY:DV_MAIL_FREE);
+    if(!ui && post)dv_notify_ui();
+    return true;
+}
+
+// CPU1 only. Never block on a parked UI, panel DMA, SPI, or a task
+// notification shared with audio. CPU0 can only run resident operations
+// before it releases DRAWING. While it works, yield to other tasks.
+static void dv_join_draw(void)
+{
+    if(tg_get(&dvh.frame)==DV_MAIL_QUEUED && dv_claim_draw(false))return;
+    if(tg_get(&dvh.frame)!=DV_MAIL_DRAWING)return;
+    int64_t start=esp_timer_get_time();
+    do vTaskDelay(1);while(tg_get(&dvh.frame)==DV_MAIL_DRAWING);
+    dvh.join_sum+=(unsigned)(esp_timer_get_time()-start);
+    ++dvh.joins;
+}
+
+// A failed wake can be recovered either by the worker's next full
+// post or by a synchronous redraw after leaving the quick menu. Never
+// restore the backlight between sleep-out and display-on.
+static void dv_finish_wake(void)
+{
+    if(!dvh.wake_dark || dvh.refresh || s_lcd_off_shown)return;
+    bsp_display_brightness_set(s_brightness);
+    dvh.wake_dark=false;
 }
 
 static void dv_screen_tick(int64_t now)
 {
     const DcRegion full={0,0,DV_SIDE,DV_SIDE};
     DcRegion rects[DV_WINDOWS];
-    if(tg_get(&dvh.frame)) {
+    unsigned state=tg_get(&dvh.frame);
+    if(state==DV_MAIL_QUEUED) {
+        dv_claim_draw(true);
+        now=esp_timer_get_time();
+        state=tg_get(&dvh.frame);
+    }
+    if(state==DV_MAIL_DRAWING || state==DV_MAIL_QUEUED)return;
+    if(state==DV_MAIL_READY) {
         // A new guest frame always takes priority, even on a slow panel.
         DvTween *prev=dvh.phase?dvh.play:NULL;
         DvTween *m=dvh.animate?dvh.build:NULL;
         const bool redraw=dvh.refresh || dvh.retry;
         DcRegion windows[DV_WINDOWS];
         const DcRegion *list=windows;
-        unsigned n=dv_group(&dvh.bands,dvh.nbands,windows);
-        if(redraw) {list=&full;n=1;}
+        unsigned n=!redraw?dv_group_ark(&dvh.bands,dvh.nbands,windows):
+                           dv_group(&dvh.bands,dvh.nbands,windows);
+        if(redraw) {++dvh.redraws;list=&full;n=1;}
         else if(m || prev) {
             n=dv_windows(rects,m,prev,windows,n);
             list=rects;
@@ -93,14 +187,20 @@ static void dv_screen_tick(int64_t now)
             if(abs(a->dx)>travel)travel=abs(a->dx);
             if(abs(a->dy)>travel)travel=abs(a->dy);
         }
-        int span=dc_zoom==3?3:travel*dc_zoom;
+        int span=dc_zoom>=3?dc_zoom:travel*dc_zoom;
         // Never start an intermediate after its slot. If a previous
         // composite occupied a whole interval, leave time for controls,
         // IMU reads and the next complete frame before trying again.
         const bool cooling=dvh.cooldown!=0;
         if(cooling)--dvh.cooldown;
         if(m && (cooling || now-dvh.posted>=16000))++dvh.late;
-        if(m && span>1 && !redraw && !cooling && now-dvh.posted<16000) {
+        // A large interpolated area can outlast a whole presentation slot.
+        // The complete mailbox is still available even if a pose is skipped.
+        unsigned area=0;
+        if(m)for(unsigned i=0;i<n;i++)area+=dc_area(list[i]);
+        // Price the larger viewport by the number of transmitted pixels.
+        unsigned limit=dc_zoom==4?DV_SIDE*DV_SIDE*9/32:DV_SIDE*DV_SIDE/2;
+        if(m && span>1 && !redraw && !cooling && area<=limit && now-dvh.posted<16000) {
             int64_t pose_at=esp_timer_get_time();
             ok=dv_send_pose(m,1,list,n);
             if(ok) {
@@ -121,7 +221,10 @@ static void dv_screen_tick(int64_t now)
             ok=dv_flush(&frame,list,n);
         }
         dvh.refresh=!ok;
+        if(!ok)dvh.redraw_after=esp_timer_get_time()+50000;
         if(ok) {
+            dv_finish_wake();
+            dvh.shown_pad=dvh.mail_pad;
             dvh.shown++;
             dvh.last_change=now;
         }
@@ -165,35 +268,64 @@ static void dv_screen_tick(int64_t now)
 typedef struct {
     int64_t due;
     unsigned count,errors;
-    bool on,tail;
+    bool on,tail,direct;
 } DvSampler;
+// UI task only. Synchronous fill callbacks finish before an input stop.
+static DvSampler *dv_active_sensor;
 
-// The UI task owns I2C. The worker sees complete 25-sample batches only.
+// Only the UI touches I2C. Keep the walking FIFO and the battle
+// data-ready stream separate. Neither requires a second sensor task.
 // At a menu or standby boundary the worker has parked, so discard any
 // incomplete gesture and start with fresh samples on resume.
 static void dv_sensor_start(DvSampler *s)
 {
     *s=(DvSampler){0};
+    dv_active_sensor=s;
     s->on=dvh.walk && motion_on();
     dvh.sensor_failed=dvh.walk && !s->on;
     s->due=esp_timer_get_time()+60000;
 }
 static void dv_sensor_stop(DvSampler *s)
 {
+    dv_active_sensor=NULL;
     if(s->on)motion_off();
     s->on=false;
+    tg_put(&dvh.ready,0);
     tg_put(&dvh.consumed,tg_get(&dvh.produced));
 }
 static void dv_sensor_tick(DvSampler *s,int64_t now)
 {
+    const bool direct=tg_get(&dvh.request)!=0;
+    if(direct!=s->direct) {
+        s->direct=direct;
+        s->count=s->errors=0;
+        s->tail=false;
+        // STEP COUNTER controls walking. A requested battle input
+        // can temporarily use the IMU even with walking turned off.
+        if(direct && !s->on) {
+            s->on=motion_on();
+            dvh.sensor_failed=!s->on;
+            s->due=now+60000;
+        } else {
+            if(!direct && !dvh.walk && s->on) {
+                motion_off();s->on=false;
+            }
+            if(s->due>now+20000)return;
+            s->due=now;
+        }
+    }
     if(!s->on || now<s->due)return;
     if(now-s->due>=100000)s->count=0;
-    s->due+=20000;
-    if(s->due<=now)s->due=now+20000;
+    unsigned period=direct?10000:20000;
+    if(direct && tg_get(&dvh.ready))return;
     const unsigned w=tg_get(&dvh.produced);
-    if(w-tg_get(&dvh.consumed)>=2)return;
+    if(!direct && w-tg_get(&dvh.consumed)>=2)return;
+    s->due+=period;
+    // Never catch up by reading a second time before the next physical
+    // conversion. The board samples at about 125 Hz.
+    if(s->due<=now || (direct && s->due-now<8000))s->due=now+period;
     int16_t (*xyz)[3]=dvh.xyz[w&1];
-    if(!motion_sample(xyz[s->count])) {
+    if(!motion_sample(direct?dvh.vector:xyz[s->count])) {
         s->count=0;
         if(++s->errors>=5) {
             motion_off();s->on=false;dvh.sensor_failed=true;
@@ -201,9 +333,32 @@ static void dv_sensor_tick(DvSampler *s,int64_t now)
         return;
     }
     s->errors=0;
-    if(++s->count==DV_FIFO) {
+    if(direct) {
+        dvh.sampled_at=(uint32_t)now;
+        tg_put(&dvh.ready,1);
+    } else if(++s->count==DV_FIFO) {
         s->count=0;
         if(dv_moving(xyz,&s->tail))tg_put(&dvh.produced,w+1);
+    }
+}
+
+// A full panel update can span several data-ready deadlines. The UI
+// already owns both the strip producer and the IMU. Check the same clock
+// and mailbox between transfers without touching the ROM or duplicating
+// a vector. No sensor I/O from the DMA interrupt or emulation core.
+static inline void dv_strip_input(void)
+{
+    if(dvh.poll_keys)dvh.poll_keys();
+    DvSampler *s=dv_active_sensor;
+    if(s && dvh.ark && tg_get(&dvh.request) && !tg_get(&dvh.ready))
+        dv_sensor_tick(s,esp_timer_get_time());
+}
+
+static inline void dv_shake_request(bool active,unsigned *clashes)
+{
+    if(active!=(tg_get(&dvh.request)!=0)) {
+        tg_put(&dvh.request,active);
+        if(active)++*clashes;
     }
 }
 
@@ -211,8 +366,9 @@ static void dv_worker(void *unused)
 {
     (void)unused;
     int64_t last=esp_timer_get_time(), yield_at=last+18000;
-    unsigned fraction=0,splits=0,peak_due=0;
+    unsigned fraction=0,splits=0,peak_due=0,drain=0;
     int64_t motion_at=0;
+    unsigned delivered=0,stale=0,clashes=0;
     DcWire wire={0};
     bool reading=false,skipped=false;
     int64_t since=last;
@@ -220,6 +376,8 @@ static void dv_worker(void *unused)
     uint64_t render_sum=0;
     unsigned render_peak=0;
     int64_t previous=0;
+    DvCadence cadence={0};
+    DvPcm pcm={0};
     unsigned under=tg_get(&tgz_underruns),drops=tg_get(&tgz_drops);
     const DcGuest guest={.dv=dvh.core};
     pm_hold(s_pm_emu,true);
@@ -227,14 +385,25 @@ static void dv_worker(void *unused)
     while (tg_get(&dvh.command)!=TG_STOP) {
         // Finish a FIFO read before saving. A partially consumed host
         // sample buffer is intentionally absent from the R27 save format.
-        if (reading && tg_get(&dvh.command)==TG_PAUSE && esp_timer_get_time()-motion_at>1500000) {
+        if ((reading || dv_shake_pending(dvh.core)) && tg_get(&dvh.command)==TG_PAUSE && esp_timer_get_time()-motion_at>1500000) {
             // A stuck guest must never strand the UI in its park loop or
             // overwrite a good checkpoint with a partial sensor interrupt.
             tg_put(&dvh.error,2);
             break;
         }
-        if (!reading && tg_get(&dvh.command)==TG_PAUSE) {
+        // A pause may arrive between the object upload and its palette
+        // poll. Let the guest finish that pair, with normal IRQ and sound
+        // service. Keep parking bounded even for an unknown cartridge.
+        bool parking=tg_get(&dvh.command)==TG_PAUSE;
+        if(!parking)drain=0;
+        if (!reading && !dv_shake_pending(dvh.core) && parking &&
+            (!dv_video_pending(dvh.core) || tg_get(&dvh.off) || drain++>=8)) {
+            dv_join_video(dvh.core);
+            // Draining a deliberately parked producer is a normal end.
+            tg_put(&tgz_streaming,0);
+            const bool linked=wire.service!=0;
             dc_radio_abort(&wire);
+            if(linked)dv_radio_memory(dvh.core,false);
             // No display acknowledgement is required to park. An outstanding
             // post is self-contained and the UI can present or discard it.
             DvSamples cpu0=dv_meter_take(0),cpu1=dv_meter_take(1);
@@ -244,10 +413,17 @@ static void dv_worker(void *unused)
                 char load0[16],load1[16];
                 dv_meter_text(load0,cpu0);
                 dv_meter_text(load1,cpu1);
-                ESP_LOGI(TAG,"[DIGIVICE] R38 CPU0 %s CPU1 %s (estimated, %u/%u task samples)",
+#if CONFIG_TAMANEST_BOARD_LCD154
+                ESP_LOGI(TAG,"[DIGIVICE] R58 model %s, LCD154",dvh.title);
+#else
+                ESP_LOGI(TAG,"[DIGIVICE] R58 model %s, AMOLED216",dvh.title);
+#endif
+                ESP_LOGI(TAG,"[DIGIVICE] R58 video %s zoom %d shape %s fx %d LCD %d sat %d rows R43",
+                    dvh.build?"Smooth":"Native",dc_zoom,dvh.square?"Square":"Round",dc_effect,(int)dc_lcd,dc_sat);
+                ESP_LOGI(TAG,"[DIGIVICE] R58 CPU0 %s CPU1 %s (estimated, %u/%u task samples)",
                          load0,load1,(unsigned)(cpu0.busy+cpu0.idle),(unsigned)(cpu1.busy+cpu1.idle));
 #if defined(ESP_PLATFORM) && INCLUDE_uxTaskGetStackHighWaterMark
-                ESP_LOGI(TAG,"[DIGIVICE] R38 stack free minimum UI %u, worker %u",
+                ESP_LOGI(TAG,"[DIGIVICE] R58 stack free minimum UI %u, worker %u",
                          (unsigned)uxTaskGetStackHighWaterMark(s_ui_task_h),
                          (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
@@ -257,15 +433,40 @@ static void dv_worker(void *unused)
                          stats.cache_kib,stats.page_reads,stats.hits,stats.misses,stats.voice,stats.music);
                 ESP_LOGI(TAG,"[DIGIVICE] DMA staging %u KiB, total page IO %u ms, slowest %u us",
                          stats.dma_kib,stats.io_ms,stats.io_peak_us);
-                ESP_LOGI(TAG,"[DIGIVICE] R38 worker peak %u us, %u splits, total DAC gaps (samples) voice %u music %u",
+                ESP_LOGI(TAG,"[DIGIVICE] R58 worker peak %u us, %u splits, total DAC gaps (samples) voice %u music %u",
                          peak_due,splits,stats.stream_gap[0],stats.stream_gap[1]);
-                ESP_LOGI(TAG,"[DIGIVICE] R38 late poses %u, slow poses %u",dvh.late,dvh.slow_pose);
+                ESP_LOGI(TAG,"[DIGIVICE] R58 total DAC samples recovered %u",stats.recovered);
+                ESP_LOGI(TAG,"[DIGIVICE] R58 PCM joins %u, restored silence %u samples",pcm.joins,pcm.restored);
+                ESP_LOGI(TAG,"[DIGIVICE] R58 late poses %u, slow poses %u, full retries %u",
+                         dvh.late,dvh.slow_pose,dvh.redraws);
                 if(frames) {
-                    ESP_LOGI(TAG,"[DIGIVICE] R38 CPU1 compose avg %u us, peak %u us over %u frames (includes tile reads)",
+                    ESP_LOGI(TAG,"[DIGIVICE] R58 CPU1 compose avg %u us, peak %u us over %u frames (includes tile reads)",
                              (unsigned)(render_sum/frames),render_peak,frames);
                 }
+                if(frames>1) {
+                    unsigned rate=dv_cadence_milli(&cadence,frames-1);
+                    ESP_LOGI(TAG,"[DIGIVICE] R58 ROM cadence %u.%03u fps over %u gaps, <=50000us %u",
+                             rate/1000,rate%1000,frames-1,cadence.within_frame);
+                    ESP_LOGI(TAG,"[DIGIVICE] R58 ROM gaps us <=55000 %u <=75000 %u <=100000 %u over %u",
+                             cadence.bins[0],cadence.bins[1],cadence.bins[2],cadence.bins[3]);
+                    ESP_LOGI(TAG,"[DIGIVICE] R58 above 55ms: SD only %u, motion only %u, both %u, neither %u",
+                             cadence.sd,cadence.motion,cadence.both,cadence.bins[1]+cadence.bins[2]+cadence.bins[3]-
+                             cadence.sd-cadence.motion-cadence.both);
+                    ESP_LOGI(TAG,"[DIGIVICE] R58 longest gap %u us, compose %u us, page IO %u ms, motion %u",
+                             cadence.peak_gap,cadence.peak_render,cadence.peak_io,cadence.peak_motion);
+                    if(cadence.spans)ESP_LOGI(TAG,"[DIGIVICE] R58 20-frame spans <=1000ms %u, next 50ms %u, over %u, worst %llu us",
+                             cadence.on_time,cadence.near_target,cadence.spans-cadence.on_time-cadence.near_target,
+                             (unsigned long long)cadence.worst_us);
+                    if(cadence.spans)ESP_LOGI(TAG,"[DIGIVICE] R58 spans <=1010ms %u, >1250ms %u, longest run >55ms %u gaps",
+                             cadence.within_1010,cadence.over_1250,cadence.longest_run);
+                }
+                ESP_LOGI(TAG,"[DIGIVICE] R58 CPU0 compose %u frames avg %u us peak %u us, CPU1 assists %u, waits %u total %llu us",
+                         dvh.handed,dvh.handed?(unsigned)(dvh.draw_sum/dvh.handed):0,
+                         dvh.draw_peak,dvh.worker_draws,dvh.joins,(unsigned long long)dvh.join_sum);
+                if(dvh.handed)ESP_LOGI(TAG,"[DIGIVICE] R58 CPU0 queue to ready avg %u us peak %u us",
+                         (unsigned)(dvh.latency_sum/dvh.handed),dvh.latency_peak);
                 if(dvh.posted_frames) {
-                    ESP_LOGI(TAG,"[DIGIVICE] R38 CPU0 panel avg %u us, peak %u us in %u posts",
+                    ESP_LOGI(TAG,"[DIGIVICE] R58 CPU0 panel avg %u us, peak %u us in %u posts",
                              (unsigned)(dvh.panel_sum/dvh.posted_frames),dvh.panel_peak,dvh.posted_frames);
                 }
                 unsigned fps10=(unsigned)((frames*10000000LL+elapsed/2)/elapsed);
@@ -274,14 +475,25 @@ static void dv_worker(void *unused)
                          fps10/10,fps10%10,panel10/10,panel10%10,dvh.extra,batches,(unsigned)(elapsed/1000000),
                          (max_gap+500u)/1000u,busy,tg_get(&tgz_underruns)-under,tg_get(&tgz_drops)-drops);
             }
-            dvh.shown=dvh.extra=dvh.late=dvh.slow_pose=0;
+            dvh.shown=dvh.extra=dvh.late=dvh.slow_pose=dvh.redraws=0;
             dvh.panel_sum=dvh.panel_peak=dvh.posted_frames=0;
+            dvh.draw_sum=dvh.join_sum=dvh.latency_sum=0;
+            dvh.handed=dvh.worker_draws=dvh.draw_peak=dvh.latency_peak=dvh.joins=0;
             pm_hold(s_pm_emu,false);
+            if(clashes || delivered || stale) {
+                ESP_LOGI(TAG,"[DIGIVICE] shake windows %u, XYZ IRQs %u, expired %u",clashes,delivered,stale);
+                clashes=delivered=stale=0;
+            }
             tg_put(&dvh.state,TG_PARKED);
             while (tg_get(&dvh.command)==TG_PAUSE) ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
             if (tg_get(&dvh.command)==TG_STOP) break;
+            if(dvh.restarted) {
+                fraction=0;skipped=false;dvh.restarted=false;
+            }
+            drain=0;pcm=(DvPcm){0};
             last=esp_timer_get_time();
             since=last;frames=batches=busy=max_gap=0;previous=0;
+            cadence=(DvCadence){0};
             render_sum=0;render_peak=0;splits=peak_due=0;
             under=tg_get(&tgz_underruns);drops=tg_get(&tgz_drops);
             yield_at=last+18000;
@@ -296,31 +508,80 @@ static void dv_worker(void *unused)
         // each DAC boundary before consuming the next block of PCM.
         if(now-last>250000)last=now-250000;
         const unsigned due=(unsigned)(now-last);
-        const unsigned delta=dv_slice_us(dvh.core,due);
+        const unsigned delta=dv_work_us(dvh.core,due);
         const bool catching_up=due-delta>=250;
         if(catching_up)++splits;
         if(due>peak_due)peak_due=due;
         last+=delta;
         unsigned keys=tg_get(&dvh.keys)|__atomic_exchange_n(&dvh.taps,0,__ATOMIC_ACQ_REL);
         keys=dc_wire_keys(&wire,keys,now,DV_OK,DV_BACK);
-        DvTween *target=!wire.service && !skipped && !tg_get(&dvh.frame)?dvh.build:NULL;
-        int r=dv_run_video(dvh.core,delta,keys,4096,target);
+        DvTween *target=!wire.service && !skipped && !tg_get(&dvh.frame) &&
+                        !catching_up && due<16000?dvh.build:NULL;
+        if(dvh.ark) {
+            const bool active=dv_shake_active(dvh.core) && !wire.service;
+            dv_shake_request(active,&clashes);
+            // Consume between CPU slices, not at the 20 Hz video edge.
+            // If IRQ2 is masked, keep one fresh reading and try again.
+            if(tg_get(&dvh.ready)) {
+                if(!active || parking || (int32_t)((uint32_t)now-dvh.sampled_at)>30000) {
+                    ++stale;tg_put(&dvh.ready,0);
+                } else if(dv_shake_sample(dvh.core,dvh.vector)) {
+                    motion_at=now;++delivered;tg_put(&dvh.ready,0);
+                }
+            }
+        }
+        // Lend CPU0 just one frozen display list with resident sources.
+        // Radio, missed displays, and park take the synchronous path.
+        bool split=!parking && !wire.service && !skipped && !tg_get(&dvh.frame);
+        int r=dv_work_split(dvh.core,delta,keys,target,split?dv_join_draw:NULL);
+        bool staged=r==DV_STAGED;
+        // Notify the motion sampler before the UI wakes for this frame.
+        if(dvh.ark && (staged || r==DV_FRAME)) {
+            bool active=dv_shake_active(dvh.core) && !wire.service;
+            dv_shake_request(active,&clashes);
+        }
+        unsigned frame_reads=0,frame_ms=0;
+        if(staged) {
+            // Snapshot before publishing. The tile counters belong to
+            // the compositor until it finishes the queued frame.
+            DvStats counters=dv_stats(dvh.core);
+            frame_reads=counters.page_reads;
+            frame_ms=counters.io_ms;
+            r=DV_FRAME;
+            dvh.compose_target=target;
+            dvh.queued_at=esp_timer_get_time();
+            tg_put(&dvh.frame,DV_MAIL_QUEUED);
+            dv_notify_ui();
+        }
         if (r==DV_ERROR) {tg_put(&dvh.error,1);break;}
-        if (r==DV_OFF) {reading=false;dc_radio_abort(&wire);tg_put(&dvh.off,1);continue;}
-        dc_radio_step(&wire,guest,dv_link_pins(dvh.core,wire.service!=0),now);
+        if (r==DV_OFF) {
+            dv_join_video(dvh.core);
+            reading=false;
+            if(wire.service){dc_radio_abort(&wire);dv_radio_memory(dvh.core,false);}
+            tg_put(&dvh.off,1);continue;
+        }
+        const DmcPins pins=dv_link_pins(dvh.core,wire.service!=0);
+        const bool linked=wire.service!=0;
+        if(!linked && pins.service)dv_radio_memory(dvh.core,true);
+        dc_radio_step(&wire,guest,pins,now);
+        if(linked && !wire.service)dv_radio_memory(dvh.core,false);
         unsigned audio=delta*32u+fraction;
         fraction=audio%1000u;
         if (audio>=1000) {
-            tgz_audio_begin();
-            bool enabled=s_audio_task_h && s_spk_dev && s_sound;
-            bool playing=dv_audio(dvh.core,audio/1000,enabled?tgz_sample:NULL);
-            tgz_audio_end(enabled && playing);
+            dv_pcm_write(&pcm,dvh.core,audio/1000,s_audio_task_h && s_spk_dev && s_sound);
         }
         if (r==DV_FRAME) {
             int64_t completed=esp_timer_get_time();
             if(previous && completed-previous>max_gap)max_gap=(unsigned)(completed-previous);
-            previous=completed;
             unsigned render_us=dv_last_render_us(dvh.core);
+            if(!staged) {
+                DvStats counters=dv_stats(dvh.core);
+                frame_reads=counters.page_reads;
+                frame_ms=counters.io_ms;
+            }
+            dv_interval(&cadence,previous?(unsigned)(completed-previous):0,
+                        frame_reads,frame_ms,render_us,reading);
+            previous=completed;
             render_sum+=render_us;
             if(render_us>render_peak)render_peak=render_us;
             frames++;reading=false;
@@ -330,13 +591,15 @@ static void dv_worker(void *unused)
                 if(reading) {++batches;motion_at=completed;}
                 tg_put(&dvh.consumed,rd+1);
             }
-            if(!tg_get(&dvh.frame)) {
+            if(staged)skipped=false;
+            else if(!tg_get(&dvh.frame)) {
                 dv_publish(wire.service?NULL:target,skipped);
                 skipped=false;
             } else {skipped=true;++busy;}
-        } else if(skipped && !tg_get(&dvh.frame)) {
-            // The display caught up. If this slice produced a new frame
-            // it already superseded the skipped one above.
+        } else if(!tg_get(&dvh.frame) &&
+                  (skipped || (dvh.refresh && now>=dvh.redraw_after))) {
+            // A failed transfer needs a full retry even if the ROM no
+            // longer changes the picture. Only the worker owns mail here.
             dv_publish(NULL,true);
             skipped=false;
         }
@@ -345,6 +608,7 @@ static void dv_worker(void *unused)
             yield_at=now+18000;
         }
     }
+    dv_join_video(dvh.core);
     dc_radio_abort(&wire);
     pm_hold(s_pm_emu,false);
     s_emu_task_h=NULL;
@@ -361,26 +625,33 @@ static void dv_signal(unsigned cmd)
 
 static bool dv_picture_load(void)
 {
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    // All Digivices use the same guarded row transfer on AMOLED.
+    dv_ark_panel=true;
+    dv_strip_posts[0]=dv_strip_posts[1]=dv_drain_errors=0;
+#endif
     int32_t size=3,fx=FX_OFF,lcd=0,sat=100,walk=1,smooth=0,square=1;
     nvs_handle_t h;
     if (nvs_open("settings",NVS_READONLY,&h)==ESP_OK) {
-        nvs_get_i32(h,"dv_zoom",&size);
-        nvs_get_i32(h,"dv_fx",&fx);
-        nvs_get_i32(h,"dv_sat",&sat);
-        nvs_get_i32(h,"dv_lcd",&lcd);
-        nvs_get_i32(h,"dv_walk",&walk);
-        nvs_get_i32(h,"dv_smooth",&smooth);
-        nvs_get_i32(h,"dv_square",&square);
+        nvs_get_i32(h,dvh.nano?"nb_zoom":"dv_zoom",&size);
+        nvs_get_i32(h,dvh.nano?"nb_fx":"dv_fx",&fx);
+        nvs_get_i32(h,dvh.nano?"nb_sat":"dv_sat",&sat);
+        nvs_get_i32(h,dvh.nano?"nb_lcd":"dv_lcd",&lcd);
+        if(!dvh.nano) {
+            nvs_get_i32(h,"dv_walk",&walk);
+            nvs_get_i32(h,dvh.ark?"ark_smooth":"dv_smooth",&smooth);
+            nvs_get_i32(h,dvh.ark?"ark_square":"dv_square",&square);
+        }
         nvs_close(h);
     }
-    dc_zoom=size>=1 && size<=3?size:3;
+    dc_zoom=size>=1 && size<=4?size:3;
     dc_effect=FX_OFF;
     for(int i=0;i<FX_N;i++) if(fx==FX_VAL[i]) dc_effect=fx;
     dc_strength=1;
     dc_lcd=lcd==1;
     dvh.walk=walk==1;
-    dvh.square=square==1 && dv_has_mask(dvh.core);
-    dv_square(dvh.core,dvh.square);
+    dvh.square=!dvh.nano && square==1 && dv_has_mask(dvh.core);
+    if(!dvh.nano)dv_square(dvh.core,dvh.square);
     dc_sat=sat>=50 && sat<=200 && sat%10==0?sat:100;
     return smooth==1;
 }
@@ -388,9 +659,9 @@ static bool dv_picture_load(void)
 static void dv_picture(void)
 {
 #if CONFIG_TAMANEST_BOARD_LCD154
-    static const char *const sizes[]={"64 X 64","128 X 128","192 X 192"};
+    static const char *const sizes[]={"64 X 64","128 X 128","192 X 192","FULL 256 X 256"};
 #else
-    static const char *const sizes[]={"128 X 128","256 X 256","384 X 384"};
+    static const char *const sizes[]={"128 X 128","256 X 256","384 X 384","FULL 512 X 512"};
 #endif
     static const int levels[]={50,60,70,80,90,100,110,120,130,140,150,160,170,180,190,200};
     int at=0;
@@ -405,8 +676,8 @@ static void dv_picture(void)
         list_item(fx,sizeof fx,IC_GRID " LCD EFFECT",LCD_FX_NAME[cur]);
         list_item(speed,sizeof speed,IC_SPEED " VIDEO",dvh.build?"SMOOTH":"NATIVE");
         const char *items[6]={size,lcd,sat,speed};
-        int n=4,shape_row=-1;
-        if(dv_has_mask(dvh.core)) {
+        int n=dvh.nano?3:4,shape_row=-1;
+        if(!dvh.nano && dv_has_mask(dvh.core)) {
             list_item(shape,sizeof shape,IC_SCREEN " SHAPE",dvh.square?"SQUARE":"ROUND");
             shape_row=n;
             items[n++]=shape;
@@ -415,34 +686,69 @@ static void dv_picture(void)
         at=run_list(IC_SCREEN " PICTURE",items,n,at<n?at:0);
         if (at<0) return;
         if (!at) {
-            int r=run_list(IC_SIZE " SIZE",sizes,3,dc_zoom-1);
-            if(r>=0 && r<3){dc_zoom=r+1;save_flag("dv_zoom",dc_zoom);}
+            int r=run_list(IC_SIZE " SIZE",sizes,4,dc_zoom-1);
+            if(r>=0 && r<4){dc_zoom=r+1;save_flag(dvh.nano?"nb_zoom":"dv_zoom",dc_zoom);}
         } else if (at==1) {
-            dc_lcd=!dc_lcd;save_flag("dv_lcd",dc_lcd);dc_colours();
+            dc_lcd=!dc_lcd;save_flag(dvh.nano?"nb_lcd":"dv_lcd",dc_lcd);dc_colours();
         } else if (at==2) {
             int old=dc_sat;
             int r=level_edit(IC_SATUR " SATURATION",levels,16,old,dc_sat_set);
             dc_sat_set(r<0?old:r);
-            if(dc_sat!=old)save_flag("dv_sat",dc_sat);
-        } else if(at==3) {
+            if(dc_sat!=old)save_flag(dvh.nano?"nb_sat":"dv_sat",dc_sat);
+        } else if(!dvh.nano && at==3) {
             bool enable=!dvh.build;
-            if(dv_buffers(enable)==enable)save_flag("dv_smooth",enable);
+            if(dv_buffers(enable)==enable)save_flag(dvh.ark?"ark_smooth":"dv_smooth",enable);
             else show_error("SMOOTH","LOW MEMORY");
         } else if(at==shape_row) {
             dvh.square=!dvh.square;
             dv_square(dvh.core,dvh.square);
-            save_flag("dv_square",dvh.square);
+            save_flag(dvh.ark?"ark_square":"dv_square",dvh.square);
         } else {
             int r=option_pick(IC_GRID " LCD EFFECT",LCD_FX_NAME,FX_N,cur,lcd_fx_info);
-            if(r>=0 && r<FX_N){dc_effect=FX_VAL[r];save_flag("dv_fx",dc_effect);}
+            if(r>=0 && r<FX_N){dc_effect=FX_VAL[r];save_flag(dvh.nano?"nb_fx":"dv_fx",dc_effect);}
         }
     }
 }
 
+// Quick menu operations run only with the worker parked and Wi-Fi down.
+static bool dv_export(void)
+{
+    char stem[64],path[128];
+    snprintf(stem,sizeof stem,"%s",s_game_file);
+    char *dot=strrchr(stem,'.');
+    if(dot)*dot=0;
+    mkdir("/sdcard/exports",0777);
+    uint32_t stamp;
+    if(!shared_time(&stamp))stamp=(uint32_t)(esp_timer_get_time()/1000000);
+    for(int n=0;n<100;n++) {
+        snprintf(path,sizeof path,"/sdcard/exports/%s_%lu_%02d%s",stem,(unsigned long)stamp,n,dvh.nano?NANO_SAVE:DV_SAVE);
+        struct stat st;
+        if(stat(path,&st)==0)continue;
+        if(errno!=ENOENT)return false;
+        if(dvh.nano?nano_save(dvh.nano,path):dv_save(dvh.core,path))return true;
+        remove(path);
+        break;
+    }
+    return false;
+}
+static bool dv_screenshot(void)
+{
+    _Static_assert(GRAM_W==DV_SIDE && GRAM_H==DV_SIDE,"Digivice screenshot size");
+    if(!s_shot)s_shot=heap_caps_malloc(sizeof(*s_shot)*DV_SIDE,MALLOC_CAP_SPIRAM);
+    if(!s_shot)return false;
+    // Snapshot of the guest, before any panel effect or menu text.
+    memcpy(s_shot,dvh.nano?dvh.mail:dv_display(dvh.core),sizeof(*s_shot)*DV_SIDE);
+    s_shot_bgr=s_shot_inv=false;s_shot_ok=true;
+    char name[128];
+    bool ok=shot_save(name,sizeof name);
+    s_shot_ok=false;
+    return ok;
+}
+
 static bool dv_menu(void)
 {
-    int at=0;
-    bool armed=false;
+    enum { DV_RESUME, DV_LIGHT, DV_SOUND, DV_TONE, DV_PICTURE, DV_STEPS, DV_SHOT, DV_QUIT, DV_POWER_OFF, DV_REBOOT, DV_EXPORT_SAVE, DV_OPTIONS };
+    int at=DV_RESUME,armed=-1;
     while(!s_power_req) {
         char light[32],volume[32],value[12],tone[36],walk[36];
         snprintf(value,sizeof value,"%d%%",s_brightness);
@@ -452,21 +758,44 @@ static bool dv_menu(void)
         list_item(tone,sizeof tone,IC_AUDIO " TONE",audio_name(s_audio_mode));
         list_item(walk,sizeof walk,IC_EXTRAS " STEP COUNTER",dvh.walk?(dvh.sensor_failed?"NO SENSOR":"ON"):"OFF");
         const char *items[]={IC_BACK " RESUME",light,volume,tone,IC_SCREEN " PICTURE",walk,
-                             IC_QUIT " SAVE & QUIT",armed?IC_POWER " SAVE+OFF: B AGAIN":IC_POWER " SAVE & POWER OFF"};
-        s_list_sep=6;
-        at=run_list(IC_QUICK " QUICK MENU",items,8,at);
+             IC_CAMERA " SCREENSHOT",IC_QUIT " SAVE & QUIT",
+             armed==DV_POWER_OFF?IC_POWER " SAVE+OFF: B AGAIN":IC_POWER " SAVE & POWER OFF",
+             armed==DV_REBOOT?IC_RESTART " RESET: B AGAIN":IC_RESTART " RESET ROM",
+             armed==DV_EXPORT_SAVE?IC_EXPORT " EXPORT: B AGAIN":IC_EXPORT " EXPORT SAVE"};
+        // Blue Lock has no step sensor. Keep the menu's internal IDs stable.
+        const int skip=dvh.nano!=NULL;
+        if(skip)for(int i=DV_STEPS;i<DV_OPTIONS-1;i++)items[i]=items[i+1];
+        s_list_sep=DV_QUIT-skip;
+        at=run_list(IC_QUICK " QUICK MENU",items,DV_OPTIONS-skip,at>=DV_STEPS?at-skip:at);
+        if(at>=DV_STEPS)at+=skip;
         s_list_sep=-1;
-        if(at<=0) return false;
-        if(at!=7)armed=false;
-        if(at==1) brightness_edit();
-        if(at==2) sound_edit();
-        if(at==3) audio_pick();
-        if(at==4) dv_picture();
-        if(at==5) {dvh.walk=!dvh.walk;dvh.sensor_failed=false;save_flag("dv_walk",dvh.walk);}
-        if(at==6) return true;
-        if(at==7) {
-            if(armed){s_power_req=true;return true;}
-            armed=true;
+        if(at<=DV_RESUME)return false;
+        if(at>=DV_POWER_OFF && armed!=at){armed=at;continue;}
+        armed=-1;
+        switch(at) {
+        case DV_LIGHT:brightness_edit();break;
+        case DV_SOUND:sound_edit();break;
+        case DV_TONE:audio_pick();break;
+        case DV_PICTURE:dv_picture();break;
+        case DV_STEPS:
+            dvh.walk=!dvh.walk;dvh.sensor_failed=false;save_flag("dv_walk",dvh.walk);break;
+        case DV_SHOT:
+            if(dv_screenshot())tool_msg(IC_CAMERA " SCREENSHOT","SAVED IN SCREENSHOTS.",NULL);
+            else show_error("SCREENSHOT FAILED","CHECK SD CARD");
+            break;
+        case DV_QUIT:return true;
+        case DV_POWER_OFF:s_power_req=true;return true;
+        case DV_REBOOT:
+            if(dvh.nano)nano_reset(dvh.nano);
+            else dv_restart(dvh.core);
+            dvh.restarted=true;dvh.phase=dvh.cooldown=0;dvh.retry=dvh.animate=false;
+            tg_put(&dvh.off,0);tg_put(&dvh.frame,0);tg_put(&dvh.consumed,tg_get(&dvh.produced));
+            tg_put(&tgz_streaming,0);
+            return false;
+        case DV_EXPORT_SAVE:
+            if(dv_export())tool_msg(IC_EXPORT " EXPORT SAVE","SAVED IN EXPORTS.",NULL);
+            else show_error("EXPORT FAILED","CHECK SD CARD");
+            break;
         }
     }
     return true;
@@ -476,7 +805,7 @@ static void dv_thumbnail(const char *file)
 {
     PetPic *p=s_load_pet;
     if(!p) return;
-    const uint16_t *image=dv_display(dvh.core);
+    const uint16_t *image=dvh.nano?dvh.mail:dv_display(dvh.core);
     bool visible=false;
     for(int y=0;y<64;y++) for(int x=0;x<64;x++) {
         uint16_t c=image[y*2*DV_SIDE+x*2];
@@ -487,7 +816,7 @@ static void dv_thumbnail(const char *file)
     p->magic=PET_MAGIC;p->x=p->y=0;p->w=p->h=64;
     char path[160],tmp[160];
     save_path(path,sizeof path,file,".pet");
-    save_path(tmp,sizeof tmp,file,".dv.pic");
+    save_path(tmp,sizeof tmp,file,dvh.nano?".nano.pic":".dv.pic");
     FILE *f=fopen(tmp,"wb");
     if(!f)return;
     bool ok=fwrite(p,1,8+64*64*2,f)==8+64*64*2;
@@ -498,26 +827,30 @@ static void dv_thumbnail(const char *file)
 static bool dv_restore_file(const char *file)
 {
     char path[160];
-    static const char *const ext[]={DV_SAVE,".dv.new",".dv.bak"};
+    static const char *const dv_ext[]={DV_SAVE,".dv.new",".dv.bak"};
+    static const char *const nb_ext[]={NANO_SAVE,".nano.new",".nano.bak"};
+    const char *const *ext=dvh.nano?nb_ext:dv_ext;
     bool found=false;
     for(int i=0;i<3;i++) {
         struct stat st;
         save_path(path,sizeof path,file,ext[i]);
         if(stat(path,&st)) {
             if(errno==ENOENT)continue;
-            ESP_LOGE(TAG,"[DIGIVICE] R38 save stat %s failed, errno %d",ext[i],errno);
+            ESP_LOGE(TAG,"[%s] R58 save stat %s failed, errno %d",dvh.nano?"NANO":"DIGIVICE",ext[i],errno);
             return false;
         }
         found=true;
-        if(dv_load(dvh.core,path)) {
-            ESP_LOGI(TAG,"[DIGIVICE] R38 restored %s",ext[i]);
+        if(dvh.nano?nano_load(dvh.nano,path):dv_load(dvh.core,path)) {
+            ESP_LOGI(TAG,"[%s] R58 restored %s",dvh.nano?"NANO":"DIGIVICE",ext[i]);
+            if(!dvh.nano && dv_video_pending(dvh.core))
+                ESP_LOGI(TAG,"[DIGIVICE] R58 pending palette on restore, waiting for completed frame");
             if(!i) return true;
             char target[160];
-            save_path(target,sizeof target,file,DV_SAVE);
+            save_path(target,sizeof target,file,ext[0]);
             if(remove(target) && errno!=ENOENT) return false;
             return rename(path,target)==0;
         }
-        ESP_LOGE(TAG,"[DIGIVICE] R38 cannot restore %s (%lu bytes)",ext[i],(unsigned long)st.st_size);
+        ESP_LOGE(TAG,"[%s] R58 cannot restore %s (%lu bytes)",dvh.nano?"NANO":"DIGIVICE",ext[i],(unsigned long)st.st_size);
     }
     return !found;
 }
@@ -525,10 +858,10 @@ static bool dv_restore_file(const char *file)
 static bool dv_checkpoint(const char *file)
 {
     char path[160],tmp[160],bak[160];
-    save_path(path,sizeof path,file,DV_SAVE);
-    save_path(tmp,sizeof tmp,file,".dv.new");
-    save_path(bak,sizeof bak,file,".dv.bak");
-    if(!dv_save(dvh.core,tmp)) {remove(tmp);return false;}
+    save_path(path,sizeof path,file,dvh.nano?NANO_SAVE:DV_SAVE);
+    save_path(tmp,sizeof tmp,file,dvh.nano?".nano.new":".dv.new");
+    save_path(bak,sizeof bak,file,dvh.nano?".nano.bak":".dv.bak");
+    if(!(dvh.nano?nano_save(dvh.nano,tmp):dv_save(dvh.core,tmp))) {remove(tmp);return false;}
     struct stat st;
     bool exists=stat(path,&st)==0;
     if(!exists && errno!=ENOENT)return false;
@@ -550,8 +883,16 @@ static void dv_present(const uint16_t *image)
     const DcRegion full={0,0,DV_SIDE,DV_SIDE};
     // Called before launch or while parked, including on panel wake.
     dvh.phase=0;dvh.retry=false;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    // The shared menu/border renderer can also be the last user of
+    // s_strip. Fence that handoff before writing the first game row.
+    if(dv_ark_panel)dv_tx_pending=true;
+#endif
     dvh.refresh=!dv_flush(&frame,&full,1);
-    memcpy(dvh.mail,image,DV_SIDE*DV_SIDE*sizeof(*image));
+    if(dvh.refresh)dvh.redraw_after=esp_timer_get_time()+50000;
+    dv_finish_wake();
+    dvh.shown_pad=!dvh.nano && !dvh.refresh && dv_battle_pad(dvh.core);
+    if(dvh.mail!=image)memcpy(dvh.mail,image,DV_SIDE*DV_SIDE*sizeof(*image));
     tg_put(&dvh.frame,0);
 }
 
@@ -562,8 +903,11 @@ static void dv_standby(bool native_sleep)
     dc_release_keys();
     touch_enable(false);
     tg_put(&tgz_dark,PCM_PARKED);
-    panel_sleep();
+    // The LCD has an independent PWM backlight. Display-off alone leaves
+    // the LEDs lit through standby and the periodic accelerometer checks.
+    bsp_display_brightness_set(0);
     s_lcd_off_shown=true;
+    panel_sleep();
     bool sensor=native_sleep && dvh.walk && motion_on();
     bool tail=false;
     int errors=0;
@@ -604,14 +948,21 @@ static void dv_standby(bool native_sleep)
     panel_wake_begin();
     dv_present(dv_display(dvh.core));
     panel_wake_end();
-    bsp_display_brightness_set(s_brightness);
+    dvh.wake_dark=true;
     s_lcd_off_shown=false;
+    dv_finish_wake();
     touch_enable(true);
     dc_release_keys();
 }
 
 static void digivice_session(const char *file)
 {
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    if(!dv_reclaim_panel()) {
+        ESP_LOGE(TAG,"[DIGIVICE] display bus still busy");
+        return;
+    }
+#endif
     const RomInfo *ri=rom_info(file);
     DvModel model=dv_model(ri->fp);
     char path[160];
@@ -620,14 +971,14 @@ static void digivice_session(const char *file)
     load_pet_prepare(file);
     loading_begin();
     loading_step(0,100);
-    dvh=(DvHost){0};
+    dvh=(DvHost){.title=dv_title(model,ri->rv),.ark=model==DV_ARK};
     const char *err=NULL;
     // Reserve the required frame before the core tries its optional caches.
     dvh.mail=heap_caps_malloc(DV_SIDE*DV_SIDE*2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
 #if CONFIG_TAMANEST_BOARD_LCD154
-    ESP_LOGI(TAG,"[DIGIVICE] R38 open %s, LCD154",dv_title(model,ri->rv));
+    ESP_LOGI(TAG,"[DIGIVICE] R58 open %s, LCD154",dv_title(model,ri->rv));
 #else
-    ESP_LOGI(TAG,"[DIGIVICE] R38 open %s, AMOLED216",dv_title(model,ri->rv));
+    ESP_LOGI(TAG,"[DIGIVICE] R58 open %s, AMOLED216",dv_title(model,ri->rv));
 #endif
     if(!dvh.mail)err="LOW MEMORY";
     else dvh.core=dv_open(path,ri->fp,&err);
@@ -640,7 +991,7 @@ static void digivice_session(const char *file)
     }
     loading_finish();
     if(err) {
-        ESP_LOGE(TAG,"[DIGIVICE] R38 launch failed: %s",err);
+        ESP_LOGE(TAG,"[DIGIVICE] R58 launch failed: %s",err);
         free(dvh.mail);dv_close(dvh.core);
         dc_release_keys();
         show_error("DIGIVICE",err);
@@ -659,7 +1010,20 @@ static void digivice_session(const char *file)
     __atomic_store_n(&dc_radio_loan,false,__ATOMIC_RELEASE);
     dc_extra=NULL;
 #if !CONFIG_TAMANEST_BOARD_LCD154
-    dc_extra=game_second_strip();
+    dv_extra_bytes=STRIP_BYTES;
+    const uint32_t caps=MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL;
+    // A fast path only when a contiguous block and menu headroom remain.
+    // Never retain this buffer while the radio is starting.
+    if(heap_caps_get_free_size(caps)>DV_WIDE_STRIP+56*1024) {
+        dc_extra=heap_caps_malloc(DV_WIDE_STRIP,caps);
+        if(dc_extra && heap_caps_get_largest_free_block(caps)<16384u) {
+            free(dc_extra);dc_extra=NULL;
+        }
+    }
+    if(dc_extra)dv_extra_bytes=DV_WIDE_STRIP;
+    else dc_extra=game_second_strip();
+    ESP_LOGI(TAG,"[DIGIVICE] R58 DMA strips %u + %u KiB",(unsigned)STRIP_BYTES/1024,
+             dc_extra?dv_extra_bytes/1024:0u);
 #endif
     audio_mode_load(file);
     tone_reset();
@@ -667,6 +1031,7 @@ static void digivice_session(const char *file)
     tgz_writer.w=tg_get(&tgz_head);
     tg_put(&tgz_streaming,0);tg_put(&tgz_dark,0);
     tg_put(&tgz_generation,tg_get(&tgz_generation)+1);
+    tg_put(&tgz_music_buffer,1);
     tg_put(&tgz_active,1);
     s_touch_game=true;
     touch_enable(true);
@@ -698,7 +1063,8 @@ static void digivice_session(const char *file)
         int px=0,py=0;
         bool down=touch_panel(&px,&py);
         unsigned physical=model==DV_ARK?dv_ark_chord(&chord,s_keys):(s_keys&3);
-        unsigned keys=physical|dv_touch(&gesture,model,down,px,py,SCR_W,now);
+        unsigned keys=physical|dv_touch_game(&gesture,model,down,px,py,SCR_W,now,
+                                              dvh.shown_pad?dc_zoom:0);
         bool standby=tg_get(&dvh.off)!=0;
         if(chord)power_start=0;
         else if(s_keys&4) {
@@ -712,11 +1078,16 @@ static void digivice_session(const char *file)
         if(keys & ~old_keys) __atomic_fetch_or(&dvh.taps,keys & ~old_keys,__ATOMIC_RELEASE);
         tg_put(&dvh.keys,keys);
         old_keys=keys;
-        dc_radio_memory();
+        // The radio may free dc_extra. A failed display transfer can
+        // still own it, even after the frame has been marked for retry.
+        if(dv_drain())dc_radio_memory();
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        if(!dc_extra)dv_extra_bytes=STRIP_BYTES;
+#endif
         dv_screen_tick(esp_timer_get_time());
         if(first && dvh.shown) {
             first=false;
-            ESP_LOGI(TAG,"[DIGIVICE] R38 first panel update");
+            ESP_LOGI(TAG,"[DIGIVICE] R58 first panel update");
         }
         battery_update();
         if(s_bat_pct>8 || s_bat_chg)s_low_ack=false;
@@ -728,11 +1099,14 @@ static void digivice_session(const char *file)
         // Flash/SD pauses must not split a native turn. Explicit user
         // exits and low battery still park the worker and shut down Wi-Fi.
         // Avoid parking the audio producer in the middle of a cutscene.
-        // Give the periodic checkpoint up to 15 s to find a quiet gap.
+        // After 15 s allow moving pictures, but do not force a blocking
+        // microSD checkpoint into a Digivice soundtrack or the tail of a cue.
         // Sleep, low battery and explicit exits always save immediately.
         bool quiet=!dvh.phase && !tg_get(&dvh.frame) && !tg_get(&tgz_streaming)
                    && now-dvh.last_change>=150000;
-        bool autosave=now>=save_at && !dc_radio_busy() && (quiet || now-save_at>=15000000);
+        bool audio_busy=tg_get(&tgz_streaming) || tg_get(&tgz_tail)!=tg_get(&tgz_head);
+        bool autosave=now>=save_at && !dc_radio_busy() && !audio_busy &&
+                      (quiet || now-save_at>=15000000);
         if(menu || standby || quit || autosave) {
             dv_signal(TG_PAUSE);
             while(tg_get(&dvh.state)==TG_RUN)vTaskDelay(1);
@@ -740,13 +1114,29 @@ static void digivice_session(const char *file)
             pm_hold(s_pm_ui,true);
             bool reset_input=menu || standby || quit || tg_get(&dvh.off);
             if(reset_input)dv_sensor_stop(&sensor);
-            if(menu && !quit) {
+            if(menu && !quit && dv_drain()) {
+#if !CONFIG_TAMANEST_BOARD_LCD154
+                ESP_LOGI(TAG,"[DIGIVICE] R58 SPI strips single %u dual %u, drain errors %u",
+                                     dv_strip_posts[0],dv_strip_posts[1],dv_drain_errors);
+#endif
                 s_vlcd_direct=true;
                 dc_release_keys();
                 quit=dv_menu() || s_power_req;
+                if(dvh.restarted) {
+                    standby=autosave=false;
+                    save_at=esp_timer_get_time()+60000000;
+                }
                 dc_release_keys();
                 s_vlcd_direct=false;
-                panel_fill_black(0,0,SCR_W,SCR_H);
+                // Do not insert a black game frame between menu and resume.
+                // The direct display API uses the same virtual 480 canvas.
+                int pad=(SCR_W-dc_zoom*DV_SIDE)/2;
+                if(pad>0) {
+                    panel_fill_black(0,0,SCR_W,pad);
+                    panel_fill_black(0,SCR_H-pad,SCR_W,SCR_H);
+                    panel_fill_black(0,pad,pad,SCR_H-pad);
+                    panel_fill_black(SCR_W-pad,pad,SCR_W,SCR_H-pad);
+                }
                 dv_present(dv_display(dvh.core));
             }
             bool native_sleep=tg_get(&dvh.off)!=0;
@@ -754,7 +1144,7 @@ static void digivice_session(const char *file)
             if(standby || quit || autosave) {
                 if(!dv_checkpoint(file)) {
                     ESP_LOGE(TAG,"[DIGIVICE] save failed");
-                    if(!s_power_req && !s_low_exit) {
+                    if(!s_power_req && !s_low_exit && dv_drain()) {
                         s_vlcd_direct=true;
                         show_error("SAVE FAILED","CHECK SD CARD");
                         s_vlcd_direct=false;
@@ -767,6 +1157,7 @@ static void digivice_session(const char *file)
             if(standby && !quit) dv_standby(native_sleep);
             if(quit || s_power_req || s_low_exit) break;
             if(reset_input) {
+                tg_put(&dvh.request,dv_shake_active(dvh.core));
                 dv_sensor_start(&sensor);
                 gesture=(DvGesture){.blocked=true};
                 old_keys=0;power_start=0;chord=false;
@@ -789,26 +1180,32 @@ static void digivice_session(const char *file)
             continue;
         }
         int64_t next=end+5000;
-        bool soon=(sensor.on && next>=sensor.due) || (dvh.phase && next>=dv_deadline());
+        bool soon=(sensor.on && (sensor.direct || next>=sensor.due)) || (dvh.phase && next>=dv_deadline());
         ulTaskNotifyTake(pdTRUE,soon || tg_get(&dvh.frame)?1:pdMS_TO_TICKS(4)+1);
     }
     if(!err) {
         dv_signal(TG_STOP);
         while(tg_get(&dvh.state)!=TG_DONE)vTaskDelay(1);
         if(tg_get(&dvh.error)) {
-            ESP_LOGE(TAG,"[DIGIVICE] R38 %s at %06lx, save kept",
+            ESP_LOGE(TAG,"[DIGIVICE] R58 %s at %06lx, save kept",
                      tg_get(&dvh.error)==2?"MOTION TIMEOUT":dv_stop_reason(dvh.core),(unsigned long)dv_pc(dvh.core));
             err="STOPPED - SAVE KEPT";
         }
     }
     dv_sensor_stop(&sensor);
     pm_hold(s_pm_ui,true);
+    if(dvh.wake_dark)bsp_display_brightness_set(s_brightness);
     s_emu_running=false;
     tg_put(&tgz_active,0);
+    tg_put(&tgz_music_buffer,0);
     s_audio_mode=CL_AUDIO_ORIGINAL;
     touch_enable(false);s_touch_game=false;
     esp_lv_adapter_set_dummy_draw(s_disp,false);
+#if CONFIG_TAMANEST_BOARD_LCD154
     free(dc_extra);dc_extra=NULL;
+#else
+    dv_release_panel();
+#endif
     free(dc_lut);dc_lut=NULL;
     dv_buffers(false);
     free(dvh.mail);
@@ -816,7 +1213,7 @@ static void digivice_session(const char *file)
     dvh=(DvHost){0};
     s_ui_poke=esp_timer_get_time();
     if(err) {
-        ESP_LOGE(TAG,"[DIGIVICE] R38 session failed: %s",err);
+        ESP_LOGE(TAG,"[DIGIVICE] R58 session failed: %s",err);
         dc_release_keys();
         show_error("DIGIVICE",err);
     }

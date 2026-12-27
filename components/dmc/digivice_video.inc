@@ -15,7 +15,7 @@ struct Object {
     bool operator==(const Object &) const = default;
 };
 struct Canvas {
-    // Only the owner of the cartridge renders a native picture. Keep
+    // The worker and the UI never modify the same canvas at once. Keep
     // these temporary arrays off the UI and worker stacks, including the
     // restore -> render -> cache miss -> filesystem call chain.
     struct Layout {
@@ -24,22 +24,66 @@ struct Canvas {
         int8_t dx[128],dy[128];
     } plan;
     Object lists[2][128];
+    // At most two 4 KiB sectors per 64x64 indexed source. The producer
+    // resolves overlays and wrapping addresses before transfer.
+    const B *source[128][2];
     B column[DV_SIDE];
     H raw[512],rgb[512];
-    H scratch[64*64]; // one source tile if the optional texture cache is absent
+    alignas(U) H scratch[64*64]; // one source tile without the cache, palette pairs with it
 };
 Canvas *canvas=nullptr;
+struct Composition {
+    DvTween *out;
+    unsigned changed[2];
+    bool selector,view_changed,sealed;
+    B counts[4]={};
+    unsigned base=0,layer=0;
+} job{};
+
+// Probe only. A cache miss takes the synchronous path, with the usual
+// clipped reads, rather than doing speculative SD I/O on either core.
+const B *resident(U address) {
+    U a=address&(DV_BYTES-1);
+    if(a<PINNED)return boot+a;
+    for(U i=0;i<state->sectors;i++)
+        if(state->index[i]==a/BLOCK)return dirty+i*BLOCK;
+    unsigned hit=directory->lookup[a/PAGE];
+    if(!hit || directory->slots[hit-1].address!=(a&~(PAGE-1)))return nullptr;
+    return slot_data(hit-1)+a%PAGE;
+}
+bool seal_source(const Object *objects,unsigned i) {
+    const Object &p=objects[i];
+    const U base=p.address&~(BLOCK-1);
+    auto &ptr=canvas->source[i];
+    if(!(ptr[0]=resident(base)))return false;
+    const U bytes=p.w*p.h*((p.attr&3)+1u)/4;
+    return p.address%BLOCK+bytes<=BLOCK || (ptr[1]=resident(base+BLOCK))!=nullptr;
+}
+bool seal_sources(const Object *objects) {
+    for(unsigned i=0;i<128;i++)
+        if(objects[i].w && !seal_source(objects,i))return false;
+    return true;
+}
 unsigned active_list=0;
 bool repaint=true;
 U texture_version=0;
 U mask_base=0;
+// Optional presentation surface. Never scale the persistent scene in place.
+H *menu_view=nullptr;
+bool menu_visible=false,menu_verified=false;
+bool boot_visible=false,boot_verified=false,battle_pad=false;
+bool crimson_verified=false,curtain_verified=false;
+static constexpr U crimson_base=0x120bc70,curtain_base=0x1160c70;
+static constexpr U menu_base=0x65d470,boot_base=0x648c70;
 bool square=false,has_picture=false;
 static constexpr H clear_pixel=DV_CLEAR; // impossible with green bit 9 replicated in bit 5
 
-// Two choices of four-way set per size class, as in R36.
+// Two candidate sets per size class. The D-Ark cycles through more
+// full-size background cells than the other games during a battle.
 // A 16x16 icon must not evict a complete scrolling background. All of this
 // storage is optional and can be discarded without affecting the cartridge.
-struct TileKey { U address,age;H attr; B top,end; };
+struct TileKey { U address,age;H attr; B top:7,opaque:1; B end; };
+static_assert(sizeof(TileKey)==12);
 struct Row { B left,right,kind; };
 enum : B { mixed_row,solid_row,flat_row };
 // Ignore compositing attributes when looking up source texels. A sprite
@@ -52,17 +96,46 @@ static bool affected(H attr,unsigned banks) {
     unsigned group=(attr>>8)&15;
     return ((banks|(banks<<16))>>group)&((attr&3)==2?15u:1u);
 }
+// Use the same 608 KiB texture pool for all three cartridges.
+// No in-game growth, eviction across size classes or extra allocation.
+static constexpr unsigned tile_words=128*256+80*1024+48*4096;
+static_assert(64*256+32*1024+64*4096==tile_words);
 struct Tile {
-    TileKey keys[256];
+    TileKey keys[160];
     Row rows[256][64];
-    H small[128][256],medium[80][1024],large[48][4096];
-    H *data(unsigned i) {
-        if(i<128)return small[i];
-        if(i<208)return medium[i-128];
-        return large[i-208];
-    }
+    H arena[tile_words];
 };
+// Use slots 0..159. The 96 unused row tables have room for the
+// exact palette of every medium/large tile up to 6 bpp. A palette flash
+// during battle can temporarily replace a bank, then restore it. Keep
+// both versions eligible for reuse. No hash-only matches or new buffers.
+static constexpr H check_palette=0x4000;
+static_assert(!(tex_mask&check_palette) && sizeof(Row)*64>=64*sizeof(H));
+bool saved_palette(unsigned slot,H attr) const {
+    return slot>=64 && slot<160 && (attr&3)!=3;
+}
+template<bool store>
+bool palette_match(unsigned slot,H attr) const {
+    const H *colours=canvas->rgb+((attr&0x8000)?256:0);
+    const unsigned start=(attr>>4)&240,n=4u<<((attr&3)*2);
+    const unsigned head=std::min(n,256u-start);
+    auto *saved=reinterpret_cast<unsigned char *>(&tiles->rows[slot+96]);
+    if constexpr(store) {
+        memcpy(saved,colours+start,head*sizeof(H));
+        if(head<n)memcpy(saved+head*sizeof(H),colours,(n-head)*sizeof(H));
+        return true;
+    }
+    return !memcmp(saved,colours+start,head*sizeof(H)) &&
+           (head==n || !memcmp(saved+head*sizeof(H),colours,(n-head)*sizeof(H)));
+}
 Tile *tiles=nullptr;
+H *tile_data(unsigned i) const {
+    H *arena=tiles->arena;
+    if(i<64)return arena+256*i;
+    if(i<96)return arena+64*256+(i-64)*1024;
+    return arena+64*256+32*1024+(i-96)*4096;
+}
+U pair_banks=0;
 U tile_clock=0,tile_hits=0,tile_misses=0;
 static_assert(sizeof(Tile)<670*1024);
 
@@ -78,16 +151,77 @@ Damage bounds{};
 // The round bezel is a layer drawn by the cartridge. Suppress only its
 // verified quads at the expected coordinates. Leave fades which make the
 // centre opaque, other HUD layers and custom flash overlays untouched.
-bool bezel(U address,H attr,int x,int y) const {
-    if(!square || (attr&0xf0ff)!=0x20f1 || address-mask_base>=8192 ||
-       (x!=0 && x!=64) || (y!=0 && y!=64) ||
-       address!=mask_base+U(x*32+y*64) || canvas->rgb[(attr>>4)&240]!=clear_pixel)
-        return false;
+bool pristine(U base,U bytes=8192) const {
     for(U i=0;i<state->sectors;i++) {
         U sector=state->index[i];
-        if(sector>=mask_base/BLOCK && sector<=(mask_base+8191)/BLOCK)return false;
+        if(sector>=base/BLOCK && sector<=(base+bytes-1)/BLOCK)return false;
     }
     return true;
+}
+bool bezel(U address,H attr,int x,int y) const {
+    if(!square || (attr&255)!=0xf1 || (x!=0 && x!=64) || (y!=0 && y!=64))return false;
+    U base=address-U(x*32+y*64);
+    // CARD and battle can use the same mask in either CLUT. The expanding
+    // rings on card confirmation and the fade cells are separate artwork.
+    if(base!=mask_base || (model!=DV_ARK && (attr&0xf000)!=0x2000))return false;
+    return base && canvas->rgb[((attr&0x8000)?256:0)+((attr>>4)&240)]==clear_pixel && pristine(base);
+}
+// Two animation strips contain the circular padding INSIDE the graphic.
+// Fit only a complete, aligned background or curtain. Sprite coordinates,
+// gameplay, timing, and any modified flash graphics remain cartridge-owned.
+void fit_round_art(Object *objects) const {
+    for(unsigned i=0;i+3<128;i++) {
+        Object *q=objects+i;
+        const U a=q->address;
+        if(q->x || q->y || (q->attr&255)!=0xf2)continue;
+        const bool rays=crimson_verified && a-crimson_base<8*12288 && (a-crimson_base)%12288==0;
+        const bool curtain=curtain_verified && a-curtain_base<10*12288 && (a-curtain_base)%12288==0;
+        if((!rays && !curtain) || !pristine(a,12288))continue;
+        bool whole=true;
+        for(unsigned k=0;k<4;k++) {
+            const Object &p=q[k];
+            if(p.address!=a+3072*k || p.attr!=q->attr || p.opacity!=q->opacity ||
+               p.x!=int(64*(k&1)) || p.y!=int(64*(k>>1)) || p.transformed())whole=false;
+        }
+        if(!whole)continue;
+        for(unsigned k=0;k<4;k++) {
+            Object &p=q[k];
+            p.x=(k&1)?64:-32;p.y=(k&2)?64:-32;
+            p.zoom=34;p.dw=p.dh=96;
+        }
+        i+=3;
+    }
+}
+bool flat_scene(const Object *objects,U base) const {
+    if(objects[0].address!=base)return false;
+    for(unsigned i=0;i<4;i++) {
+        const Object &p=objects[i];
+        if(p.address!=base+2048*i || p.x!=int(64*(i&1)) || p.y!=int(64*(i>>1)) ||
+           p.attr!=0x00f1 || p.transformed())return false;
+    }
+    return pristine(base);
+}
+void scale_boot() {
+    // The four boot cells contain a centred 90x90 picture with 19 pixels
+    // of black padding on each side. Sample pixel centres symmetrically.
+    // Reuse the selector surface so the native frame and save stay intact.
+    for(int i=0;i<DV_SIDE;i++)canvas->column[i]=19+(2*i+1)*90/(2*DV_SIDE);
+    for(int y=0;y<DV_SIDE;y++) {
+        H *dst=menu_view+y*DV_SIDE;
+        const H *src=pixels+canvas->column[y]*DV_SIDE;
+        for(int x=0;x<DV_SIDE;x++)dst[x]=src[canvas->column[x]];
+    }
+}
+void scale_menu() {
+    // The native selector has a 96 px safe area including the arrows.
+    // Expand 3 samples to 4, centred, without interpolation or colour loss.
+    for(int y=0;y<DV_SIDE;y++) {
+        const H *src=pixels+(16+(y*3+1)/4)*DV_SIDE+16;
+        H *dst=menu_view+y*DV_SIDE;
+        for(int x=0;x<DV_SIDE;x+=4,src+=3,dst+=4) {
+            dst[0]=src[0];dst[1]=dst[2]=src[1];dst[3]=src[2];
+        }
+    }
 }
 // The high six bits are attributes, not part of the signed coordinates.
 // Centres are already positioned by the guest's display-list builder.
@@ -240,15 +374,55 @@ static inline H blend_pixel(H bg,H fg,U opacity) {
     U green=(U(fg&0x07c0)*opacity+U(bg&0x07c0)*inv+0x800u)>>6;
     return H((rb&0xf81f)|(green&0x07c0)|((green>>5)&0x20));
 }
+// Exact round-up average in the guest's 5:5:5 colour space. Mask out
+// the low bit of each channel before shifting, including the boundary
+// between the two pixels. Rebuild the duplicate green bit *after* rounding.
+static inline U half_pair(U a,U b) {
+    U v=((a|b)&0xffdfffdfu)-(((a^b)&0xf79ef79eu)>>1);
+    return v|((v>>5)&0x00200020u);
+}
+static inline void half_span(H *dst,const H *src,int count) {
+    // Odd scroll positions are normal. Use memcpy for an unaligned pair
+    // instead of forming an unaligned word pointer on the S3.
+    for(;count>=2;count-=2,src+=2,dst+=2) {
+        U a,b;
+        memcpy(&a,src,sizeof a);
+        memcpy(&b,dst,sizeof b);
+        U v=half_pair(a,b);
+        memcpy(dst,&v,sizeof v);
+    }
+    if(count)*dst=H(half_pair(*dst,*src));
+}
+// A 64x64 battle plane uses 2048 bytes of packed 4-bit indices. Expand
+// each byte to a pair of pixels in one lookup. The temporary tile is free
+// whenever the texture cache exists, so this costs no extra PSRAM block.
+const H *palette_pairs(const H *lut) {
+    const unsigned bank=(lut-canvas->rgb)/16;
+    const U bit=1u<<bank;
+    H *table=canvas->scratch+512*(bank&7);
+    if(!(pair_banks&bit)) {
+        pair_banks=(pair_banks&~(0x01010101u<<(bank&7)))|bit;
+        for(unsigned v=0;v<256;v++) {
+            table[2*v]=lut[v>>4];table[2*v+1]=lut[v&15];
+        }
+    }
+    return table;
+}
 // Rasterize once, in native coordinates. A moving object needs its whole
 // texture (a clipped edge may still be visible in an intermediate frame).
 // Ordinary frames do not pay for a depth buffer.
 template<bool moving,bool depth>
-void paint(const Object &p,const Damage &clip,H *target,B *owner,B order) {
+void paint(const Object &p,const Damage &clip,H *target,B *owner,B order,Row *rows=nullptr) {
     const int bpp=2*((p.attr&3)+1),stride=p.w*bpp/8;
     const U bank=(p.attr>>4)&240;
     const H *lut=canvas->rgb+((p.attr&0x8000)?256:0);
+    const H *pairs=rows?palette_pairs(lut+bank):nullptr;
     // A span cannot cross a flash sector without rechecking its overlay.
+    const B *const *source=job.sealed?canvas->source[&p-canvas->lists[active_list]]:nullptr;
+    auto data=[&](U sector) {
+        if(!source)return rom(sector);
+        return source[sector!=(p.address&~(BLOCK-1))];
+    };
     U cached=~0u;
     const B *base=nullptr;
     int bottom=moving?p.y+p.h:std::min(int(DV_SIDE),p.y+p.h);
@@ -259,18 +433,32 @@ void paint(const Object &p,const Damage &clip,H *target,B *owner,B order) {
         int line=(p.attr&8)?p.h-1-(y-p.y):y-p.y;
         U addr=p.address+line*stride;
         U sect=addr&~(BLOCK-1),offset=addr%BLOCK;
-        if(cached!=sect) {cached=sect;base=rom(sect);}
+        if(cached!=sect) {cached=sect;base=data(sect);}
         const B *src=base+offset;
         B row[64];
         if(offset+stride>BLOCK) {
             unsigned n=BLOCK-offset;
-            memcpy(row,src,n);memcpy(row+n,rom(addr+n),stride-n);
+            memcpy(row,src,n);memcpy(row+n,data(addr+n),stride-n);
             src=row;
         }
         H *out=moving?target+(y-p.y)*p.w:target+y*DV_SIDE+l;
         const bool flipped=p.attr&4;
         int x=flipped?p.w-1-(l-p.x):l-p.x,step=flipped?-1:1;
         if constexpr(moving) {
+            if(pairs) {
+                // The replicated green bits agree in every real colour,
+                // and differ in DV_CLEAR. Flag holes during the decode,
+                // before an opaque row leaves the CPU cache.
+                U holes=0;
+                for(int i=0;i<32;i++) {
+                    U v;
+                    memcpy(&v,pairs+2*src[i],sizeof v);
+                    memcpy(out+2*i,&v,sizeof v);
+                    holes|=v^(v>>5);
+                }
+                rows[y-p.y].kind=(holes&0x00200020u)?mixed_row:solid_row;
+                continue;
+            }
             // Most background tiles are packed four indices per three
             // bytes. Read each byte once without crossing the row end.
             if(bpp==4 && !flipped) {
@@ -314,8 +502,8 @@ void paint(const Object &p,const Damage &clip,H *target,B *owner,B order) {
         }
     }
 }
-static unsigned tile_set(unsigned area,U h) {
-    return area<=256?4*(h%32):area<=1024?128+4*(h%20):208+4*(h%12);
+unsigned tile_set(unsigned area,U h) const {
+    return area<=256?4*(h%16):area<=1024?64+4*(h%8):96+8*(h%8);
 }
 unsigned acquire(const Object &p,const Damage &clip) {
     const unsigned area=p.w*p.h;
@@ -326,37 +514,46 @@ unsigned acquire(const Object &p,const Damage &clip) {
     // reduces evictions when menu labels and icons use the same set.
     const unsigned first=tile_set(area,hash);
     unsigned slot=first;
+    const unsigned ways=area>1024?8:4;
     for(unsigned pass=0;pass<2;pass++) {
         unsigned base=pass?tile_set(area,hash>>16):first;
         if(pass && base==first)break;
-        for(unsigned i=base;i<base+4;i++) {
+        for(unsigned i=base;i<base+ways;i++) {
             TileKey &key=tiles->keys[i];
-            if(key.age && key.address==p.address && key.attr==attr) {
-                ++tile_hits;key.age=++tile_clock;return i;
+            if(key.age && key.address==p.address &&
+               (key.attr==attr || (key.attr==(attr|check_palette) && palette_match<false>(i,attr)))) {
+                ++tile_hits;key.attr=attr;key.age=++tile_clock;return i;
             }
             if(key.age<tiles->keys[slot].age)slot=i;
         }
     }
     ++tile_misses;
-    H *data=tiles->data(slot);
-    paint<true,false>(p,clip,data,nullptr,0);
+    H *data=tile_data(slot);
+    Row *fast=(attr&255)==0xf1?tiles->rows[slot]:nullptr;
+    paint<true,false>(p,clip,data,nullptr,0,fast);
     B top=p.h,end=0;
+    bool opaque=true;
     for(int j=0;j<p.h;j++) {
         const H *row=data+j*p.w;
         int l=0,r=p.w;
-        while(l<r && row[l]==clear_pixel)++l;
-        while(r>l && row[r-1]==clear_pixel)--r;
+        const bool solid=fast && fast[j].kind==solid_row;
+        if(!solid) {
+            while(l<r && row[l]==clear_pixel)++l;
+            while(r>l && row[r-1]==clear_pixel)--r;
+        }
         if(l<r) {
             if(!end)top=B(j);
             end=B(j+1);
         }
-        int i=l;
+        int i=solid?r:l;
         while(i<r && row[i]!=clear_pixel)++i;
         B kind=i==r?solid_row:mixed_row;
+        if(l || r!=p.w || kind==mixed_row)opaque=false;
         if(kind==solid_row && r-l>=8 && !memcmp(row+l,row+l+1,(r-l-1)*sizeof(H)))kind=flat_row;
         tiles->rows[slot][j]={B(l),B(r),kind};
     }
-    tiles->keys[slot]={p.address,++tile_clock,attr,top,end};
+    tiles->keys[slot]={p.address,++tile_clock,attr,top,B(opaque),end};
+    if(saved_palette(slot,attr))palette_match<true>(slot,attr);
     return slot;
 }
 
@@ -373,7 +570,7 @@ void paint_transform(const Object &p,const Damage &clip,int top,int end,B *owner
         if(!key.end)return;
         v_start=key.top<<14;
         v_end=key.end<<14;
-        data=tiles->data(slot);
+        data=tile_data(slot);
         spans=tiles->rows[slot];
     } else {
         paint<true,false>(p,clip,canvas->scratch,nullptr,0);
@@ -390,10 +587,11 @@ void paint_transform(const Object &p,const Damage &clip,int top,int end,B *owner
         for(int x=std::max(0,int(p.x));x<std::min(p.x+width,int(DV_SIDE));x++)
             canvas->column[x]=(2*(x-p.x)+1)*p.w/(2*width);
     }
+    int previous=-1,prev_l=0,prev_r=0;
     for(int y=top;y<end;++y) {
         int l=std::max(int(p.x),int(clip.left[y]));
         int r=std::min(p.x+width,int(clip.right[y]));
-        if(l>=r)continue;
+        if(l>=r) {previous=-1;continue;}
         H *dst=pixels+y*DV_SIDE;
         if(!p.angle) {
             int line=(2*(y-p.y)+1)*p.h/(2*height);
@@ -401,6 +599,18 @@ void paint_transform(const Object &p,const Damage &clip,int top,int end,B *owner
             if(spans) {
                 Row span=spans[line];
                 if(span.left>=span.right)continue;
+                // Repeated source lines in a zoom need only one resample.
+                // A blended or perforated line depends on the original
+                // destination. Reuse only the fully overwritten interval.
+                if(p.opacity==64 && !span.left && span.right==p.w &&
+                   span.kind!=mixed_row && !owner) {
+                    if(line==previous && prev_l<=l && r<=prev_r) {
+                        memcpy(dst+l,dst+l-DV_SIDE,(r-l)*sizeof(H));
+                        prev_l=l;prev_r=r;
+                        continue;
+                    }
+                    previous=line;prev_l=l;prev_r=r;
+                }
                 if(span.kind==flat_row && !span.left && span.right==p.w) {
                     H fg=*row;
                     if(p.opacity==64)std::fill(dst+l,dst+r,fg);
@@ -431,6 +641,59 @@ void paint_transform(const Object &p,const Damage &clip,int top,int end,B *owner
     }
 }
 
+// A scrolling map or a battle layer may replace the entire picture.
+// Prove the coverage from the actual list before touching the target.
+// Copy each tile before acquiring another (a cache miss may evict it).
+// A failed probe may have written a prefix of the private framebuffer.
+// The caller must overwrite the whole plane or clear and replay the list.
+unsigned map_plane(const Object *objects,const B *slots,unsigned count,const Damage &clip) {
+    if(count<4)return 0;
+    unsigned n=0;
+    for(int y=0;y<DV_SIDE;) {
+        if(n==count)return 0;
+        int top=objects[slots[n]].y;
+        if(top>y || top+64<=y || (y && top!=y))return 0;
+        for(int x=0;x<DV_SIDE;) {
+            if(n==count)return 0;
+            const Object &p=objects[slots[n++]];
+            if(p.y!=top || p.x>x || p.x+64<=x || (x && p.x!=x) ||
+               p.w!=64 || p.h!=64 || p.transformed() || p.opacity!=64)return 0;
+            x=p.x+64;
+        }
+        y=top+64;
+    }
+    for(unsigned i=0;i<n;i++) {
+        const Object &p=objects[slots[i]];
+        const unsigned slot=acquire(p,clip);
+        if(!tiles->keys[slot].opaque)return 0;
+        int x=std::max(0,int(p.x)),y=std::max(0,int(p.y));
+        int right=std::min(int(DV_SIDE),p.x+64),end=std::min(int(DV_SIDE),p.y+64);
+        const H *src=tile_data(slot)+(y-p.y)*64+(x-p.x);
+        for(;y<end;y++) {
+            memcpy(pixels+y*DV_SIDE+x,src,(right-x)*sizeof(H));
+            if(y+1<end)src+=64;
+        }
+    }
+    return n;
+}
+
+// Only an entirely dirty, non-interpolated frame can use this path.
+// Search back to front for a complete opaque plane, even when a battle
+// flash has put it above a scrolling panorama. map_plane verifies every
+// texel with the current palette. Never reuse a previous frame's proof.
+unsigned covering_plane(const Object *objects,const B (&slots)[4][128],
+                        const B *count,const Damage &clip,unsigned &layer) {
+    for(int l=3;l>=0;--l)for(int k=int(count[l])-4;k>=0;--k) {
+        const Object &p=objects[slots[l][k]];
+        if(p.w!=64 || p.h!=64 || p.x>0 || p.y>0 || p.opacity!=64 || p.transformed())continue;
+        if(unsigned n=map_plane(objects,slots[l]+k,count[l]-k,clip)) {
+            layer=l;
+            return k+n;
+        }
+    }
+    return 0;
+}
+
 void paint_native(const Object &p,const Damage &clip,B *owner=nullptr,B order=0) {
     int end=std::min(128,p.y+p.dh);
     int y=std::max(0,int(p.y));
@@ -450,7 +713,7 @@ void paint_native(const Object &p,const Damage &clip,B *owner=nullptr,B order=0)
     const TileKey &key=tiles->keys[slot];
     y=std::max(y,p.y+key.top);
     end=std::min(end,p.y+key.end);
-    const H *data=tiles->data(slot);
+    const H *data=tile_data(slot);
     for(;y<end;y++) {
         int line=y-p.y;
         Row span=tiles->rows[slot][line];
@@ -459,11 +722,22 @@ void paint_native(const Object &p,const Damage &clip,B *owner=nullptr,B order=0)
         if(l>=r)continue;
         const H *src=data+line*p.w+(l-p.x);
         H *dst=pixels+y*128+l;
-        if(p.opacity<64 && span.kind==flat_row) {
+        if(p.opacity==32 && span.kind!=mixed_row) {
+            half_span(dst,src,r-l);
+            if(owner)memset(owner+y*128+l,order,r-l);
+        } else if(p.opacity==32 && !owner) {
+            // Transparent rain and light streaks. Use the same guest
+            // rounding as solid rows and leave every hole untouched.
+            for(int i=0;i<r-l;i++)if(src[i]!=clear_pixel)
+                dst[i]=H(half_pair(dst[i],src[i]));
+        } else if(p.opacity<64 && span.kind==flat_row) {
             // Flat washes are frequent during evolution. Their source
             // channels are constant across this span, even at clip edges.
             H fg=*src;
             for(int i=0;i<r-l;++i)dst[i]=blend_pixel(dst[i],fg,p.opacity);
+            if(owner)memset(owner+y*128+l,order,r-l);
+        } else if(p.opacity<64 && span.kind==solid_row) {
+            for(int i=0;i<r-l;i++)dst[i]=blend_pixel(dst[i],src[i],p.opacity);
             if(owner)memset(owner+y*128+l,order,r-l);
         } else if(p.opacity<64) {
             for(int i=0;i<r-l;i++)if(src[i]!=clear_pixel) {
@@ -481,7 +755,7 @@ void paint_native(const Object &p,const Damage &clip,B *owner=nullptr,B order=0)
 }
 
 void texture(const Object &p,const Damage &clip,DvTween *out,unsigned start) {
-    if(tiles)memcpy(out->texels+start,tiles->data(acquire(p,clip)),p.w*p.h*sizeof(H));
+    if(tiles)memcpy(out->texels+start,tile_data(acquire(p,clip)),p.w*p.h*sizeof(H));
     else paint<true,false>(p,clip,out->texels+start,nullptr,0);
     for(int y=0;y<p.h;y++) {
         const H *line=out->texels+start+y*p.w;
@@ -611,28 +885,95 @@ void motion_vectors(int8_t *dx,int8_t *dy,unsigned &appeared) const {
     }
 }
 
-void render(DvTween *out=nullptr) {
+bool render(DvTween *out=nullptr,bool split=false) {
     Damage &clip=bounds;
     memset(clip.left,repaint?0:DV_SIDE,sizeof clip.left);
     memset(clip.right,repaint?DV_SIDE:0,sizeof clip.right);
     unsigned changed[2]={};
-    for(unsigned i=0;i<512;i++) {
-        H c=i<256?reg(0x7300+i):state->palette2[i-256];
-        if(!repaint && canvas->raw[i]==c)continue;
-        canvas->raw[i]=c;
-        canvas->rgb[i]=(c&0x8000)?clear_pixel:((c&0x7fe0)<<1)|((c>>4)&0x20)|(c&31);
-        changed[i>>8]|=1u<<((i>>4)&15);
-    }
-    if(repaint || changed[0] || changed[1]) {
-        ++texture_version;
-        // A 6/8-bit texture can reference more than one bank.
-        if(tiles)for(auto &key:tiles->keys) {
-            U banks=changed[key.attr>>15];
-            if(repaint || affected(key.attr,banks))
-                key.age=0;
+    // Compare the live palette before handling individual entries.
+    // A bank may be written every frame without changing any colours.
+    for(unsigned bank=0;bank<2;bank++) {
+        const H *src=bank?state->palette2:&reg(0x7300);
+        H *raw=canvas->raw+256*bank,*rgb=canvas->rgb+256*bank;
+        if(!repaint && !memcmp(raw,src,256*sizeof(H)))continue;
+        for(unsigned i=0;i<256;i+=16) {
+            if(!repaint && !memcmp(raw+i,src+i,16*sizeof(H)))continue;
+            changed[bank]|=1u<<(i/16);
+            for(unsigned j=i;j<i+16;j++) {
+                H c=raw[j]=src[j];
+                rgb[j]=(c&0x8000)?clear_pixel:((c&0x7fe0)<<1)|((c>>4)&0x20)|(c&31);
+            }
         }
     }
-    auto &[slots,shared,offset,dx,dy]=canvas->plan;
+    if(repaint || changed[0] || changed[1]) {
+        pair_banks&=~(changed[0]|(changed[1]<<16));
+        ++texture_version;
+        // A 6/8-bit texture can reference more than one bank.
+        if(tiles)for(unsigned i=0;i<160u;i++) {
+            auto &key=tiles->keys[i];
+            U banks=changed[key.attr>>15];
+            if(repaint)key.age=0;
+            else if(key.age && affected(key.attr,banks)) {
+                if(saved_palette(i,key.attr))key.attr|=check_palette;
+                else key.age=0;
+            }
+        }
+    }
+    active_list^=1;
+    Object *objects=canvas->lists[active_list];
+    bool transformed=false;
+    for(unsigned i=0;i<128;++i) {
+        objects[i]=object(i);
+        transformed|=objects[i].w && objects[i].transformed();
+    }
+    const bool selector=menu_verified && flat_scene(objects,menu_base);
+    const bool menu=selector && square && menu_view;
+    bool logo=boot_verified && square && menu_view && flat_scene(objects,boot_base);
+    if(logo)for(unsigned i=4;i<128;i++)if(objects[i].w) {logo=false;break;}
+    const bool view_changed=menu!=menu_visible || logo!=boot_visible;
+    menu_visible=menu;
+    boot_visible=logo;
+    if(transformed)for(unsigned i=0;i<128;) {
+        const unsigned end=i+join_cells(objects+i,128-i);
+        for(;i<end;i++) {
+            Object &p=objects[i];
+            if(p.w && (p.x>=128 || p.x+p.dw<=0 || p.y>=128 || p.y+p.dh<=0))p={};
+        }
+    }
+    if(model==DV_ARK && square)fit_round_art(objects);
+    // A stationary scene needs no cross-core wake. A palette or overlay
+    // write, a new viewport, or even one changed object disqualifies it.
+    // Retain the previous pad state and the complete published picture.
+    if(split && has_picture && !repaint && !view_changed && !changed[0] && !changed[1] &&
+       !memcmp(objects,canvas->lists[active_list^1],sizeof canvas->lists[0])) {
+        if(out)out->count=0;
+        if(menu || logo) {
+            memset(clip.left,0,sizeof clip.left);
+            memset(clip.right,DV_SIDE,sizeof clip.right);
+        }
+        return false;
+    }
+    battle_pad=false;
+    // All register, palette and overlay decisions are now complete.
+    // Only the compositor uses the two lists, scratch, tile cache and
+    // image until join_video(). No instruction on CPU1 reads them.
+    job={out,{changed[0],changed[1]},selector,view_changed,split && seal_sources(objects)};
+    if(job.sealed)return true;
+    return compose(split);
+}
+bool compose(bool retry=false) {
+    if(job.base) {
+        // The worker already painted and proved the opaque background.
+        finish_layers(nullptr,job.counts,job.layer,job.base,true);
+        return false;
+    }
+    Damage &clip=bounds;
+    DvTween *out=job.out;
+    const auto &changed=job.changed;
+    const bool selector=job.selector,view_changed=job.view_changed;
+    const Object *objects=canvas->lists[active_list];
+    unsigned planes=0,effects=0,moving_cells=0;
+    auto &[slots,shared,unused,dx,dy]=canvas->plan;
     B count[4]={};
     if(out && !repaint) {
         memset(dx,0,sizeof dx);
@@ -641,25 +982,19 @@ void render(DvTween *out=nullptr) {
     unsigned moving=0,texels=0,appeared=0,visible=0;
     if(out)out->count=0;
     if(repaint)out=nullptr;
-    const Object *previous=canvas->lists[active_list];
-    active_list^=1;
-    Object *objects=canvas->lists[active_list];
-    bool transformed=false;
-    unsigned planes=0,effects=0,moving_cells=0;
-    for(unsigned i=0;i<128;++i) {
-        objects[i]=object(i);
-        transformed|=objects[i].w && objects[i].transformed();
-    }
-    if(transformed)for(unsigned i=0;i<128;) {
-        const unsigned end=i+join_cells(objects+i,128-i);
-        for(;i<end;i++) {
-            Object &p=objects[i];
-            if(p.w && (p.x>=128 || p.x+p.dw<=0 || p.y>=128 || p.y+p.dh<=0))p={};
-        }
-    }
+    const Object *previous=canvas->lists[active_list^1];
+    bool scene_cut=false;
     for(unsigned i=0;i<128;i++) {
         const Object &old=previous[i],&p=objects[i];
+        if(out && model==DV_ARK && p!=old && ((p.w==64 && p.h==64 && p.opacity==64) || (old.w==64 && old.h==64 && old.opacity==64)))
+            scene_cut=true;
         if(p.w) {
+            // Match the in-play pad only. The preview in the BATTLE banner
+            // uses another palette and Y coordinate. No game memory edits
+            // or decisions about which direction to press.
+            if(model==DV_ARK && p.x==32 && p.y==68 && p.attr==0x06f1 &&
+               p.address-0x6e1470u<4*2048 && !((p.address-0x6e1470u)&2047) &&
+               !p.transformed())battle_pad=true;
             slots[(p.attr>>12)&3][count[(p.attr>>12)&3]++]=B(i);
             if(out && p.w==64 && p.h==64) {
                 if(p.transformed())++effects;
@@ -681,7 +1016,16 @@ void render(DvTween *out=nullptr) {
     // cannot be recovered from the next display list. Present the complete
     // guest picture throughout a panorama, including its wrap frames.
     // Multi-cell zooms and rotations likewise have only one valid pose.
-    if(effects>=4)out=nullptr;
+    // D-Ark transitions mix independently scaled layers with UI and particles.
+    // Only interpolate simple translations on a stable backing picture.
+    // The other cartridges can animate a walking cel on an otherwise
+    // stable plane. Keep their short translations, including 25th pairs.
+    if(view_changed || effects>=4 || (model==DV_ARK && !selector && (scene_cut || effects)))out=nullptr;
+    if(out && !view_changed && !changed[0] && !changed[1]) {
+        unsigned y=0;
+        while(y<DV_SIDE && clip.left[y]>=clip.right[y])++y;
+        if(y==DV_SIDE)out=nullptr;
+    }
     if(out) {
         motion_vectors(dx,dy,appeared);
         // A depth-only tween cannot move an object underneath translucent
@@ -708,6 +1052,10 @@ void render(DvTween *out=nullptr) {
             if(shared[i]==i)texels+=p.w*p.h;
         }
     }
+    // A row of tiny glyphs can exceed eight parts on a D-3 or 25th.
+    // Count their combined footprint so these short slides stay smooth.
+    if(texels>16384 || (model==DV_ARK && moving_cells) ||
+       ((model==DV_ARK || texels>4096) && (moving>8 || (!selector && appeared>4))))out=nullptr;
     if((planes>=12 && moving_cells>=3) || !moving || moving>DV_PARTS || texels>DV_TEXELS || appeared*2>visible)out=nullptr;
     if(out) {
         memset(out->rows,0,sizeof out->rows);
@@ -715,17 +1063,52 @@ void render(DvTween *out=nullptr) {
         for(unsigned i=0;i<128;i++)if(dx[i] || dy[i])
             swept(clip,objects[i],dx[i],dy[i]);
     }
-    bool any=false;
-    for(unsigned y=0;y<DV_SIDE;y++) if(clip.left[y]<clip.right[y]) {
+    unsigned full=0;
+    while(full<DV_SIDE && !clip.left[full] && clip.right[full]==DV_SIDE)++full;
+    bool any=full==DV_SIDE;
+    unsigned base=0,first_layer=0;
+    if(any) {
+        if(tiles && !out)base=covering_plane(objects,slots,count,clip,first_layer);
+        if(!base)memset(pixels,0,DV_SIDE*DV_SIDE*sizeof(H));
+    } else for(unsigned y=0;y<DV_SIDE;y++) if(clip.left[y]<clip.right[y]) {
         any=true;
         std::fill(pixels+y*DV_SIDE+clip.left[y],pixels+y*DV_SIDE+clip.right[y],H(0));
     }
+    // A battle may hide an uncached background behind a second plane.
+    // When map_plane has proved complete coverage, seal only the actual
+    // remaining foreground. Re-resolve every source after any page I/O.
+    // This path has no tween and no more background probes.
+    if(retry && base && !io_error) {
+        bool ready=true;
+        unsigned remaining=0;
+        for(unsigned l=first_layer;l<4 && ready;l++) {
+            for(unsigned k=l==first_layer?base:0;k<count[l];k++) {
+                if(!seal_source(objects,slots[l][k])) {ready=false;break;}
+                ++remaining;
+            }
+        }
+        if(ready && remaining) {
+            job.sealed=true;
+            job.base=base;
+            job.layer=first_layer;
+            memcpy(job.counts,count,sizeof count);
+            return true;
+        }
+    }
+    finish_layers(out,count,first_layer,base,any);
+    return false;
+}
+void finish_layers(DvTween *out,const B *count,unsigned first_layer,unsigned base,bool any) {
+    const Object *objects=canvas->lists[active_list];
+    Damage &clip=bounds;
+    const bool menu=menu_visible,logo=boot_visible,view_changed=job.view_changed;
+    auto &[slots,shared,offset,dx,dy]=canvas->plan;
     // Replay all intersecting layers, including the background under a
     // moved or removed sprite and anything covering the new position.
     unsigned start=0;
     B order=0;
-    if(any) for(unsigned layer=0;layer<4;layer++) {
-        for(unsigned k=0;k<count[layer];k++) {
+    if(any) for(unsigned layer=first_layer;layer<4;layer++) {
+        for(unsigned k=layer==first_layer?base:0;k<count[layer];k++) {
             const unsigned i=slots[layer][k];
             const Object &p=objects[i];
             ++order;
@@ -754,9 +1137,18 @@ void render(DvTween *out=nullptr) {
         }
     }
     if(out && out->count) {
+        out->selector=menu;
         finish_motion(*out);
         memcpy(out->end,pixels,sizeof out->end);
     }
+    if(menu && (any || view_changed))scale_menu();
+    if(logo && (any || view_changed))scale_boot();
+    if(menu || logo || view_changed) {
+        // The capture stage compares these bounds against the last published view.
+        memset(clip.left,0,sizeof clip.left);
+        memset(clip.right,DV_SIDE,sizeof clip.right);
+    }
     repaint=false;
     has_picture=true;
+    job.sealed=false;
 }

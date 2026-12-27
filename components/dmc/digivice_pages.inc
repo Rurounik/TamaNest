@@ -48,6 +48,9 @@ const B *page(U a) {
         recent=hit-1;slot[recent].used=++age;
         return slot_data(recent)+(a-base);
     }
+    // Cache hits only update replacement metadata. Before reusing
+    // any backing memory, retire the read-only texture sources.
+    join_video();
     // Second chance eviction runs on misses only. No other requester can
     // replace a page while the owner task is copying a row.
     // After a full pass every slot has an address. Grow at the wrap

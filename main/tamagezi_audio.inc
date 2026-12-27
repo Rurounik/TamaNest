@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* 32 kHz mono. Leave room for a 150 ms cold codec start. Publish a batch
  * per guest slice, rather than doing two cross-core loads per sample. */
-enum { TGZ_PCM_SIZE=8192, TGZ_LEAD=9*AUDIO_CHUNK, TGZ_RAMP=32 };
-_Static_assert(TGZ_PCM_SIZE>32*AUDIO_WAKE_MS+TGZ_LEAD+AUDIO_CHUNK,"Tamagezi codec lead");
+enum { TGZ_PCM_SIZE=8192, TGZ_LEAD=9*AUDIO_CHUNK, TGZ_MUSIC_LEAD=14*AUDIO_CHUNK, TGZ_RAMP=32 };
+// The ring fills during codec wake. The open-device threshold is tested
+// against that same queue, after wake, never added to the startup delay.
+// Keep room for a late 80 ms guest slice plus two DMA periods at startup.
+_Static_assert(TGZ_PCM_SIZE>32*(AUDIO_WAKE_MS+80)+3*AUDIO_CHUNK,"PCM cold start");
+_Static_assert(TGZ_PCM_SIZE>TGZ_MUSIC_LEAD+32*80+AUDIO_CHUNK,"PCM warm catch-up");
 _Static_assert((TGZ_PCM_SIZE&(TGZ_PCM_SIZE-1))==0,"Tamagezi PCM ring");
 static EXT_RAM_BSS_ATTR int16_t tgz_pcm[TGZ_PCM_SIZE];
 static unsigned tgz_head,tgz_tail,tgz_active,tgz_dark,tgz_streaming,tgz_generation;
 // A suspended Digivice parks the PCM producer until the UI signals resume.
 enum { PCM_PARKED=2 };
-static unsigned tgz_underruns,tgz_drops;
+static unsigned tgz_underruns,tgz_drops,tgz_music_buffer;
 static struct {
     unsigned w,free_slots;
 } tgz_writer;
@@ -105,7 +109,13 @@ static void tgz_play(int16_t *out)
         active=__atomic_load_n(&tgz_streaming,__ATOMIC_ACQUIRE);
     }
     unsigned n=w-r;
-    if (!filter.primed && n && (n>=TGZ_LEAD || !active || dark)) filter.primed=true;
+    // A Digivice burst may start with speech or effects before its DAC
+    // becomes active. Set the reserve once. Short finished cues drain
+    // immediately and a primed stream never pauses to change its target.
+    if (!filter.primed && n) {
+        unsigned lead=__atomic_load_n(&tgz_music_buffer,__ATOMIC_ACQUIRE)?TGZ_MUSIC_LEAD:TGZ_LEAD;
+        if (n>=lead || !active || dark)filter.primed=true;
+    }
     if (!filter.primed) {
         memset(out,0,AUDIO_CHUNK*sizeof *out);
     } else if (n<AUDIO_CHUNK && active && !dark) {

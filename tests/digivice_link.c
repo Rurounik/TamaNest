@@ -24,7 +24,7 @@ typedef struct {
 static Station stations[2];
 static unsigned ms,turns;
 static int owner;
-static bool drop,disconnected;
+static bool drop,disconnected,late;
 static const uint8_t mac[2][6]={{2,0,0,0,0,1},{2,0,0,0,0,2}};
 
 NestNowView digimon_now_poll(uint8_t service,bool open,bool ready,bool aborting,int64_t now)
@@ -41,7 +41,7 @@ NestNowView digimon_now_poll(uint8_t service,bool open,bool ready,bool aborting,
     if(!s->live){
         mix_air_init(a,s->storage,1+owner+ms*3);
         a->service=service;
-        s->open_at=ms+95;
+        s->open_at=ms+(late && owner?4000:95);
         s->opens++;
         s->live=true;s->closing=false;
     }
@@ -102,7 +102,11 @@ static void simulate(Station *s,bool press,bool cancel)
         dv_audio(g.dv,32,NULL);
     }else CHECK(dmc_step(g.dmc,1000,keys));
     unsigned sent=w->sent;
-    dc_wire_poll(w,g,pins(g,w->service!=0),ms>=40,ms*1000LL);
+    bool linked=w->service!=0;
+    DmcPins port=pins(g,linked);
+    if(g.dv && !linked && port.service)dv_radio_memory(g.dv,true);
+    dc_wire_poll(w,g,port,ms>=40,ms*1000LL);
+    if(g.dv && linked && !w->service)dv_radio_memory(g.dv,false);
     CHECK(!w->failed && !w->rejected);
     if(w->sent>sent){
         CHECK(w->packet[4]==turns && w->packet[5]==0);
@@ -126,13 +130,15 @@ static void check_rejection(DcGuest g)
 int main(int argc,char **argv)
 {
     if(argc!=6 && argc!=7){
-        fprintf(stderr,"usage: %s rom1 sav1 rom2 sav2 left|right|both|loss|cancel|isolate|disconnect|pause [bios-dir]\n",argv[0]);
+        fprintf(stderr,"usage: %s rom1 sav1 rom2 sav2 left|right|both|late|loss|cancel|isolate|disconnect|pause [bios-dir]\n",argv[0]);
         return 2;
     }
     const char *mode=argv[5],*bios=argc==7?argv[6]:"bios";
     bool left=!strcmp(mode,"left"),right=!strcmp(mode,"right"),both=!strcmp(mode,"both");
     bool cancel=!strcmp(mode,"cancel"),isolate=!strcmp(mode,"isolate"),disconnect=!strcmp(mode,"disconnect");
     bool pause=!strcmp(mode,"pause"),interrupted=false;
+    late=!strcmp(mode,"late");
+    left|=late;
     drop=!strcmp(mode,"loss");
     CHECK(left || right || both || drop || cancel || isolate || disconnect || pause);
     for(owner=0;owner<2;owner++){

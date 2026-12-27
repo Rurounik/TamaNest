@@ -305,7 +305,7 @@ static void tgz_nap(void)
     if (us && !s_btn_mask && !nest_key_down()) {
         int64_t now = esp_timer_get_time();
         NestNapPlan plan = nest_plan(now,tg.stamp+us,1);
-        if (plan.wake_us && nest_board_sleep_mode(false,plan.wake_us,true)) {
+        if (plan.wake_us && nest_sleep_until(plan.wake_us)) {
             /* Account for time before applying a waking key. The
              * minute IRQ can return to WAI with the LCD still off. */
             int64_t delta = esp_timer_get_time()-tg.stamp;

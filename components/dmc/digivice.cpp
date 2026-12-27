@@ -108,6 +108,16 @@ struct Digivice final : UnspBus {
     U id=0,edition=0,age=0,pc=0;
     H *ram=nullptr,*pixels=nullptr;
     B *boot=nullptr,*dirty=nullptr;
+    // Only CPU1 changes the fence. CPU0 never touches the guest, the
+    // page directory or the file. A new guest frame, a sector write or
+    // page replacement ends the previous read-only loan.
+    DvJoinVideo video_join=nullptr;
+    void join_video() {
+        if(video_join) {
+            video_join();
+            video_join=nullptr;
+        }
+    }
     #include "digivice_pages.inc"
     Registers *state=nullptr;
     unsigned pending=0,held=0,sample=0,scan=0;
@@ -124,13 +134,32 @@ struct Digivice final : UnspBus {
     const int16_t (*motion)[3]=nullptr;
     int16_t live[DV_FIFO][3];
     unsigned motion_byte=0;
+    // I2C subaddress latched by the cartridge. Walking reads 25 tuples
+    // from the FIFO. The D-Ark clash reads STATUS, then just one tuple.
+    B imu_addr=0,imu_phase=0;
+    bool data_ready=false,single=false;
+    void imu_write(U a,H v) {
+        if(a==0x78c1) {
+            imu_phase=v==0xf0?1:0;
+        } else if(a==0x78c3 && imu_phase) {
+            if(imu_phase==1) {
+                imu_addr=v&0x7f;
+                imu_phase=2;
+            } else {
+                if(imu_addr==0x22)data_ready=(v&0x10)!=0;
+                // Power down ends the clash before the next FIFO setup.
+                if(imu_addr==0x20 && !(v&0xf0))data_ready=false;
+                imu_phase=0;
+            }
+        }
+    }
     U last_render_us=0;
     bool awaiting_palette=false,frame=false, wait=false, irq=false, off=false, io_error=false;
     ~Digivice() override {
         if(file) fclose(file);
-        free(staging);free(transform);
+        free(staging);free(transform);free(mix_tail);
         for(auto *chunk:chunks)free(chunk);
-        free(boot); free(ram); free(pixels); free(directory); free(state); free(dirty); free(canvas);free(memo);free(tiles);
+        free(boot); free(ram); free(pixels); free(menu_view); free(directory); free(state); free(dirty); free(canvas);free(memo);free(tiles);
     }
     H reg(U a) const { return state->regs[a-IO]; }
     H &reg(U a) { return state->regs[a-IO]; }
@@ -142,6 +171,7 @@ struct Digivice final : UnspBus {
         return page(a);
     }
     B *sector(U address) {
+        join_video();
         repaint=true;
         U a=address&(DV_BYTES-1), n=state->sectors;
         if(a<PINNED) { io_error=true;return nullptr; }
@@ -191,6 +221,8 @@ struct Digivice final : UnspBus {
         case 0x78c0:return v|0x10;
         case 0x78c1:return v&~0x20;
         case 0x78c3: {
+            if(model==DV_ARK && imu_addr==0x27)return single && motion_byte<6?0x0f:0;
+            if(single && (imu_addr!=0x28 || motion_byte>=6))return 0;
             // The game reads 25 six-byte XYZ tuples on a FIFO interrupt.
             // QMI8658 +/-4 g to the guest's +/-2 g, left aligned.
             if(!motion || motion_byte>=DV_FIFO*6) return 0;
@@ -245,6 +277,9 @@ struct Digivice final : UnspBus {
         if(a==0x7abf || a==0x7063 || (a>=0x78ab && a<=0x78ae) || (a>=0x78a0&&a<=0x78a3)) {reg(a)&=~v;return;}
         if(a>=0x7a80 && a<0x7ab0 && !(a&7) && (v&1)) {dma(a,v);v&=~1;}
         switch(a) {
+        case 0x78c1: case 0x78c3:
+            if(model==DV_ARK)imu_write(a,v);
+            break;
         case 0x7072: {
             U dst=reg(0x7071)+512u*(reg(0x707e)&1);
             if(dst<0x7400 || dst+v>=0x7800) {io_error=true;return;}
@@ -259,7 +294,12 @@ struct Digivice final : UnspBus {
         case 0x78f0:case 0x78f8: {
             unsigned i=(a-0x78f0)/8;
             reg(0x78a0)&=~(16u<<i);
-            if((reg(a)^v)&0x4000)dac[i].reset();
+            if((reg(a)^v)&0x4000) {
+                // A new stream may never supply an old stream's samples.
+                stream_gap[i]+=missing[i];
+                missing[i]=0;
+                dac[i].reset();
+            }
             break;
         }
         case 0x780d:
@@ -292,10 +332,11 @@ struct Digivice final : UnspBus {
     #include "digivice_video.inc"
     void init() {
         repaint=true;
-        has_picture=false;
+        has_picture=false;menu_visible=boot_visible=battle_pad=false;
         memo_init();
         if(!reg(0x7810))reg(0x7810)=1;
         audio_sp=audio_flags=0;
+        held_mix=missing[0]=missing[1]=0;
         for(auto &stream:dac)stream.reset();
         cpu.reset_state();
         cpu.fault=false; cpu.accelerate=false;
@@ -303,6 +344,7 @@ struct Digivice final : UnspBus {
         cpu.m_vectorbase=0xfff0;cpu.m_bus=this;cpu.m_ram=ram;cpu.m_ram_limit=RAM-1;
         pending=held=sample=scan=0;push=pop=0;
         motion=nullptr;motion_byte=0;
+        imu_addr=imu_phase=0;data_ready=single=false;
         awaiting_palette=frame=wait=irq=off=io_error=false;
         auto &s=*cpu.m_core;
         s.m_fir_move=1;s.m_pri=8;s.m_divq_bit=~0u;
@@ -318,8 +360,20 @@ struct Digivice final : UnspBus {
     #include "digivice_cache.inc"
     #include "digivice_draw.inc"
     #include "digivice_cpu.inc"
-    int run(unsigned us,unsigned keys,unsigned budget,DvTween *out=nullptr) {
+    // The live worker can end a slice between guest instructions.
+    // The debugger and single-step tests retain their exact budget.
+    bool realtime=false,wrap_poll=false;
+    // The verified helper subtracts one more tick on a 16-bit wrap.
+    // Match its wake condition instead of entering a guest busy loop.
+    // Leave the unreachable 0xffff crossing to the guest itself.
+    unsigned poll_ticks(U bp) const {
+        U n=ram[bp+5];
+        return n+(wrap_poll && n<0xffff && U(ram[bp])+n>0xffff);
+    }
+    unsigned unspent=0;
+    int run(unsigned us,unsigned keys,unsigned budget,DvTween *out=nullptr,DvJoinVideo join=nullptr) {
         auto &s=*cpu.m_core;
+        unspent=0;
         clock_dac(us);
         const unsigned edge=keys&~held;
         if(model==DV_ARK) {
@@ -348,7 +402,7 @@ struct Digivice final : UnspBus {
                 }
                 budget=local_run(budget);
                 if(audio_sp)restore_audio_context();
-                if(!budget)break;
+                if(!budget || unspent)break;
             }
 #endif
             --budget;
@@ -362,7 +416,9 @@ struct Digivice final : UnspBus {
             // delay routine: return control to the host until its tick is due.
             if(pc==hw.poll && op==0x98e4) {
                 U bp=s.m_r[5];
-                if(bp+5<RAM && H(ram[0]-ram[bp])<ram[bp+5]) {wait=true;break;}
+                if(bp<RAM-5 && H(ram[0]-ram[bp])<(realtime?poll_ticks(bp):ram[bp+5])) {
+                    wait=true;break;
+                }
             } else if(pc==hw.delay && op==0x9801 && s.m_r[5]+1<RAM) {
                 ram[s.m_r[5]+1]=code[pc-BOOT+2]+1;
             } else if(pc==0 && ram[8]==0x2241) {
@@ -377,18 +433,21 @@ struct Digivice final : UnspBus {
             cpu.add_lpc(1);
             s.m_icount=100;cpu.execute_one(op);
         }
+        if(single && (!s.m_irq || off || frame)) {single=false;motion=nullptr;}
         if(cpu.fault || io_error) return DV_ERROR;
         if(off) {off=false;motion=nullptr;return DV_OFF;}
         if(frame) {
             frame=false;motion=nullptr;
+            join_video();
 #ifdef ESP_PLATFORM
             const int64_t started=esp_timer_get_time();
 #endif
-            render(out);
+            if(render(out,join!=nullptr))video_join=join;
 #ifdef ESP_PLATFORM
             last_render_us=U(esp_timer_get_time()-started);
 #endif
-            return io_error?DV_ERROR:DV_FRAME;
+            if(io_error)return DV_ERROR;
+            return video_join?int(DV_STAGED):int(DV_FRAME);
         }
         return wait?DV_WAIT:DV_MORE;
     }
@@ -398,9 +457,13 @@ struct Digivice final : UnspBus {
         return fnv(dirty,state->sectors*BLOCK,h);
     }
     bool save(const char *path) {
-        if(io_error || cpu.fault) return false;
+        if(io_error || cpu.fault || single) return false;
         state->cpu=*cpu.m_core;
         state->scan=scan;state->sampled=sample;
+        // Only the six low bits are key lines. A presence bit distinguishes
+        // R44 checkpoints without changing the size or offsets of Registers.
+        if(model==DV_ARK)
+            state->sampled|=(U(imu_addr)<<8)|(U(imu_phase)<<16)|(U(data_ready)<<18)|(1u<<19);
         // Bit 0 retains its old meaning. Additional flags fit above it.
         state->irq=unsigned(irq)|(unsigned(awaiting_palette)<<1)|(audio_sp<<2)|(audio_flags<<16);
         Header h={MAGIC,U(model),edition,id,sizeof(Registers),state->sectors,checksum()};
@@ -429,7 +492,25 @@ struct Digivice final : UnspBus {
             if(legacy)restore_legacy_streams();
             scan=state->scan%hw.buttons;irq=state->irq&1;awaiting_palette=state->irq&2;
             audio_sp=(state->irq>>2)&0x3fff;audio_flags=state->irq>>16;sample=state->sampled;
-            render();
+            bool old_imu=model==DV_ARK && !(sample&(1u<<19));
+            if(model==DV_ARK && !old_imu) {
+                imu_addr=(sample>>8)&127;imu_phase=(sample>>16)&3;
+                data_ready=(sample>>18)&1;sample&=255;
+            }
+            // R27+ saves preserve an in-flight object upload, but not
+            // the *previous* completed pixels. Don't present new objects
+            // with old colours. Resume at exactly the saved instruction.
+            if(dv_video_pending(this))memset(pixels,0,DV_SIDE*DV_SIDE*sizeof(H));
+            else {
+                render();
+                // An old single-sample transaction alone is ambiguous.
+                // Require the active shake prompt as well, never its preview.
+                if(old_imu && reg(0x78c1)==0x90 && reg(0x78c3)==0x30 && (reg(0x78a6)&2)) {
+                    for(const auto &p:canvas->lists[active_list])
+                        if(p.x==16 && p.y==68 && p.attr==0x26e1 &&
+                           (p.address==0x39c070 || p.address==0x39cc70))data_ready=true;
+                }
+            }
         }
         return ok && !io_error;
     }
@@ -477,6 +558,10 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
         return ip>=BOOT && ip-BOOT<=PINNED/2-words &&
                fnv(d->boot+2*(ip-BOOT),2*words)==fingerprint;
     };
+    // Each 51-word wait routine calls back to its own entry point.
+    // Check the absolute address as part of the fingerprint, too.
+    static constexpr U waits[]={0,0xdf7ddd3a,0x4d870b32,0x01f42b45};
+    d->wrap_poll=match(d->hw.poll-31,51,waits[d->model]);
     d->draw.setup(d->model,match);
     static constexpr U codec[][3]={{},{0x578d5,0x57912,0x6e5dfac3},
         {0x60e37,0x60e74,0x559d5199},{0x52db1,0x52d74,0xef08e343}};
@@ -504,6 +589,7 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
     const auto &loop=order[d->model];
     if(match(loop[0],149,loop[1]))d->order_loop=loop[0];
     d->draw.select_bp(d->order_loop,d->hw.div64);
+    d->draw.select_entries(d->hw.mul64,d->hw.shift64);
     // Verify all four 64x64 quadrants as a unit. At this point every page
     // slot is still empty. An unknown graphic is always displayed intact.
     if(d->model==DV_ARK || d->model==DV_25) {
@@ -511,9 +597,22 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
         U expected=d->model==DV_ARK?0x153b848d:0xbff8ea4d;
         // Use the same bounded SD staging buffer as normal ROM reads.
         // A failed optional mask probe must not poison the first page read.
-        if(!fseek(f,address,SEEK_SET) && d->read_file(d->chunks[0],8192) &&
-           fnv(d->chunks[0],8192)==expected)d->mask_base=address;
-        clearerr(f);
+        auto quad=[&](U base,U hash,U bytes=8192) {
+            bool ok=!fseek(f,base,SEEK_SET) && d->read_file(d->chunks[0],bytes) &&
+                    fnv(d->chunks[0],bytes)==hash;
+            clearerr(f);
+            return ok;
+        };
+        if(quad(address,expected))d->mask_base=address;
+        if(d->model==DV_ARK && d->mask_base) {
+            d->boot_verified=quad(Digivice::boot_base,0x86a67361);
+            d->menu_verified=quad(Digivice::menu_base,0x6f340ce1);
+            static_assert(Digivice::group*PAGE>=10*12288);
+            d->curtain_verified=quad(Digivice::curtain_base,0x80f5632d,10*12288);
+            d->crimson_verified=quad(Digivice::crimson_base,0x1acfca7a,8*12288);
+            if(d->menu_verified || d->boot_verified)
+                d->menu_view=static_cast<H *>(memory(DV_SIDE*DV_SIDE*2));
+        }
     }
     // Optional, private to the open cartridge. Allocation failure only disables reuse.
     d->memo=static_cast<Digivice::Memo *>(memory(sizeof(Digivice::Memo)));
@@ -522,18 +621,45 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
 #endif
         d->tiles=static_cast<Digivice::Tile *>(memory(sizeof(Digivice::Tile)));
     if(d->tiles)memset(d->tiles->keys,0,sizeof d->tiles->keys);
+    // Optional one-packet mixer scratch in PSRAM, private to CPU1.
+    d->mix_tail=static_cast<int *>(memory(Digivice::max_late*sizeof(int)));
     // Further pages are reserved only when the active working set needs them.
     d->reset();*why=nullptr;
     return d;
 }
-void dv_close(Digivice *d) { if(d) {d->~Digivice();free(d);} }
-bool dv_save(Digivice *d,const char *path) { return d->save(path); }
-bool dv_load(Digivice *d,const char *path) { return d->load(path); }
+void dv_close(Digivice *d) { if(d) {d->join_video();d->~Digivice();free(d);} }
+bool dv_save(Digivice *d,const char *path) { d->join_video();return d->save(path); }
+bool dv_load(Digivice *d,const char *path) { d->join_video();return d->load(path); }
 int dv_run(Digivice *d,unsigned us,unsigned k,unsigned budget) { return d->run(us,k,budget); }
 int dv_run_video(Digivice *d,unsigned us,unsigned k,unsigned budget,DvTween *out) {
     return d->run(us,k,budget,out);
 }
+int dv_work(Digivice *d,unsigned us,unsigned keys,DvTween *out) {
+    return dv_work_split(d,us,keys,out,nullptr);
+}
+void dv_join_video(Digivice *d) { d->join_video(); }
+void dv_compose_staged(Digivice *d) { d->compose(); }
+int dv_work_split(Digivice *d,unsigned us,unsigned keys,DvTween *out,DvJoinVideo join) {
+    d->realtime=true;
+    int status=d->run(us,keys,4096,out,join);
+    d->realtime=false;
+    return status;
+}
+bool dv_shake_active(const Digivice *d) {return d && d->data_ready;}
+bool dv_shake_pending(const Digivice *d) {return d && d->single;}
+bool dv_shake_sample(Digivice *d,const int16_t xyz[3]) {
+    if(!xyz || !dv_shake_active(d) || d->motion || d->irq || d->audio_sp ||
+       d->cpu.pc()==0xa || !(d->reg(0x78a6)&2) || d->reg(0x7810)!=1)return false;
+    auto &s=*d->cpu.m_core;
+    if(!s.m_enable_irq || s.m_irq || s.m_pri<=2 || s.m_divq_bit!=~0u)return false;
+    memcpy(d->live[0],xyz,sizeof d->live[0]);
+    d->motion=d->live;d->motion_byte=0;d->single=true;
+    d->reg(0x78a0)|=2;
+    d->cpu.trigger_irq(2);
+    return true;
+}
 bool dv_motion_live(Digivice *d,const int16_t xyz[DV_FIFO][3]) {
+    if(dv_shake_active(d))return false;
     // IRQ2 at vector FFFA handles the external FIFO edge while awake.
     // VBlank (IRQ5) examines different bits. Leave the pending flag,
     // mode selection, filtering and step credit entirely to the firmware.
@@ -559,20 +685,47 @@ int dv_motion(Digivice *d,const int16_t xyz[DV_FIFO][3]) {
     d->motion=nullptr;
     return r;
 }
+void dv_restart(Digivice *d) {d->join_video();d->reset();}
+void dv_radio_memory(Digivice *d,bool contact) {
+    d->join_video();
+    // No render, decoder or guest instruction is in progress here. The
+    // page cache, flash overlays, device registers and DAC queues stay put.
+    // Rebind both RAM access paths only after a successful relocation.
+#ifdef ESP_PLATFORM
+    auto *ram=static_cast<H *>(heap_caps_realloc(d->ram,RAM*sizeof(H),
+                  MALLOC_CAP_8BIT|(contact?MALLOC_CAP_SPIRAM:MALLOC_CAP_INTERNAL)));
+    if(contact) {
+        free(d->staging);d->staging=nullptr;
+    } else if(!d->staging && heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>96*1024) {
+        d->staging=static_cast<B *>(heap_caps_malloc(PAGE,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    }
+#else
+    (void)contact;
+    auto *ram=static_cast<H *>(memory(RAM*sizeof(H)));
+    if(ram){memcpy(ram,d->ram,RAM*sizeof(H));free(d->ram);}
+#endif
+    if(ram) {
+        d->ram=d->cpu.m_ram=ram;
+        d->cpu.m_win_ptr=nullptr;d->cpu.m_win_base=~0u;d->cpu.m_win_mask=0;
+    }
+}
 bool dv_has_mask(const Digivice *d) { return d && d->mask_base; }
+bool dv_video_pending(const Digivice *d) {return d && d->awaiting_palette;}
 void dv_square(Digivice *d,bool enabled) {
     if(!dv_has_mask(d) || d->square==enabled)return;
+    d->join_video();
     d->square=enabled;
     d->repaint=true;
     // At launch there is no display list until restore or first VBlank.
     // A live change in the picture menu still repaints immediately.
-    if(d->has_picture)d->render();
+    if(d->has_picture && !dv_video_pending(d))d->render();
 }
 const DvBounds *dv_bounds(const Digivice *d) {return &d->bounds;}
-const H *dv_display(const Digivice *d) { return d->pixels; }
+bool dv_battle_pad(const Digivice *d) { return d && d->battle_pad; }
+const H *dv_display(const Digivice *d) { return (d->menu_visible || d->boot_visible)?d->menu_view:d->pixels; }
 DvStats dv_stats(const Digivice *d) {
     return {d->capacity*PAGE/1024,d->reads,d->tile_hits,d->tile_misses,d->packets[0],d->packets[1],
-            d->io_ms,d->io_peak,d->staging?PAGE/1024:0,{d->stream_gap[0],d->stream_gap[1]}};
+            d->io_ms,d->io_peak,d->staging?PAGE/1024:0,{d->stream_gap[0],d->stream_gap[1]},d->recovered};
 }
 U dv_last_render_us(const Digivice *d) {return d->last_render_us;}
 U dv_pc(const Digivice *d) {return d->pc;}
@@ -604,6 +757,23 @@ unsigned dv_slice_us(const Digivice *d,unsigned due) {
     }
     return step;
 }
+// Stop a late host tick at a wait which the cartridge actually requested.
+// As for the DAC boundary, the caller keeps every remaining microsecond.
+// Do not infer a frame rate from the model, scene or last presentation.
+unsigned dv_work_us(const Digivice *d,unsigned due) {
+    unsigned step=dv_slice_us(d,due);
+    if(!d->wait || step<=250 ||
+       !(d->reg(0x7a00)&0x2000) || d->cpu.pc()!=d->hw.poll)return step;
+    U bp=d->cpu.m_core->m_r[5];
+    if(bp>=RAM-5)return step;
+    U elapsed=H(d->ram[0]-d->ram[bp]),ticks=d->poll_ticks(bp);
+    if(ticks<=elapsed || d->state->fraction>=250)return step;
+    unsigned left=(ticks-elapsed)*250u;
+    if(!d->active(0) && !d->active(1))left-=d->state->fraction;
+    return std::min(left,step);
+}
+bool dv_sound_active(const Digivice *d) {return d->sounding();}
+bool dv_music_active(const Digivice *d) {return d->active(1);}
 bool dv_audio(Digivice *d,unsigned samples,void (*emit)(int16_t)) {
     d->mix(samples,emit);return d->sounding();
 }

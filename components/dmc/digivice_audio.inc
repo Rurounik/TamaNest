@@ -45,12 +45,47 @@ void next_sample(Voice &v) {
     v.value=std::clamp(v.value+((nibble&8)?-delta:delta),-32768,32767);
     v.index=std::clamp(v.index+adjust[nibble&7],0,88);
 }
+// An IRQ can still own the cartridge bank at the 20 ms DAC deadline.
+// Preserve the other voices and their exact sample positions until the
+// missing channel arrives. Guest time, inputs and SPU playback proceed
+// normally. Only CPU1 uses this scratch. On allocation failure keep
+// the synchronous mixer, including its normal gap accounting.
+static constexpr unsigned max_late=640;
+int *mix_tail=nullptr;
+unsigned held_mix=0,missing[2]={},recovered=0;
+bool audible_tail=false;
+static void output_mix(const int *mono,unsigned count,void (*emit)(int16_t)) {
+    if(emit)for(unsigned j=0;j<count;++j)emit((int16_t)std::clamp(mono[j],-32768,32767));
+}
+void resolve_mix(unsigned next,void (*emit)(int16_t)) {
+    for(unsigned i=0;i<2;i++)if(missing[i] && active(i)) {
+        const auto &v=dac[i];
+        unsigned k=std::min<U>(missing[i],v.head-v.tail);
+        if(k) {
+            add_stream(i,mix_tail+held_mix-missing[i],k);
+            recovered+=k;
+            missing[i]-=k;
+        }
+    }
+    if((missing[0] || missing[1]) && next<=max_late-held_mix &&
+       audible_tail==bool(emit) && sounding())return;
+    // Bound the delay even if the cartridge never unmasks the IRQ.
+    // Account for any real shortage. Keep other channels in order.
+    for(unsigned i=0;i<2;i++) {
+        stream_gap[i]+=missing[i];
+        missing[i]=0;
+    }
+    if(audible_tail)output_mix(mix_tail,held_mix,emit);
+    held_mix=0;
+}
 void mix(unsigned n,void (*emit)(int16_t)) {
+    if(held_mix)resolve_mix(n,emit);
     while(n && sounding()) {
         int mono[64]={};
         unsigned count=std::min(n,64u);n-=count;
-        for(unsigned ch=0;ch<16;ch++) {
-            if(!(reg(0x7b8f)&(1u<<ch))) continue;
+        // Each voice changes only its own bit during this block.
+        for(U bits=reg(0x7b8f);bits;bits&=bits-1) {
+            unsigned ch=__builtin_ctz(bits);
             Voice &v=state->voices[ch];
             for(unsigned i=0;i<count && v.rate;i++) {
                 int value=v.prev+((v.value-v.prev)*int(v.phase>>5))/1000;
@@ -60,7 +95,28 @@ void mix(unsigned n,void (*emit)(int16_t)) {
             }
             if(!v.rate) reg(0x7b8f)&=~(1u<<ch);
         }
-        add_stream(0,mono,count);add_stream(1,mono,count);
-        if(emit) for(unsigned i=0;i<count;i++) emit((int16_t)std::clamp(mono[i],-32768,32767));
+        if(!held_mix && !dac[0].request && !dac[1].request) {
+            add_stream(0,mono,count);add_stream(1,mono,count);
+        } else {
+            // Only wait for a started DAC with a real pending transfer.
+            // Never borrow from the next cue or delay a power-on test.
+            for(unsigned i=0;i<2;i++) {
+                const auto &v=dac[i];
+                unsigned take=count;
+                if(mix_tail && v.request && v.head && active(i) &&
+                   n+count<=max_late-held_mix) {
+                    take=std::min<U>(count,v.head-v.tail);
+                    missing[i]+=count-take;
+                }
+                if(take)add_stream(i,mono,take);
+            }
+            if(missing[0] || missing[1]) {
+                memcpy(mix_tail+held_mix,mono,count*sizeof(int));
+                held_mix+=count;
+                audible_tail=bool(emit);
+                continue;
+            }
+        }
+        output_mix(mono,count,emit);
     }
 }

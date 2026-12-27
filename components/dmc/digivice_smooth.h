@@ -20,6 +20,7 @@ typedef struct {
     // Smaller sprites can occupy the same space, invalidating those keys.
     struct { uint32_t address,version; uint16_t attr; } tiles[DV_TEXELS/4096];
     unsigned count;
+    bool selector; // project a centred 96 px menu after compositing
     DvPart parts[DV_PARTS];
     uint32_t rows[DV_SIDE/2];
     uint16_t base[DV_SIDE*DV_SIDE],end[DV_SIDE*DV_SIDE],texels[DV_TEXELS];
@@ -33,6 +34,25 @@ typedef struct {
 // Consumed synchronously. Same guest state and native picture as dv_run.
 // When the result is DV_FRAME, out->count is zero for a cut or still.
 int dv_run_video(Digivice *d,unsigned elapsed_us,unsigned keys,unsigned budget,DvTween *out);
+
+// One live worker turn, including any due timer and audio interrupts.
+// May return DV_MORE early at a verified operation boundary.
+// Always run one turn, even when elapsed time rounds to zero. Keep the
+// unconsumed microseconds in the worker until the next call.
+unsigned dv_work_us(const Digivice *d,unsigned due);
+int dv_work(Digivice *d,unsigned elapsed_us,unsigned keys,DvTween *out);
+
+// Optional single-frame handoff for the Digivice worker. With a non-null
+// join, DV_STAGED means the guest completed a frame and its immutable
+// render inputs must be handed to exactly one consumer before the next
+// core call. The worker can then continue executing the guest. join()
+// must finish unclaimed work or wait for an active consumer. It never
+// waits for panel I/O. Call dv_join_video before parking or stopping.
+enum { DV_STAGED=DV_ERROR+1 };
+typedef void (*DvJoinVideo)(void);
+int dv_work_split(Digivice *d,unsigned elapsed_us,unsigned keys,DvTween *out,DvJoinVideo join);
+void dv_compose_staged(Digivice *d);
+void dv_join_video(Digivice *d);
 #ifdef __cplusplus
 }
 #endif

@@ -28,13 +28,13 @@ static void pad(int side)
 {
     bool chord=false;
     assert(!dv_ark_chord(&chord,4) && !chord);
-    assert(dv_ark_chord(&chord,5)==DV_PREV && chord);
+    assert(dv_ark_chord(&chord,5)==DV_NEXT && chord);
     assert(!dv_ark_chord(&chord,1) && chord);
     assert(!dv_ark_chord(&chord,0) && !chord);
-    assert(dv_ark_chord(&chord,6)==DV_NEXT && chord);
+    assert(dv_ark_chord(&chord,6)==DV_PREV && chord);
     assert(!dv_ark_chord(&chord,4) && chord);
     assert(!dv_ark_chord(&chord,0) && !chord);
-    assert(dv_ark_chord(&chord,1)==DV_OK && dv_ark_chord(&chord,2)==DV_BACK);
+    assert(dv_ark_chord(&chord,1)==DV_BACK && dv_ark_chord(&chord,2)==DV_OK);
     assert(dv_pins(DV_ARK,swipe(side,1))==0x800);
     assert(dv_pins(DV_ARK,swipe(side,-1))==0x800);
     DvGesture g={0};
@@ -50,11 +50,34 @@ static void pad(int side)
             int y=i>1?mid:!i?1:side-2;
             unsigned k=dv_touch(&g,m,true,x,y,side,100);
             unsigned up=dv_touch(&g,m,false,x,y,side,80000);
-            assert((k|up)==(i%2?DV_NEXT:DV_PREV));
+            const unsigned expected=m==DV_ARK && i>=2 ? (i==2?DV_BACK:DV_OK)
+                                                      : (i%2?DV_NEXT:DV_PREV);
+            assert((k|up)==expected);
             assert((k==0)!=(up==0));
         }
         assert(!dv_touch(&g,m,true,mid,mid,side,0));
         assert(!dv_touch(&g,m,false,0,0,side,12000));
+    }
+    for(int i=0;i<2;i++) {
+        int x=i?side*7/10:side*3/10;
+        assert(!dv_touch(&g,DV_ARK,true,x,mid,side,0));
+        assert(dv_touch(&g,DV_ARK,true,x,mid,side,240000)==(i?DV_OK:DV_BACK));
+        assert(!dv_touch(&g,DV_ARK,false,x,mid,side,280000));
+        int z=side==480?3:1;
+        unsigned key=dv_ark_chord(&chord,i?2:1);
+        assert(dv_pins(DV_ARK,key)==(i?0x20:0x10));
+        // The press is immediate during a battle, even on the actual
+        // button artwork. Drifting and release cannot add a second key.
+        for(int icon=0;icon<2;icon++) {
+            int tx=icon?mid+(i?19:-19)*z:x,ty=icon?mid+36*z:mid;
+            assert(dv_touch_game(&g,DV_ARK,true,tx,ty,side,0,z)==key);
+            assert(dv_touch_game(&g,DV_ARK,true,mid,1,side,45000,z)==key);
+            assert(!dv_touch_game(&g,DV_ARK,false,0,0,side,50000,0));
+        }
+        // In the card reader a stroke may still start on either rim.
+        assert(!dv_touch_game(&g,DV_ARK,true,x,mid,side,0,0));
+        assert(dv_touch_game(&g,DV_ARK,true,x,1,side,85000,0)==DV_SLASH);
+        assert(!dv_touch_game(&g,DV_ARK,false,0,0,side,90000,0));
     }
     assert(!dv_touch(&g,DV_ARK,true,1,mid,side,0));
     assert(!dv_touch(&g,DV_ARK,true,side-1,mid,side,80000));

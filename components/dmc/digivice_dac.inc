@@ -78,11 +78,30 @@ void add_stream(unsigned i,int *mono,unsigned count) {
     const U queued=d.head-d.tail;
     if(d.head && queued<count)stream_gap[i]+=count-queued;
     const U take=std::min<U>(count,queued);
-    for(unsigned j=0;j<take;j++,d.tail++) {
-        int v=int16_t(d.samples[(d.tail%1280)>>1]);
-        mono[j]+=((d.tail&1)?2*v:v+d.last)/4;
+    if(!take)return;
+    // One source word produces two output samples. Keep signed
+    // division (including rounding towards zero), odd boundaries and
+    // the previous value across short slices and wrap.
+    unsigned pos=d.tail%1280,j=0;
+    if(take && (pos&1)) {
+        d.last=int16_t(d.samples[pos>>1]);
+        mono[j++]+=d.last/2;
+        if(++pos==1280)pos=0;
+    }
+    while(j+1<take) {
+        int v=int16_t(d.samples[pos>>1]);
+        mono[j++]+=(v+d.last)/4;
+        mono[j++]+=v/2;
+        d.last=v;
+        pos+=2;
+        if(pos==1280)pos=0;
+    }
+    if(j<take) {
+        int v=int16_t(d.samples[pos>>1]);
+        mono[j]+=(v+d.last)/4;
         d.last=v;
     }
+    d.tail+=take;
 }
 // Replace only a verified transform call. Source, destination, bit marker,
 // noise history and overlap stay in guest memory across saves.
