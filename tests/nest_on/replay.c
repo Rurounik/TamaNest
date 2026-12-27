@@ -67,6 +67,16 @@ static void test_core(void){
     assert(t18_flash_rd(65535)==10 && cart[65535]==255);
     t18_flash_erase(65535,2);
     assert(t18_flash_rd(65535)==255 && t18_flash_rd(65536)==255);
+    /* A bulk NOR write that crosses a bank boundary keeps the cartridge
+     * immutable. A second write may clear more bits, never restore them. */
+    for(unsigned i=0;i<128;i++)t18_sram[2000+i]=0x7e;
+    assert(nest_program(CART+65500,NR+2000,128));
+    memset(t18_sram+2000,0x3f,128);
+    assert(nest_program(CART+65500,NR+2000,128));
+    for(unsigned i=65500;i<65628;i++)assert(t18_flash_rd(i)==0x3e&&cart[i]==255);
+    assert(!nest_program(CART,CART+4,16));
+    assert(!nest_program(CART+8388604,NR+2000,128));
+    assert(!nest_program(CART+500,NR+131071,2));
     /* Stable terminal register state after a copy cut by a host deadline. */
     t18g_reset();
     u32 code[]={0xe5f13001,0xe4c03001,0xe1500002,0x1afffffb,0xeafffffe};

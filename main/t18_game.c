@@ -45,6 +45,27 @@ static uint8_t *cow(uint32_t b)
 }
 uint8_t t18_flash_rd(uint32_t a) { a &= 0x7FFFFF; const uint8_t *b = t18_fblk[a >> 16]; return b ? b[a & 0xFFFF] : 0xFF; }
 void t18_flash_prog(uint32_t a, uint8_t v) { a &= 0x7FFFFF; uint8_t *p = cow(a >> 16); if (p) p[a & 0xFFFF] &= v; nest_cache_clear(); s_written = true; }
+/* Program only the writable overlay. Reserve every bank before modifying
+ * data. A ROM bank that is absent reads back as erased flash. */
+bool nest_program(u32 dst,u32 src,u32 bytes)
+{
+    if(!bytes||bytes>65536||dst-CART>8388608-bytes||
+       (src-CART>8388608-bytes&&src-NR>T18_SRAM_SIZE-bytes)||
+       dst-src<bytes||src-dst<bytes)return false;
+    u32 offset=dst-CART;
+    if(!cow(offset>>16)||!cow((offset+bytes-1)>>16))return false;
+    for(u32 left=bytes;left;){
+        u32 count=65536-(offset&65535);
+        if(count>left)count=left;
+        if(src-CART<8388608&&count>65536-(src&65535))count=65536-(src&65535);
+        const u8 *s=map(src,count);
+        u8 *d=s_cow[offset>>16]+(offset&65535);
+        if(s)for(u32 i=0;i<count;i++)d[i]&=s[i];
+        left-=count;offset+=count;src+=count;
+    }
+    nest_cache_clear();s_written=true;
+    return true;
+}
 void t18_flash_erase(uint32_t a, uint32_t size)
 {
     a &= 0x7FFFFF;

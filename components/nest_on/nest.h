@@ -85,6 +85,7 @@ struct nest {
 extern u8 *t18_sram;
 extern const u8 *t18_fblk[128];
 u8 t18_flash_rd(u32 a);
+bool nest_program(u32 dst,u32 src,u32 bytes);
 void t18_flash_prog(u32 a,u8 b);
 void t18_flash_erase(u32 a,u32 n);
 void tg18_link_out(const u8 *p,int n);

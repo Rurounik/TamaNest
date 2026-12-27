@@ -231,7 +231,10 @@ void nest_flip(tg18_t *m,u32 addr,u32 bytes){
         return;
     }
     if(!v->pending)return;
-    if(m->cpu.cycles-v->changed<MASTER/250&&m->cpu.cycles-v->started<MASTER/25)return;
+    /* A completed full window can go out on this scan. Only short
+     * sequences of smaller windows need time to form one image. */
+    bool full=v->call[0]==0&&v->call[1]==127&&v->call[2]==0&&v->call[3]==127;
+    if(!full&&m->cpu.cycles-v->changed<MASTER/250&&m->cpu.cycles-v->started<MASTER/25)return;
     if(!m->window(m->user,addr,bytes))return;
     v->pending=false;v->area=0;
 }

@@ -16,12 +16,24 @@ const u8 *t18_fblk[128];
 u32 nest_link_read(u32 pc,u32 op,const u32 *r,u32 byte);
 
 static inline void single(tg18_t *);
+static struct {u32 pc,cell,low,high;} mac;
+static struct {u32 pc,cell;} tick;
+static u32 scan_pc;
+static bool scan_shape(u32 pc);
 #include "blocks.inc"
 INLINE u32 rotate(u32 a,unsigned k){return (a>>(k&31))|(a<<((-k)&31));}
 INLINE u32 load(tg18_t *m,u32 a,int n){
     u32 p=a&-(u32)n;
     const u8 *s=map(p,n);
-    if(!s)return nest_read(m,p,n);
+    if(!s){
+        u32 value=nest_read(m,p,n);
+        /* Only the passive four-byte GPIO input latch is repeatable.
+         * Re-read it before every reuse. Other device accesses stop it. */
+        if(trace&&p==0xc0000040&&n==4){
+            trace->port=value;trace->gpio=true;m->io=false;
+        }
+        return value;
+    }
     if(trace&&p-NR<T18_SRAM_SIZE)dependency(p-NR,false,n);
     if(n==1)return *s;
     if(n==2)return word16(s);
@@ -133,7 +145,9 @@ static int thumb(tg18_t *m,u32 pc,u32 op){
         r[d]=(op&512)?sum(a,y,~x,1,true):sum(a,y,x,0,true);return 1;
     case 4:r[h]=logic(a,immediate);return 1;
     case 5:sum(a,r[h],~immediate,1,true);return 1;
-    case 6:r[h]=sum(a,r[h],immediate,0,true);return 1;
+    case 6:
+        if(!scan_pc&&op==0x3101&&r[2]==15&&scan_shape(pc))scan_pc=pc;
+        r[h]=sum(a,r[h],immediate,0,true);return 1;
     case 7:r[h]=sum(a,r[h],~immediate,1,true);return 1;
     case 8:
         if(op&1024){
@@ -347,7 +361,7 @@ static bool poll_loop(tg18_t *m,u64 until){
     unsigned n=0;
     do{
         single(m);
-        if(m->io||a->cycles>=until||++n>420||(a->r[15]==m->v.fill||a->r[15]==m->v.rawStore) || ((a->cpsr^before.cpsr)&223))break;
+        if(m->io||a->cycles>=until||++n>420||a->r[15]==NR+0x47e8||(a->r[15]==m->v.fill||a->r[15]==m->v.rawStore) || ((a->cpsr^before.cpsr)&223))break;
     }while(before.r[15]!=a->r[15] || memcmp(a,&before,72));
     m->probing=false;
     if(m->io||a->cycles>=until||((a->cpsr^before.cpsr)&223)||memcmp(a,&before,offsetof(arm7_t,cycles)))return false;
@@ -385,10 +399,13 @@ static bool forward_copy(tg18_t *m, u32 pc, u64 limit){
     return true;
 }
 
+#include "arithmetic.inc"
+#include "storage.inc"
+
 void nest_execute(tg18_t *m,u64 until){
     arm7_t *a=&m->cpu;
 #ifndef NEST_REFERENCE
-    u64 next=a->cycles+(m->watch_pc?6000:2000);
+    u64 next=a->cycles+(m->watch_pc?6000:2000),ram_probe=a->cycles+800;
     bool follow=false;
     bool tried=false;
 #endif
@@ -399,31 +416,56 @@ void nest_execute(tg18_t *m,u64 until){
         else if(m->irqv && !(a->cpsr&128))trap(a,24,a->r[15]+4);
         u32 p=a->r[15];
         if(__builtin_expect((p==m->v.fill||p==m->v.rawStore) && p && (a->cpsr&T),0) && nest_draw(m))continue;
+#ifndef NEST_SERIAL_REFERENCE
+        if(__builtin_expect(p==NR+0x47e8,0)&&program_words(m,until<m->d.event?until:m->d.event))continue;
+#endif
 #ifndef NEST_REFERENCE
         if(m->v.job>=3){single(m);continue;}
-        if(!(a->cpsr&T) && p-NR<T18_SRAM_SIZE &&
-           forward_copy(m,p,until<m->d.event?until:m->d.event))continue;
-        if(cache&&a->cycles>=m->probe_step&&p-CART<8388608&&(a->cpsr&T)){
-            unsigned hash=pos(a->r);
-            unsigned tag=cache->index[hash];
-            if((tag&&cache->slot[tag-1].in[15]==p)||(!tag&&(follow||((p>>1)&15)==0))){
-                if(record(m,until<m->d.event?until:m->d.event)){
-                    follow=true;
-                    if(tag&&cache->slot[tag-1].hits>4)next=a->cycles+1800;
-                    continue;
+        if(!(a->cpsr&T)){
+            u64 limit=until<m->d.event?until:m->d.event;
+            if(p-NR<=T18_SRAM_SIZE-4){
+                u32 op=word32(t18_sram+(p-NR));
+                if(op==0xebffffb9 && timer_scan(m,p,limit))continue;
+                if(op==0xe5f13001 && forward_copy(m,p,limit))continue;
+                if(op==0xe1a0e00f && wait_counter(m,p,limit))continue;
+            }else if(p-CART<8388608){
+                const u8 *q=map(p,4);
+                if(q && word32(q)==0xe1530000 && compare_bytes(m,p,limit))continue;
+                if(q && word32(q)==0xe92d4010 && multiply_add(m,p,limit)){
+                    m->probe_step=a->cycles+MASTER/800;follow=true;continue;
+                }
+            }
+        }
+        if(p==scan_pc&&p&&(a->cpsr&T)&&scan_pair(m,until<m->d.event?until:m->d.event))continue;
+        if((a->cpsr&(T|192))==T&&!m->irqv&&!m->fiqv&&(a->cpsr&31)!=18&&(a->cpsr&31)!=17){
+            u64 end=until<m->d.event?until:m->d.event;
+            if(!tried&&p==m->watch_pc&&cache && p){
+                if(cache->spin.repeat&&reuse(m,end,&cache->spin)){
+                    tried=true;continue;
+                }
+                if(end-a->cycles>1200){
+                    record(m,end,true);
+                    if(!cache->spin.repeat||!same(a,&cache->spin))m->watch_pc=0;
+                    tried=true;continue;
+                }
+            }
+            if(!tried&&(p==m->watch_pc||(a->cycles>=next&&a->cycles>=m->probe_step)||
+               (p-NR<T18_SRAM_SIZE&&a->cycles>=ram_probe))){
+                bool known=p==m->watch_pc;
+                tried=poll_loop(m,end);
+                if(known&&!tried)m->watch_pc=0;
+                next=ram_probe=a->cycles+48000;
+                continue;
+            }
+            if(cache&&p-CART<8388608){
+                unsigned hash=pos(a->r);
+                unsigned tag=cache->index[hash];
+                if((tag||follow||((p>>1)&15)==0)&&record(m,end,false)){
+                    follow=true;continue;
                 }
             }
         }
         follow=false;
-        if(!tried && !m->irqv && !m->fiqv && (a->cpsr&31)!=18 && (a->cpsr&31)!=17 && (p==m->watch_pc || (a->cycles>=next))){
-            u64 deadline=until<m->d.event?until:m->d.event;
-            bool known=p==m->watch_pc;
-            tried=poll_loop(m,deadline);
-            if(tried)m->probe_step=a->cycles+MASTER/100;
-            if(known&&!tried)m->watch_pc=0;
-            next=a->cycles+48000;
-            continue;
-        }
 #endif
         single(m);
     }

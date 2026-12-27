@@ -1,6 +1,48 @@
-# Rurounik R60 · Nest ON
+# Rurounik R61 · Nest ON
 
 This is a modified build of TamaNest 1.16.2 by WavieGotchi. [Complete source](../) · [Controls and installation](../README.md) · [R41 base](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41)
+
+## R61 · Nest ON performance test
+
+This branch keeps the R60 CPU and the existing v1 save format. Use a copy of
+your microSD saves and Bank. Flash the full image for your board at 0x0.
+A full flash resets device preferences and OTA slots.
+
+- The CPU checks live input registers and flags, memory dependencies and
+  device deadlines before reusing Thumb execution. Repeated waits in SRAM
+  also validate the instructions in RAM. Changes to the cartridge discard
+  cached spans. A held key never selects a faster CPU clock.
+- The core batches inactive timer checks, equal-byte comparisons, arithmetic
+  and packed pixel searches when the instruction sequence matches. The
+  interpreter still handles pending interrupts, mismatches and exits.
+- The recognized SRAM driver programs consecutive halfwords into the
+  writable NOR overlay. The guest executes the first and last writes and
+  its read-back check. Native transfer timing is a model of 16 CPU cycles
+  per intervening word. This changes the duration of save operations,
+  including the long one during hatching. Original ROM files stay read-only.
+- A complete 128 × 128 window can be presented on the next LCD scan.
+  Smaller updates can still accumulate. The 32 ms sound queue plays at
+  normal speed with sufficient data. If it runs low during an active group,
+  one 8 ms output block can cover 6–8 ms of guest time at the same pitch.
+  An extended producer stall can still cause a gap.
+- Reference for idle detection, NOR programming and LCD transfer behavior:
+  [nijiiro-egg architecture](https://github.com/oreo-fox/nijiiro-egg/blob/41204c92e98a8882d5c90a9876d8990f3b63e285/docs/ARCHITECTURE.md).
+  The implementation here uses the Nest ON C code, memory layout and
+  scheduler. No desktop runtime is needed.
+
+For a hardware test, use X1. Check hatching, room to yard to clock,
+rapid icon selection and the bath sound. The USB line starts with
+`NEST ON R61` and reports guest speed, audio gaps and backlog. The
+changed-frame count varies by scene.
+
+Run `bash tests/nest_on/check.sh` for the basic checks and an audio queue
+simulation. With private ROM paths it also compares against the stepping
+CPU using the same display and storage models. Use
+`bash tests/nest_on/flash.sh ROM SAVE MILLISECONDS KEYS` with a local
+pre-write save for a separate comparison. This test charges the batched
+transfers the original serial instruction cost and compares the complete
+save with the original driver running instruction by instruction. The
+normal build uses native transfer timing.
 
 ## R60 · Nest ON test
 

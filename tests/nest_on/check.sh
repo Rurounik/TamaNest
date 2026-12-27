@@ -8,6 +8,8 @@ t=tests/nest_on
 flags=(-std=gnu17 -O3 -Wall -Werror -Wno-unused-function -Wno-unused-variable
     -fno-strict-aliasing -I"$c" -Imain -I"$t")
 sources=("$c"/*.c main/t18_game.c "$t/replay.c")
+cc "${flags[@]}" "$t/audio.c" -o "$tmp/audio"
+"$tmp/audio"
 cc "${flags[@]}" "${sources[@]}" -o "$tmp/core"
 cc "${flags[@]}" -DNEST_REFERENCE "${sources[@]}" -o "$tmp/step"
 "$tmp/core"

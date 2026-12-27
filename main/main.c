@@ -2257,7 +2257,7 @@ static bool wg_prepare_lines(void)
     const size_t reserve=s_game_restored ? 1152u*1024u : 44u*65536u+1200u*1024u;
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=sizeof(WgLines)+reserve)
         wg_lines=heap_caps_malloc(sizeof(WgLines),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    ESP_LOGI(TAG,"T18 R60 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
+    ESP_LOGI(TAG,"T18 R61 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
     return wg_lines!=NULL;
 }
 static inline void wg_line(int y,int sy,bool shade,const uint16_t *src,int width)
@@ -2696,7 +2696,7 @@ static void game_display_begin(void)
     memset(&wg_disp,0,sizeof wg_disp);
     wg_disp.active=s_t18; /* TG18 display path only. Both layer formats share this path. */
     wg_try_lines=wg_disp.active;
-    if (wg_disp.active) ESP_LOGI(TAG,"T18 R60 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
+    if (wg_disp.active) ESP_LOGI(TAG,"T18 R61 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
 #endif
     panel_fill_black(0, 0, SCR_W, SCR_H);
     bezel_draw();
@@ -3849,6 +3849,7 @@ static int piezo_harmonics(float hz, int rate, float *amp, int *kk, int max)
 }
 #include "tamagezi_audio.inc"
 
+#include "nest_audio_clock.h"
 static void audio_task(void *arg)
 {
     _Static_assert(AUDIO_RATE==PENC_RATE,"PenC sound sample rate");
@@ -4052,10 +4053,12 @@ static void audio_task(void *arg)
                 continue;
             }
         }
-        /* The ON source can publish 1 ms at a time to the M!X clock.
-         * A DAC block always costs 8 ms. Never map a partial guest block
-         * to all 256 samples. Keep the unplayed data for the next write. */
-        if ((nest_audio || link_audio || direct_audio) && adv<chunk) {
+        /* Smooth small producer delays inside a group without changing
+         * the frequency or dropping a queued edge. Start with the normal
+         * 32 ms reserve. A real pause still becomes silence. */
+        if (nest_audio && (hz || aclk < s_t18_grp_end+T18_GROUP_GAP_NS)) {
+            adv=nest_audio_advance(emu>aclk ? emu-aclk : 0,chunk);
+        } else if ((nest_audio || link_audio || direct_audio) && adv<chunk) {
             const bool active=hz || aclk<s_t18_grp_end+T18_GROUP_GAP_NS;
             const uint64_t limit=active ? emu : target;
             adv=(limit>=aclk+chunk) ? chunk : 0;
@@ -4065,12 +4068,12 @@ static void audio_task(void *arg)
         if(nano_audio && hz && !adv)adv=chunk;
         if (hz && adv < chunk) {
             if (mix_audio && !nest_audio) mix_audio_starved++;
-            else if (s_t18) t18_audio_starved++;
+            else if (s_t18 && !adv) t18_audio_starved++;
         }
         /* R12 deliberately pauses guest time during a transfer. Do not
          * sustain the last buzzer forever if that pause drains the buffer. */
         const bool block_hold = !adv && (link_audio || direct_audio || (s_t18 && (nest_audio || emu <= aclk)));
-        uint32_t inc = 0;
+        uint32_t inc = 0, prior_pitch = 0;
         bool loud = false;
         /* Meets / On (2026-12-03): the real piezo buzzer's sound (piezo_set: harmonics weighted like the owner's recording of
          * a real Tamagotchi On; the same notes and timing as the plain square wave) */
@@ -4152,7 +4155,10 @@ static void audio_task(void *arg)
                 pcm[i] = (int16_t)(o > 32767 ? 32767 : o < -32767 ? -32767 : o); if (amp) loud = true;
             } else if (!audio_hold && (s_dmc_active ? ((voice & 65535u)>40 && (voice & 65535u)<=12000) : (voice>40 && voice<8000))) {
                 const uint32_t pitch=s_dmc_active ? voice & 65535u : voice;
-                inc = (uint32_t)(((uint64_t)pitch * 2 << 16) / AUDIO_RATE);   /* half periods per sample, 16.16 */
+                if (pitch!=prior_pitch) {
+                    inc = (uint32_t)(((uint64_t)pitch * 2 << 16) / AUDIO_RATE);
+                    prior_pitch=pitch;
+                }
                 phase += inc;
                 int amp = BUZZER_AMPLITUDE * s_sound / 100;
                 if (s_dmc_active && (voice & DMC_TONE_SOFT)) amp /= 2;
@@ -7614,7 +7620,7 @@ static void t18_emu_task(void *arg)
 
         if(now-report>=3000000){
             uint32_t windows=t18g_windows();
-            ESP_LOGI(TAG,"NEST ON R60 | ARMv4T | draw %08lx | %.2fx | %lu windows | %.2f changed fps | faults %lu | audio gaps %lu | max backlog %lld us",
+            ESP_LOGI(TAG,"NEST ON R61 | ARMv4T | draw %08lx | %.2fx | %lu windows | %.2f changed fps | faults %lu | audio gaps %lu | max backlog %lld us",
                  (unsigned long)t18g_raster(),(double)(gns-start_ns)/(1000.0*(now-report)),
                  (unsigned long)(windows-prior),ready_count*1e6/(now-report),
                  (unsigned long)t18g_errors(),(unsigned long)(t18_audio_starved-empty),(long long)most);
@@ -7773,7 +7779,7 @@ static bool t18_start(const char *filename)
     memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));
     s_ready_new = false; s_ready_t = 0; s_t18_scr_on = false;
     game_display_begin();
-    ESP_LOGI(TAG,"NEST ON R60 | direct ARMv4T | %s",filename);
+    ESP_LOGI(TAG,"NEST ON R61 | direct ARMv4T | %s",filename);
     s_btn_mask = 0;
     s_emu_running = true;
     s_emu_task_alive = true;
@@ -14534,7 +14540,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         items[n] = au; ids[n++] = G_AUDIO;
         if (!s_tgz_ui && !s_t18 && (s_cls || s_mix_audio)) { items[n] = fm; ids[n++] = G_FAST; }   /* (FAST MENUS: M!X; SCREEN OFF: classics) */
         if (s_cls && cls_friends_link()) { items[n] = bl; ids[n++] = G_BUMP; }
-        int r = run_list(s_t18 ? IC_EXTRAS " NEST ON R60" : IC_EXTRAS " GAME", items, n, sel);
+        int r = run_list(s_t18 ? IC_EXTRAS " NEST ON R61" : IC_EXTRAS " GAME", items, n, sel);
         if (r < 0) return false;
         sel = r;
         switch (ids[r]) {
@@ -15587,7 +15593,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R60 / %.12s", now);
+        snprintf(vv, sizeof vv, "R61 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -15598,7 +15604,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R60 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R61 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -16290,9 +16296,9 @@ static void datetime_menu(void)
 static void about_screen(void)
 {
     /* Keep the six pages and all upstream credits. The first two pages identify this fork. */
-    static const char title[] = IC_ABOUT " RUROUNIK R60";
+    static const char title[] = IC_ABOUT " RUROUNIK R61";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.16.2",
-                                      "FREE SOFTWARE  -  GPL-3.0", "", "R60 SOURCE IN BUILD ZIP",
+                                      "FREE SOFTWARE  -  GPL-3.0", "", "R61 SOURCE IN BUILD ZIP",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/RELEASE-R41", "QR FOR R41 BASE" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
@@ -16322,7 +16328,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 10, "SCAN FOR R41 BASE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R60 SOURCE IN YOUR ZIP", 2);
+            vlcd_text_small_center(y0 + w + 18, "R61 SOURCE IN YOUR ZIP", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -16628,7 +16634,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R60", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R61", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }
