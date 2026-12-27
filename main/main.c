@@ -140,9 +140,6 @@ static const char *TAG = "TamaNest";
 #define TL_MENUSHOT 0   /* -DTAMANEST_MENUSHOT=1: README screenshots of the menus (see menushot_poll) */
 #endif
 static volatile bool s_autotest, s_autotest_noscreen;   /* (TL_AUTOTEST) */
-#ifndef TL_T18BENCH             /* T18 (Meets/On) speed test at start-up: idf.py -DTAMANEST_T18BENCH=1 (ROM in SD:/t18/) */
-#define TL_T18BENCH 0
-#endif
 #ifndef TL_MPTEST               /* one-time memory protection test: idf.py -DTAMANEST_MPTEST=1 (main/CMakeLists.txt) */
 #define TL_MPTEST 0
 #endif
@@ -334,7 +331,6 @@ static volatile int s_bars_shown_loc = 0;          /* the location the bars curr
 static int64_t s_bars_wait_since;
 static bool s_game_clock = true;                  /* GAME CLOCK: time in the top-left border during play */
 static bool s_gclock_sk, s_bat_sk;                 /* the same two while a shell picture is used (default off: they cover the art) */
-static volatile bool s_fast_menus = true;          /* ON/Meets: accelerate native fills during a short menu transition */
 static volatile bool s_clock_redraw;
 /* SCREENSHOT countdown (owner 2026-11-23): quick menu -> 3, 2, 1 in the border clock -> picture -> camera + OK */
 static volatile int64_t s_shot_at;                 /* when to take it (0 = no countdown) */
@@ -535,7 +531,7 @@ static void theme_apply(void)
 
 static Emu *s_emu = NULL;
 static Emu *s_emu_buf = NULL;
-static bool s_t18;                                 /* the running game is a Tamagotchi Meets / On (T18 core, t18_game.c); s_emu is NULL then */
+static bool s_t18;                                 /* the running game is a Tamagotchi Meets / On (Nest ON); s_emu is NULL then */
 static volatile bool s_t18_scr_on;                 /* its screen is lit (emulator task) */
 static bool s_cls;                                 /* the running game is a classic (CLASSIC TMGC, classic_game.c); s_emu is NULL then */
 static volatile bool s_cls_scr_on;
@@ -1277,7 +1273,7 @@ static void vlcd_present(void)
     if (s_vlcd_direct) { extern int64_t s_mshot_t; s_mshot_t = esp_timer_get_time(); }   /* (the quick menu draws directly) */
 #endif
     if (s_vlcd_direct) { vlcd_panel_present(pal, grid); if (s_boot_dark) { s_boot_dark = false; bsp_display_brightness_set(s_brightness); } return; }
-    if (!s_fb_img || TL_T18BENCH) return;          /* (bench builds draw nothing: their ROM load at start-up crashed in LVGL) */
+    if (!s_fb_img) return;
     bsp_display_lock(-1);
     const int py0 = s_present_y0 * 3, py1 = s_present_y1 * 3;   /* panel rows */
     for (int vy = s_present_y0; vy < s_present_y1; vy++) {
@@ -2256,7 +2252,7 @@ static bool wg_prepare_lines(void)
     const size_t reserve=s_game_restored ? 1152u*1024u : 44u*65536u+1200u*1024u;
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=sizeof(WgLines)+reserve)
         wg_lines=heap_caps_malloc(sizeof(WgLines),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    ESP_LOGI(TAG,"T18 R59 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
+    ESP_LOGI(TAG,"T18 R60 | prepared lines %u | internal DMA",(unsigned)(wg_lines!=NULL));
     return wg_lines!=NULL;
 }
 static inline void wg_line(int y,int sy,bool shade,const uint16_t *src,int width)
@@ -2693,9 +2689,9 @@ static void game_display_begin(void)
     esp_lv_adapter_set_dummy_draw(s_disp, true);
 #if !CONFIG_TAMANEST_BOARD_LCD154
     memset(&wg_disp,0,sizeof wg_disp);
-    wg_disp.active=s_t18; /* TG18 display path only. Page shortcuts stay Wonder-only. */
+    wg_disp.active=s_t18; /* TG18 display path only. Both layer formats share this path. */
     wg_try_lines=wg_disp.active;
-    if (wg_disp.active) ESP_LOGI(TAG,"T18 R59 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
+    if (wg_disp.active) ESP_LOGI(TAG,"T18 R60 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
 #endif
     panel_fill_black(0, 0, SCR_W, SCR_H);
     bezel_draw();
@@ -3642,7 +3638,6 @@ static volatile uint32_t mix_audio_starved, mix_audio_full;
 static volatile bool mix_fast = true;
 static volatile bool s_mix_audio;
 static volatile bool s_mix_link_audio; /* set only during the M!X UART session */
-static volatile bool s_wg_hybrid; /* Wonder only. The menus and BLE still belong to T18 */
 /* (2026-12-06, owner: P1 presses not snappy) classics run in steady 2 ms steps and never fall behind: a short delay */
 #define CLASSIC_NOTE_LOOK_MS 20
 #define CLASSIC_LATENCY_MS   20
@@ -3654,22 +3649,6 @@ static uint64_t s_t18_grp_end;   /* guest ns where the last sound ended (a group
 typedef struct { uint64_t ns; uint32_t hz; } ToneEvt;   /* at guest time ns the tone became hz */
 #include "mix_tap.h"
 static EXT_RAM_BSS_ATTR ToneEvt s_tone_q[TONE_Q];
-/* Metadata follows the same producer/consumer protocol as the tone queue.
- * Only the emulator task reads the cartridge. The audio task copies the
- * validated cue before releasing its slot. */
-typedef struct { uint16_t pitch[4]; } WgNotes;
-static EXT_RAM_BSS_ATTR WgNotes s_wg_notes[TONE_Q];
-static bool (*wg_score_read)(uint32_t,uint16_t *);
-static volatile uint32_t wg_cues,wg_interrupted;
-static uint32_t wg_attacked, wg_released;
-static bool wg_armed;
-/* Commit only the cue from this key edge. The DAC can consume its
- * first note on the first block after publication. No wait on video. */
-static void wg_release_score(void)
-{
-    if (wg_armed) __atomic_store_n(&wg_released,wg_attacked,__ATOMIC_RELEASE);
-    wg_armed=false;
-}
 static volatile uint32_t s_tone_head, s_tone_tail;   /* head: written by emulator, tail: by audio */
 static uint32_t s_tone_last;                         /* emulator side: last tone pushed */
 static volatile uint64_t s_pub_cycles;               /* guest time in ns reached by the emulator, published for audio */
@@ -3729,14 +3708,6 @@ static void tone_push(uint64_t ns, uint32_t hz)
     s_tone_changes++;
     uint32_t h = s_tone_head;
     if (h - s_tone_tail >= TONE_Q) { if (s_mix_audio) mix_audio_full++; else if (s_t18) t18_audio_full++; return; }
-    if (s_wg_hybrid) {
-        WgNotes *notes=&s_wg_notes[h & (TONE_Q-1)];
-        notes->pitch[0]=0;
-        if (hz && !s_tone_last && wg_score_read && wg_score_read(hz,notes->pitch)) {
-            wg_cues++;
-            wg_attacked=h+1u; wg_armed=true;
-        }
-    }
     s_tone_q[h & (TONE_Q - 1)] = (ToneEvt){ ns, hz };
     __atomic_store_n(&s_tone_head,h+1,__ATOMIC_RELEASE);
     s_tone_last = hz;
@@ -3882,11 +3853,6 @@ static void audio_task(void *arg)
     static DmcPiezo dc_osc;
     uint32_t hz = 0;            /* tone being played */
     static MixTap tap;
-    WgNotes score={{0}};
-    uint64_t score_at=0;
-    enum { WG_UNIT=AUDIO_RATE*8/1000, WG_BEAT=5*WG_UNIT, WG_LENGTH=4*WG_BEAT };
-    unsigned score_pos=WG_LENGTH;
-    bool score_events=false;
     uint32_t phase = 0;         /* square wave phase, 16.16 fixed point of half periods */
     int64_t last_sound = esp_timer_get_time();   /* when a sample was last not silent */
 
@@ -3979,17 +3945,16 @@ static void audio_task(void *arg)
         uint32_t gate_us;
         uint64_t emu = read_cycles(&gate_us);                           /* guest ns */
         const bool short_classic = s_cls;
-        const bool wg_audio = s_t18 && s_wg_hybrid;
-        if (!wg_audio || !started) { score_pos=WG_LENGTH; score_events=false; }
+        const bool nest_audio=s_t18;
         const bool mix_guest=s_mix_audio;
         const bool link_audio=mix_guest && s_mix_link_audio;
         if (!started || !mix_guest) tap=(MixTap){0};
         else if (!link_audio) tap.match=tap.play=0;
-        const bool mix_audio = mix_guest || wg_audio;
+        const bool mix_audio = mix_guest || nest_audio;
         const bool nano_audio = s_nano_active;
         const bool direct_audio = s_dmc_active || nano_audio;
         const bool fast_audio = mix_audio || s_t18 || direct_audio;
-        const uint32_t lat_ms = nano_audio ? NANO_LATENCY_MS : mix_audio ? MIX_LATENCY_MS : (s_t18 || s_dmc_active) ? AUDIO_LATENCY_T18_MS : short_classic ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
+        const uint32_t lat_ms = nano_audio ? NANO_LATENCY_MS : mix_guest ? MIX_LATENCY_MS : (s_t18 || s_dmc_active) ? AUDIO_LATENCY_T18_MS : short_classic ? CLASSIC_LATENCY_MS : COLOUR_LATENCY_MS;
         const uint64_t look = (uint64_t)(nano_audio ? NANO_LATENCY_MS : mix_audio ? MIX_LOOK_MS : s_dmc_active ? AUDIO_LATENCY_T18_MS : s_t18 ? T18_NOTE_LOOK_MS : short_classic ? CLASSIC_NOTE_LOOK_MS : COLOUR_NOTE_LOOK_MS) * 1000000ULL;
         uint64_t lat = (uint64_t)lat_ms * 1000000ULL;
         uint64_t chunk = (uint64_t)AUDIO_CHUNK * 1000000000ULL / AUDIO_RATE;   /* guest ns per chunk at real speed */
@@ -4024,7 +3989,7 @@ static void audio_task(void *arg)
              * speed for their real length. Behind: wait (silence) rather than run ahead of the emulator; lagging:
              * catch up only by skipping silence (never inside a tone, never past a queued sound). */
             adv = avail < chunk ? avail : chunk;
-            bool ingroup = score_pos<WG_LENGTH || hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS;
+            bool ingroup = hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS;
             if (avail > 2 * chunk && !ingroup) {
                 /* (2026-12-03 v2: only a silence longer than 100 ms - melodies have ~7 ms gaps between notes, skipping
                  * them ran the notes together; the time is made up in the pause after the melody) */
@@ -4060,18 +4025,9 @@ static void audio_task(void *arg)
             uint64_t back = (uint64_t)(AUDIO_WAKE_MS > lat_ms ? AUDIO_WAKE_MS - lat_ms + 20 : 20) * 1000000ULL;
             aclk = aclk > back ? aclk - back : 0;
         }
-        /* Publish the tone and its optional score together. Observe one
-         * producer boundary per DAC block, including during a note. */
-        const uint32_t wg_head=wg_audio ? __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE) : 0;
-        if (wg_audio && !hz && score_pos>=WG_LENGTH && s_tone_tail!=wg_head &&
-            __atomic_load_n(&wg_released,__ATOMIC_ACQUIRE)==s_tone_tail+1u &&
-            s_wg_notes[s_tone_tail & (TONE_Q-1)].pitch[0]) {
-            /* Only skip silence leading into a confirmed four-note cue.
-             * Do not run ahead of the ARM timer or shorten another note. */
-            uint64_t cue=s_tone_q[s_tone_tail & (TONE_Q-1)].ns;
-            if (aclk<=cue && emu>=cue+chunk) { aclk=cue; adv=chunk; }
-        }
-        if (!tap.match && !tap.play && score_pos>=WG_LENGTH && s_tone_tail != (wg_audio ? wg_head : s_tone_head) && !(hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS)) {
+        /* Acquire one immutable producer boundary per audio block. */
+        const uint32_t nest_head=nest_audio ? __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE) : 0;
+        if (!tap.match && !tap.play && s_tone_tail != (nest_audio ? nest_head : s_tone_head) && !(hz != 0 || aclk < s_t18_grp_end + T18_GROUP_GAP_NS)) {
             /* 2026-12-03 v3 (owner: the room-switch sound still stretched): a sound starts only once the emulator has run
              * T18_NOTE_LOOK past its start, so its end is already known and it plays for exactly its real length. Behind:
              * the sound waits (silence before it) instead of being held on while the emulator catches up. */
@@ -4080,7 +4036,6 @@ static void audio_task(void *arg)
              * first note, build a cushion against a long draw or flash write. */
             bool complete_note = fast_audio &&
                 __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE)-s_tone_tail>=2;
-            if (wg_audio && s_wg_notes[s_tone_tail & (TONE_Q-1)].pitch[0]) complete_note=true;
             if (ne < aclk + adv && emu < ne + look && !complete_note) {
                 if (s_audio_open) {
                     memset(pcm,0,AUDIO_CHUNK*sizeof(*pcm));
@@ -4092,11 +4047,11 @@ static void audio_task(void *arg)
                 continue;
             }
         }
-        /* The ON source can publish 2 ms at a time to the M!X clock.
+        /* The ON source can publish 1 ms at a time to the M!X clock.
          * A DAC block always costs 8 ms. Never map a partial guest block
          * to all 256 samples. Keep the unplayed data for the next write. */
-        if ((wg_audio || link_audio || direct_audio) && adv<chunk) {
-            const bool active=score_pos<WG_LENGTH || hz || aclk<s_t18_grp_end+T18_GROUP_GAP_NS;
+        if ((nest_audio || link_audio || direct_audio) && adv<chunk) {
+            const bool active=hz || aclk<s_t18_grp_end+T18_GROUP_GAP_NS;
             const uint64_t limit=active ? emu : target;
             adv=(limit>=aclk+chunk) ? chunk : 0;
         }
@@ -4104,12 +4059,12 @@ static void audio_task(void *arg)
         // Keep its DAC frequency fixed, including in the final partial block.
         if(nano_audio && hz && !adv)adv=chunk;
         if (hz && adv < chunk) {
-            if (mix_audio && !wg_audio) mix_audio_starved++;
+            if (mix_audio && !nest_audio) mix_audio_starved++;
             else if (s_t18) t18_audio_starved++;
         }
         /* R12 deliberately pauses guest time during a transfer. Do not
          * sustain the last buzzer forever if that pause drains the buffer. */
-        const bool block_hold = !adv && (link_audio || direct_audio || (s_t18 && (wg_audio || emu <= aclk)));
+        const bool block_hold = !adv && (link_audio || direct_audio || (s_t18 && (nest_audio || emu <= aclk)));
         uint32_t inc = 0;
         bool loud = false;
         /* Meets / On (2026-12-03): the real piezo buzzer's sound (piezo_set: harmonics weighted like the owner's recording of
@@ -4120,7 +4075,7 @@ static void audio_task(void *arg)
             for (int k = 0; k < 1024; k++) pz_sin[k] = (int16_t)(32767.0 * sin(2.0 * M_PI * k / 1024.0));
         for (int i = 0; i < AUDIO_CHUNK; i++) {
             uint64_t c = aclk + adv * (uint64_t)i / AUDIO_CHUNK;
-            while (wg_audio ? (!block_hold && (int32_t)(wg_head-s_tone_tail)>0) : (!(direct_audio && block_hold) && s_tone_tail!=s_tone_head)) {
+            while (nest_audio ? (!block_hold && (int32_t)(nest_head-s_tone_tail)>0) : (!(direct_audio && block_hold) && s_tone_tail!=s_tone_head)) {
                 ToneEvt *ev = &s_tone_q[s_tone_tail & (TONE_Q - 1)];
                 if (ev->ns > c || (nano_audio && ev->ns>=emu)) break;
                 hz = ev->hz;
@@ -4129,39 +4084,12 @@ static void audio_task(void *arg)
                     else if (mix_tap_event(&tap,s_tone_q,s_tone_tail,
                                            __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE))) hz=0;
                 }
-                if (wg_audio && hz) {
-                    const WgNotes *next=&s_wg_notes[s_tone_tail & (TONE_Q-1)];
-                    if (next->pitch[0]) {
-                        score=*next; score_pos=0; score_at=ev->ns; score_events=true;
-                        hz=0;
-                    } else if (score_events) {
-                        /* Consume the matching Timer E changes once. A different
-                         * attack supersedes the score at its real timestamp. */
-                        uint64_t dt=ev->ns-score_at;
-                        unsigned k=(unsigned)((dt+20000000ULL)/40000000ULL);
-                        if (dt<156000000ULL && k<4 && score.pitch[k]==hz &&
-                            dt+6000000ULL>=k*40000000ULL && dt<=k*40000000ULL+6000000ULL)
-                            hz=0;
-                        else {
-                            if(score_pos<WG_LENGTH) wg_interrupted++;
-                            score_pos=WG_LENGTH; score_events=false;
-                        }
-                    }
-                }
                 s_tone_tail++;
             }
             if(nano_audio && c>=gate_end)hz=0;
-            /* A confirmed ROM score can finish on the DAC clock while
-             * the ARM producer works on the next frame. No synthetic
-             * button beep, and no access to game memory on this task. */
-            const bool in_score=score_pos<WG_LENGTH;
             const bool confirm=link_audio && tap.play;
-            const bool audio_hold=block_hold && !in_score && !confirm;
+            const bool audio_hold=block_hold && !confirm;
             uint32_t voice=confirm ? mix_tap_sample(&tap) : hz;
-            if (in_score) {
-                voice=score_pos%WG_BEAT<4*WG_UNIT ? score.pitch[score_pos/WG_BEAT] : 0;
-                score_pos++;
-            }
             if ((direct_audio && s_audio_mode==AU_PIEZO) ||
                 (nano_audio && s_audio_mode==CL_AUDIO_ENHANCED)) {
                 uint32_t buzz=audio_hold ? 0 : voice;
@@ -5618,7 +5546,7 @@ static void pet_grab_colour(bool log)              /* emulator between chunks */
 }
 static void pet_grab_t18(bool log)                 /* emulator between chunks */
 {
-    int t18_hle_pet(uint8_t *mask, uint16_t *col, int *box, int *total);
+    int nest_pet(uint8_t *mask, uint16_t *col, int *box, int *total);
     static uint16_t *pic;                          /* the pet's colours from the game's colour tables (128x128) */
     if (!pic) pic = heap_caps_malloc(128 * 128 * 2, MALLOC_CAP_SPIRAM);
     s_pet_vis = s_pet_tot = 0;
@@ -5628,7 +5556,7 @@ static void pet_grab_t18(bool log)                 /* emulator between chunks */
     if (esp_timer_get_time() - s_scr_on_t < 3000000) { s_pet_why = "screen just woke"; return; }
     if (s_bar_loc == 1) { s_pet_why = "away from home"; return; }
     int box[4], tot;
-    int vis = t18_hle_pet(s_pet_mask, pic, box, &tot);
+    int vis = nest_pet(s_pet_mask, pic, box, &tot);
     s_pet_why = vis == -2 ? "more than one character" : vis < 0 ? "layer list not found" : vis == 0 ? "no character" : "pet not fully on screen";
     extern uint32_t t18_pet_flags;
     if (vis > 0 && (t18_pet_flags & 0x20)) { s_pet_why = "upside down (a tumble)"; vis = 0; }
@@ -7340,9 +7268,8 @@ static void emu_task(void *arg)
     emu_task_end();
 }
 
-/* ---- Tamagotchi Meets / On (TG18, T18 core) - 2026-11-26 ----
- * Same frame as the colour games: menus, display task, audio task, saves, quick menu. The emulator task below runs
- * the T18 core in steps of up to 2 ms of guest time, paced by real time like emu_task. */
+/* Nest ON handles ARM and Thumb. Host services are shared with the other
+ * colour modes. The emulator task requests at most 1 ms per slice. */
 static void t18_board_time(void)                   /* the game's clock = the board's date and time */
 {
     uint32_t now_s;
@@ -7354,7 +7281,7 @@ static void t18_board_time(void)                   /* the game's clock = the boa
 }
 /* 2026-12-03: SESSION RECORDER (T18): the save the game started from (copied to SD:/snaps/t18_session.sav) and every
  * button / game-CPU change with its guest time (SD:/snaps/t18_session.txt, written when the game ends), so the bench
- * (TL_T18BENCH) can replay exactly the owner's session. */
+ * can inspect the timing of the owner's session. */
 typedef struct { uint64_t us; uint8_t mask, k; } t18rec_t;
 #define T18REC_MAX 30000
 static t18rec_t *s_t18rec; static int s_t18rec_n; static bool s_t18rec_save;
@@ -7561,17 +7488,9 @@ static void ezgrow_stop(void)
 
 #define T18_NAP_MS 500                       /* screen off: longest nap between bursts of game time */
 static uint32_t s_t18_busy;                       /* (1/256) how much of real time the last Meets/On steps took on the board */
-#define FAST_FILL_Q T18G_MENU_Q
-/* Saving (2026-12-16 v2, owner: the animation after the parents leave looked sped up): while the game writes its flash,
- * each write call of its flash driver counts at t18_fp_q/16 of its game time (4 = 4x quicker), instead of the whole game
- * CPU at 4x. Only the writing gets quicker; the pet, timers and sounds keep their speed. The ESP sets the limit: more
- * than 40 ms behind -> the writes count more again (8, then 16), caught up with room to spare -> less. */
-#define SAVE_FP_Q 4
-static inline int fpq_idx(uint32_t q) { return q >= 16u ? 0 : q >= 8u ? 1 : q >= 4u ? 2 : 3; }
-static inline uint32_t fpq_of(int i) { return i == 1 ? 8u : i == 2 ? 4u : i == 3 ? 1u : 16u; }
 /* Only the display task touches the live second DMA strip, after its last
  * blit. The first strip remains available throughout discovery. A timeout
- * falls through to the existing translator fallback. */
+ * keeps the primary strip active. */
 bool t18_peer_dma_ready(void)
 {
 #if !CONFIG_TAMANEST_BOARD_LCD154
@@ -7600,259 +7519,79 @@ static void t18_peer_strip(bool loan)
     (void)loan;
 #endif
 }
+/* Nest ON host scheduler. The emulator and the audio producer advance
+ * together. Stalling an ESP-NOW exchange never ages the virtual console. */
 static void t18_emu_task(void *arg)
 {
-    int64_t last = esp_timer_get_time(), owed = 0, st_t0 = last, st_busy = 0, clk_pend = 0, last_nap = 0, adapt_t = last;
-    uint64_t gns = 0, st_g0 = 0;
-    StableNote t18_note = {0};
-    uint64_t wg_sound_ns=0;
-    extern volatile uint32_t t18_hle_done;
-    const uint32_t windows_start=t18_hle_done;
-    uint32_t ready_count=0;
-    uint32_t starve0 = t18_audio_starved, full0 = t18_audio_full, waits0 = s_t18_note_waits;
-    int cpu_k = 4, cpu_ok = 0, k_min = 4, k_max = 4;   /* CPU adapt: the game's CPU at 4/cpu_k of its clock */
-    int64_t ad_busy = 0;                                 /* ESP time spent emulating since the last adapt check */
-    /* Charge only native picture fills at the faster rate. Keep a separate
-     * window for the original home shortcut after the fill has completed. */
-    uint64_t boost_end = 0, home_end = 0;
-    uint8_t gmask = 0; uint64_t gm_until = 0;   /* the buttons as the game sees them (BUTTON QUEUE) */
-    bool key_hold = false;                       /* after a nap: queued keys wait until the catch-up is nearly done */
-    int64_t boost_t0 = 0, owed_prev = 0, boost_us = 0, behind_t0 = 0, boost_lag = 0; int home_shorts = 0, boosts = 0; uint32_t idle_avg = 0;
-    /* Saving boost (2026-12-05, owner: "can PLEASE WAIT be faster than the original?"; always on, no setting): while the game writes its
-     * flash (its first-start setup, hatching, items) the game's CPU runs up to 4x faster, as long as the ESP keeps up
-     * (the same 12 ms back-off as the menu boost). Ends 150 ms after the last write. */
-    extern uint32_t t18_fp_calls; uint32_t sv_prev = t18_fp_calls; int64_t sv_last = 0; bool sv_on = false, peer_flash = false; int sv_boosts = 0;
-    int64_t dg_last = 0, dg_gap = 0, dg_step = 0, dg_nap = 0, dg_out = 0, dg_napmax = 0; int dg_naps = 0, dg_longnaps = 0;   /* longest gap between steps / step, time napping / outside */
-    t18g_set_cpu_k(cpu_k);
-    { extern uint32_t t18_hle_q, t18_fp_q; t18_hle_q = 16; t18_fp_q = 16; }
-    int r02_mode=-1, r02_rate=0;
-    bool peer_lock = false;                       /* (Rurounik R26) a nest-to-nest link holds the native CPU ratio */
-    while (s_emu_running) {
-        int64_t now = esp_timer_get_time();
-        owed += (now - last) * 1000 * (t18link_peer_active() ? 1 : s_time_warp);
-        last = now;
-        if (peer_lock && owed>MIX_LINK_LAG_NS) owed=MIX_LINK_LAG_NS;
-        else if (owed > 2000000000LL) owed = 2000000000LL;
-        /* boosted (FAST MENUS) and 12 ms behind: a step back at once, not at the next 50 ms check */
-        if (boost_t0 && owed > boost_lag) boost_lag = owed;
-        if (cpu_k < 4 && owed > 12000000LL) { cpu_k++; t18g_set_cpu_k(cpu_k); cpu_ok = 0; }
-        if (owed > 0) {
-            pm_hold(s_pm_emu, true);
-            while (owed > 0 && s_emu_running) {
-                uint32_t us = (uint32_t)(owed / 1000);
-                if (us == 0) break;
-                if (us > 2000) us = 2000;                       /* 2 ms steps: buttons and tones at the right time */
-                const int mode=s_draw_mode, rate=s_colour_timing_hz;
-                if (mode!=r02_mode || rate!=r02_rate) {
-                    t18g_set_native_rate((unsigned)rate); t18g_set_draw_mode(mode);
-                    r02_mode=mode; r02_rate=rate;
-                }
-                uint64_t idle0 = t18g_idle_ticks();
-                int64_t s0_ = esp_timer_get_time();
-                if (dg_last && s0_ - dg_last > dg_gap) dg_gap = s0_ - dg_last;   /* (2026-12-03 diagnostics) */
-                t18link_service();                          /* phone BLE or automatic native UART bridge */
-                if (peer_strip_request && !t18link_on()) t18_peer_strip(false);
-                if (peer_lock != t18link_peer_active()) {
-                    peer_lock=t18link_peer_active();
-                    /* R11: both peers use the native CPU/timer ratio, not independent adaptive dividers. */
-                    cpu_k=4; t18g_set_cpu_k(4); cpu_ok=0;
-                    behind_t0=0; owed_prev=0;
-                    if(peer_lock) { key_hold=false; if (owed>MIX_LINK_LAG_NS) owed=MIX_LINK_LAG_NS; home_end=0; boost_t0=0; sv_on=false; extern uint32_t t18_hle_q,t18_fp_q; t18_hle_q=16; t18_fp_q=16; }
-                    ESP_LOGI(TAG,"NestNOW R26 native CPU guard %s",peer_lock?"on":"off");
-                    if(s_pm_peer) { if(peer_lock) esp_pm_lock_acquire(s_pm_peer); else esp_pm_lock_release(s_pm_peer); }
-                    ESP_LOGI(TAG,"NestNOW R26 peer power guard %s",peer_lock?"on":"off");
-                }
-                /* R09: preserve guest flash timing during peer exchange. The R08
-                 * 1/16 charge increases host work per guest millisecond and
-                 * changes the relative timing of the two native protocols. */
-                { bool ready=t18link_peer_active();
-                  if(ready!=peer_flash){
-                      peer_flash=ready;
-                      extern uint32_t t18_fp_q;
-                      t18_fp_q=ready?16u:sv_on?SAVE_FP_Q:16;
-                      ESP_LOGI(TAG,"NestNOW R26 native flash timing %s",ready?"native":"restored");
-                  }
-                }
-                s_t18rec_gns = gns;
-                if (t18link_peer_waiting()) {
-                    /* Protect only numbered data turns. ESP-NOW service
-                     * continues. No catch-up burst afterwards;
-                     * the host, UI and snapshots still run, and the hold is bounded. */
-                    owed = 0;
-                    { boost_t0=0; extern uint32_t t18_hle_q; t18_hle_q=16; }
-                    break;
-                }
-                if (key_hold && owed < 4000000LL) key_hold = false;
-                uint8_t previous_mask = gmask;
-                if (s_wg_hybrid && s_t18_scr_on && !key_hold && !s_vlcd_direct && !t18link_on())
-                    mix_key_step(gns,&gmask,&gm_until);
-                else if (gns >= gm_until && !key_hold) {        /* the next queued button change, after the last one's minimum length */
-                    if (s_kq_over) { s_kq_over = 0; s_kq_tail = s_kq_head; gmask = s_kq_last; gm_until = gns + KQ_PRESS_NS; }
-                    else if (s_kq_tail != s_kq_head) {
-                        uint8_t nm = s_kq[s_kq_tail % KQ_N]; s_kq_tail = s_kq_tail + 1;
-                        uint8_t pressed = (uint8_t)(nm & ~gmask); gmask = nm;
-                        gm_until = gns + (pressed ? KQ_PRESS_NS : KQ_RELEASE_NS);
-                    }
-                }
-                if (s_wg_hybrid && (gmask & ~previous_mask))
-                    wg_disp.key_us=(!previous_mask && gmask==2 && s_t18_scr_on && !s_vlcd_direct) ? (uint32_t)s0_ : 0;
-                /* React to the edge actually consumed, even inside a catch-up
-                 * burst. A held button cannot renew the 300 ms window. */
-                extern uint32_t t18_hle_q;
-                if (s_wg_hybrid) {
-                    if (gmask & ~previous_mask) wg_armed=false;
-                    t18g_wg_input(s_fast_menus && s_t18_scr_on && !t18link_on() &&
-                                  !s_vlcd_direct && !s_t18rec && ezgrow_state()==EG_IDLE,
-                                  previous_mask,gmask);
-                }
-                if (!s_fast_menus || !s_t18_scr_on || t18link_on() || s_vlcd_direct) {
-                    home_end = 0;
-                    t18_hle_q = 16; boost_t0 = 0;
-                } else if ((gmask & ~previous_mask) && t18g_away() != 1) {
-                    if (!boost_t0) boosts++;
-                    boost_t0 = s0_; idle_avg = 0;
-                    boost_end = gns + 300000000ULL;
-                    home_end = gns + 1000000000ULL;
-                    t18_hle_q = FAST_FILL_Q;
-                } else if (!boost_t0 && home_end && gns < home_end + 500000000ULL) {
-                    /* Cover at most three 500 ms room ticks after the key.
-                     * For a known pet in its room, shorten only the picture
-                     * work. No change to CPU divider, animation timers or RTC.
-                     * Stay at normal charge while catching up, recording,
-                     * away, in a radio session or during an EZGROW operation. */
-                    const uint32_t hb = t18g_home_byte();
-                    const int stage = hb ? t18g_param_rd(0x52, 1) : 0;
-                    const bool in_room = !s_t18rec && owed <= 12000000LL &&
-                        ezgrow_state() == EG_IDLE && stage >= 1 && stage <= 4 &&
-                        t18g_ram_rd(hb) == 1 && t18g_away() == 0;
-                    t18_hle_q = in_room ? T18G_ROOM_Q : 16u;
-                } else if (!boost_t0) {
-                    t18_hle_q = 16;
-                }
-                {   static int rm = -1, rk = -1; if (!gns) rm = rk = -1;
-                    extern uint32_t t18_fp_q; const int kq = cpu_k | (t18_hle_q != 16 ? 0x80 : 0) | (fpq_idx(t18_fp_q) << 5);   /* (0x80: fill at FAST_FILL_Q; bits 5-6: t18_fp_q) */
-                    if (s_t18rec && s_t18rec_n < T18REC_MAX && (gmask != rm || kq != rk)) {
-                        rm = gmask; rk = kq; s_t18rec[s_t18rec_n].us = gns / 1000u; s_t18rec[s_t18rec_n].mask = (uint8_t)rm; s_t18rec[s_t18rec_n].k = (uint8_t)rk; s_t18rec_n++; } }
-                t18g_run_us(us, gmask);
-                if (ezgrow_state() != EG_IDLE) ezgrow_step(us, gmask);   /* (EZGROW) */
-                if (t18g_home_shortcut(gns < home_end && s_fast_menus)) home_shorts++;   /* (FAST MENUS: no half-second wait back home) */
-                dg_last = esp_timer_get_time();
-                if (t18_fp_calls - sv_prev >= 4u) {          /* (the game is writing its flash) */
-                    sv_last = dg_last;
-                    if (!sv_on) { sv_on = true; sv_boosts++; extern uint32_t t18_fp_q; t18_fp_q = SAVE_FP_Q; }
-                }
-                sv_prev = t18_fp_calls;
-                if (sv_on && dg_last - sv_last > 150000) { sv_on = false; extern uint32_t t18_fp_q; t18_fp_q = 16; }
-                if (dg_last - s0_ > dg_step) dg_step = dg_last - s0_;
-                {   /* how busy the board is running the game lately (1/256 of real time, over ~30 ms of steps): pet looks wait
-                     * for room (2026-12-15) */
-                    uint32_t b = (uint32_t)((dg_last - s0_) * 256 / (int64_t)us);
-                    s_t18_busy = (s_t18_busy * 15u + (b > 512u ? 512u : b)) / 16u;
-                }
-                gns += us * 1000ULL; owed -= (int64_t)us * 1000;
-                s_t18rec_gns = gns;                        /* (writes between steps are recorded at the next step's start) */
-                if (s_wg_hybrid) mix_sound_step(&t18_note,&wg_sound_ns,us*1000ULL,t18g_tone_hz());
-                else stable_sample(&t18_note, gns, t18g_tone_hz());
-                const bool lit=t18g_screen_on(), wake=(lit!=s_t18_scr_on);
-                if (wake && lit) s_t18_wake_pic0 = s_t18_pic_n;
-                bool r02_publish=false, changed=false, repeat=false;
-                const uint16_t *pic = t18g_take_view(&repeat);
-                if (pic) {
-                    /* s_pic belongs to this worker. The display only reads
-                     * s_ready under its own lock, never a borrowed view. */
-                    xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
-                    const bool force = s_show_all || s_lcd_off_shown || (wake && lit);
-                    if (!repeat || force) {
-                        const size_t bytes = GRAM_W*GRAM_H*sizeof(*pic);
-                        changed = colour_publish(s_ready,pic,bytes);
-                    }
-                    s_t18_pic_n++;
-                    if (changed || force) {
-                        s_ready_new=true; s_ready_t=esp_timer_get_time(); r02_publish=true;
-                        if (changed) ready_count++;
-                        if (s_wg_hybrid) {
-                            wg_disp.ticket.token=0;
-                            if (wg_disp.key_us && t18g_wg_presented()) {
-                                wg_disp.ticket=(WgTicket){wg_disp.key_us,(uint32_t)s_ready_t,++wg_disp.number};
-                                wg_disp.key_us=0;
-                            }
-                            __atomic_store_n(&wg_disp.pending,wg_disp.ticket.token,__ATOMIC_RELEASE);
-                        }
-                    }
-                    xSemaphoreGive(s_ready_mtx);
-                }
-                if (boost_t0) {
-                    int64_t bt = dg_last - boost_t0;
-                    /* how much the game has waited lately (average over ~20 ms of steps, in 1/256): the boost ends once it
-                     * mostly waits - its page is drawn - not at the first short pause inside a redraw */
-                    uint32_t fr = (uint32_t)((t18g_idle_ticks() - idle0) * 256u / ((uint64_t)us * (T18G_HZ / 1000000u)));
-                    idle_avg = (idle_avg * 7u + (fr > 256u ? 256u : fr)) / 8u;
-                    const bool away = t18g_away() == 1;
-                    if (away) home_end = 0;
-                    /* The last frame of the previous animation often arrives
-                     * before the ROM even reads this button. Give it 180 ms of
-                     * guest time to react, retaining both 300 ms ceilings. */
-                    const bool drawn = changed && gns + 120000000ULL >= boost_end;
-                    if (drawn || gns >= boost_end || bt >= 300000 || (bt > 80000 && idle_avg > 160u) || away) {
-                        boost_t0 = 0; boost_us += bt;
-                        t18_hle_q = 16;
-                        if (cpu_k < 4) { cpu_k = 4; t18g_set_cpu_k(cpu_k); cpu_ok = 0; }
-                    }
-                }
-                if (s_wg_hybrid && r02_publish && t18g_wg_presented()) wg_release_score();
-                s_t18_scr_on=lit;
-                if ((r02_publish||wake) && s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
-                publish_cycles(s_wg_hybrid ? wg_sound_ns : gns);
-                /* A burst behind real time must not immediately replace
-                 * the page we just queued. Yield once, bounded, without
-                 * advancing RTC, throwing away ARM time or delaying BLE. */
-                if (s_wg_hybrid && r02_publish && s_present_on && !s_vlcd_direct &&
-                    !peer_flash && !t18link_on() && owed>8000000LL && s_ready_new) {
-                    if (owed>25000000LL) { wg_disp.paced++; vTaskDelay(1); }
-                    break;
-                }
-                if (esp_timer_get_time() - now > 20000) break;  /* yield at least every 20 ms */
+    (void)arg;
+    StableNote audio={0};
+    uint64_t gns=0, until=0, start_ns=0;
+    uint8_t keys=0, record=255;
+    int64_t last=esp_timer_get_time(), report=last, last_yield=last;
+    int64_t balance=0, clk_pend=0, most=0;
+    bool peer_lock=false, slept=false;
+    uint32_t ready_count=0, prior=t18g_windows(), empty=t18_audio_starved;
+    while(s_emu_running){
+        int64_t now=esp_timer_get_time();
+        const int64_t elapsed=now-last;
+        last=now;
+        t18link_service();
+        if(peer_strip_request&&!t18link_on())t18_peer_strip(false);
+        if(peer_lock!=t18link_peer_active()){
+            peer_lock=t18link_peer_active();
+            if(s_pm_peer){
+                if(peer_lock)esp_pm_lock_acquire(s_pm_peer);
+                else esp_pm_lock_release(s_pm_peer);
             }
-            st_busy += esp_timer_get_time() - now;
-            ad_busy += esp_timer_get_time() - now;
         }
-        /* CPU adapt (Paramix's T18_CPU_ADAPT): behind by more than 60 ms -> the game's CPU a step slower; 2 s with
-         * room to spare -> a step faster again. Timers, clock and sound keep real time either way; busy scenes
-         * mostly poll between pictures, so a slower CPU costs little. Full speed again while the screen is off. */
-        if (now - adapt_t >= 50000) {
-            /* behind by more than 80 ms: a step slower; the ESP under 80% busy for half a second: a step faster
-             * (2026-11-26: "owed < 10 ms" never held - the task naps a tick at a time - and the CPU stayed at 25%) */
-            int busy_pct = (int)(100 * ad_busy / (now - adapt_t));
-            adapt_t = now; ad_busy = 0;
-            int k = cpu_k, k_lo = 4;
-            if (sv_on) {   /* saving: the writes' game time follows what the ESP can do (SAVE_FP_Q) */
-                extern uint32_t t18_fp_q;
-                if (owed > 40000000LL && t18_fp_q < 16u) t18_fp_q *= 2u;
-                else if (owed < 10000000LL && busy_pct < 85 && t18_fp_q > SAVE_FP_Q) t18_fp_q /= 2u;
+        if(t18link_peer_waiting())balance=0;
+        else balance+=elapsed*(peer_lock?1:s_time_warp);
+        if(peer_lock&&balance>MIX_LINK_LAG_NS/1000LL)balance=MIX_LINK_LAG_NS/1000LL;
+        if(balance>2000000)balance=2000000;
+        if(balance>most)most=balance;
+        t18g_set_native_rate(s_colour_timing_hz);
+        t18g_set_draw_mode(s_draw_mode);
+        if(balance>0)pm_hold(s_pm_emu,true);
+        while(balance>0 && s_emu_running){
+            if(peer_lock){
+                t18link_service();
+                if(t18link_peer_waiting()){balance=0;break;}
             }
-            if (peer_lock || t18link_peer_active() || !s_t18_scr_on || k < k_lo) { k = 4; cpu_ok = 0; }   /* (also when FAST MENUS was switched off) */
-            /* (2026-12-02: faster than the toy (k < 4) only while the ESP keeps up: 15 ms behind -> a step back at once) */
-            else if (k < 4 && owed > 15000000LL) { cpu_ok = 0; k++; }
-            /* (2026-11-29: checked every 50 ms; 30 ms behind -> two steps slower at once, so a burst no longer stretches
-             * the sound first; 0.5 s with the ESP under 75% busy -> a step faster) */
-            /* (2026-11-29 v2: the 30 ms rule held the CPU at 25-66% with the ESP half idle - normal scheduling lag
-             * triggered it. Now: >100 ms behind -> a step slower; every 100 ms with the ESP under 85% busy -> a step
-             * faster: the game gets what the ESP can give) */
-            /* (2026-12-02: a step slower only when more than 150 ms behind AND still falling further behind - one burst
-             * that is already being caught up no longer drops the CPU step by step to 25%) */
-            /* (2026-12-03 v3: only when it has stayed more than 350 ms behind for a whole second - a room switch or a
-             * menu page is a burst of < 1 s that is caught up anyway, and a slowed game CPU stretches the On's sounds) */
-            else if (owed > 350000000LL && owed > owed_prev && behind_t0 && now - behind_t0 > 1000000) { cpu_ok = 0; if (k < 16) k++; }   /* (2026-12-03 v2: 70 -> 350 ms: a room switch is a
-                                                     * burst of < 1 s that is caught up anyway; a slowed game CPU stretches the On's sounds) */
-            else if (busy_pct < 85) { if (++cpu_ok >= 2 && k > k_lo) { cpu_ok = 0; k--; } }
-            else cpu_ok = 0;
-            owed_prev = owed;
-            if (owed > 350000000LL) { if (!behind_t0) behind_t0 = now; } else if (owed < 100000000LL) behind_t0 = 0;
-            if (k != cpu_k) { cpu_k = k; t18g_set_cpu_k(k); }
-            if (cpu_k < k_min) k_min = cpu_k;
-            if (cpu_k > k_max) k_max = cpu_k;
+            const uint32_t slice=balance>1000?1000:(uint32_t)balance;
+            if(balance<4000)slept=false;
+            if(!slept)mix_key_step(gns,&keys,&until);
+            if(s_t18rec && record!=keys && s_t18rec_n<T18REC_MAX){
+                record=keys;
+                s_t18rec[s_t18rec_n++]=(t18rec_t){gns/1000,keys,4};
+            }
+            int64_t start_us=esp_timer_get_time();
+            t18g_run_us(slice,keys);
+            if(ezgrow_state()!=EG_IDLE)ezgrow_step(slice,keys);
+            uint32_t busy=(uint32_t)((esp_timer_get_time()-start_us)*256/slice);
+            s_t18_busy=(s_t18_busy*15+(busy>512?512:busy))/16;
+            balance-=slice;
+            mix_sound_step(&audio,&gns,slice*1000ULL,t18g_tone_hz());
+            s_t18rec_gns=gns;publish_cycles(gns);
+            bool lit=t18g_screen_on(), wake=lit!=s_t18_scr_on, repeat=false, pushed=false;
+            if(wake&&lit)s_t18_wake_pic0=s_t18_pic_n;
+            const uint16_t *frame=t18g_take_view(&repeat);
+            if(frame){
+                xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
+                bool fresh=colour_publish(s_ready,frame,GRAM_W*GRAM_H*sizeof(*frame));
+                if(fresh || s_lcd_off_shown || wake || s_show_all){
+                    s_ready_t=esp_timer_get_time();
+                    s_ready_new=pushed=true;
+                    if(fresh)ready_count++;
+                }
+                s_t18_pic_n++;
+                xSemaphoreGive(s_ready_mtx);
+            }
+            s_t18_scr_on=lit;
+            if((pushed||wake)&&s_present_on&&!s_vlcd_direct)xSemaphoreGive(s_present_req);
+            if(esp_timer_get_time()-now>10000 || (pushed&&balance>2000))break;
         }
-        /* the game set its own clock (its first-start setup): put the board's time back half a second later */
+        now=esp_timer_get_time();
+        const int64_t owed=balance*1000;
         if (t18g_clock_was_set() && s_clock_sync) clk_pend = now + 500000;
         if (s_clk_resync) { s_clk_resync = false; clk_pend = now; }   /* CLOCK SYNC back ON */
         if (clk_pend && now >= clk_pend) { clk_pend = 0; t18_board_time(); ESP_LOGI(TAG, "The game set its own clock; put back to the board's date and time"); }
@@ -7867,94 +7606,26 @@ static void t18_emu_task(void *arg)
             /* pet picture (2026-12-14): a look every second until there is a good picture, then every 30 s (the newest one is
              * saved; growing up shows); none while the screen is off or the pet is out */
         if (s_emu_job) { s_emu_job(s_emu_job_arg); s_emu_job = NULL; s_emu_job_done = true; }
-        now = esp_timer_get_time();
-        if (now - st_t0 >= 3000000) {
-            double wall = (double)(now - st_t0) / 1e6;
-            ESP_LOGI(TAG, "realtime x%.2f | ESP busy %.0f%% | T18 screen %s | game CPU %d..%d%% (now %d%%)", (double)(gns - st_g0) / 1e9 / wall,
-                     100.0 * (double)st_busy / (double)(now - st_t0), s_t18_scr_on ? "on" : "off", 400 / k_max, 400 / k_min, 400 / cpu_k);
-            k_min = k_max = cpu_k;
-            if (s_t18_scr_on)
-                ESP_LOGI(TAG,"T18 R59 | changed frames ready %.1f/s | fills %lu",
-                    ready_count/wall,(unsigned long)(t18_hle_done-windows_start));
-            ready_count=0;
-            if (s_wg_hybrid) {
-                uint32_t seq=__atomic_load_n(&wg_disp.shown,__ATOMIC_ACQUIRE);
-                ESP_LOGI(TAG,"WG22 | staged %lu, compose %lu us, submit %lu us",
-                    (unsigned long)__atomic_load_n(&wg_disp.staged,__ATOMIC_RELAXED),
-                    (unsigned long)__atomic_load_n(&wg_disp.compose_us,__ATOMIC_RELAXED),
-                    (unsigned long)__atomic_load_n(&wg_disp.send_us,__ATOMIC_RELAXED));
-                ESP_LOGI(TAG,"WG22 | lit %u, awake %u, pictures %lu, first %lu, frames %lu, errors %lu | page %lu, key-ready %lu us, paint %lu us, total %lu us",
-                    (unsigned)s_t18_scr_on,(unsigned)!s_lcd_off_shown,(unsigned long)s_t18_pic_n,
-                    (unsigned long)__atomic_load_n(&wg_disp.first,__ATOMIC_ACQUIRE),
-                    (unsigned long)__atomic_load_n(&wg_disp.frames,__ATOMIC_RELAXED),
-                    (unsigned long)__atomic_load_n(&wg_disp.failures,__ATOMIC_RELAXED),
-                    (unsigned long)seq,(unsigned long)__atomic_load_n(&wg_disp.ready_us,__ATOMIC_RELAXED),
-                    (unsigned long)__atomic_load_n(&wg_disp.paint_us,__ATOMIC_RELAXED),
-                    (unsigned long)__atomic_load_n(&wg_disp.sent_us,__ATOMIC_RELAXED));
-            }
-            if (t18g_flash_written()) ESP_LOGI(TAG, "The game saved to its flash (%lu blocks written so far)", (unsigned long)t18g_flash_blocks());
-            {   extern uint32_t t18_tmr_w[8], t18_aud_fast, t18_aud_duty;   /* (2026-12-03 sound diagnostics) */
-                uint32_t sum = 0; for (int i = 0; i < 8; i++) sum += t18_tmr_w[i];
-                uint32_t starve = t18_audio_starved, full = t18_audio_full, waits = s_t18_note_waits;
-                if (t18_tmr_w[4] || s_tone_changes || starve != starve0 || full != full0 || waits != waits0)
-                    ESP_LOGI(TAG, "ON/Meets R22 | tones %lu | audio waits %lu ms, short blocks %lu, queue full %lu",
-                             (unsigned long)s_tone_changes, (unsigned long)((waits-waits0)*8u),
-                             (unsigned long)(starve-starve0), (unsigned long)(full-full0));
-                if (s_wg_hybrid && s_tone_changes) {
-                    ESP_LOGI(TAG, "WG R22 | windows %lu, page cues %lu, interrupted %lu",
-                             (unsigned long)(t18_hle_done-windows_start), (unsigned long)wg_cues, (unsigned long)wg_interrupted);
-                }
-                waits0=waits; starve0=starve; full0=full;
-                (void)sum; memset(t18_tmr_w, 0, sizeof t18_tmr_w); t18_aud_fast = t18_aud_duty = 0; s_tone_changes = 0; }
-            {   extern int t18_xjit_on; extern uint32_t t18_xj_blocks, t18_xj_runs, t18_xj_flushes, t18_xj_changed;
-                static uint32_t b0, r0, f0, c0;
-                uint32_t t18_xjit_hot(void);
-                {   extern uint32_t t18_spi_bytes; static uint32_t sb0;
-                    extern uint32_t t18_sx_bytes, t18_fp_calls; static uint32_t sx0, fp0;
-                    if (t18_spi_bytes != sb0 || t18_sx_bytes != sx0 || t18_fp_calls != fp0) ESP_LOGI(TAG, "  flash: %lu bytes written, %lu bytes read/copied through the native loops, %lu 2-byte writes through the native driver call", (unsigned long)(t18_spi_bytes - sb0), (unsigned long)(t18_sx_bytes - sx0), (unsigned long)(t18_fp_calls - fp0));
-                    sb0 = t18_spi_bytes; sx0 = t18_sx_bytes; fp0 = t18_fp_calls; }
-                {   extern uint32_t t18_io2_n[5], t18_dl_rounds, t18_spi_bytes; static uint32_t io0[5], dl0, sb0;
-                    ESP_LOGI(TAG, "  slow accesses from translated code: msr %lu, stores %lu, flash loads %lu, RAM edge %lu, device loads %lu | radio delay rounds %lu | flash bytes %lu",
-                             (unsigned long)(t18_io2_n[0] - io0[0]), (unsigned long)(t18_io2_n[1] - io0[1]), (unsigned long)(t18_io2_n[2] - io0[2]), (unsigned long)(t18_io2_n[3] - io0[3]), (unsigned long)(t18_io2_n[4] - io0[4]),
-                             (unsigned long)(t18_dl_rounds - dl0), (unsigned long)(t18_spi_bytes - sb0));
-                    memcpy(io0, t18_io2_n, sizeof io0); dl0 = t18_dl_rounds; sb0 = t18_spi_bytes; }
-                {   extern uint32_t t18_mm_hit, t18_mm_miss[8], t18_mm_rec, t18_memo_pc; static uint32_t h0, m0, r0_;
-                    uint32_t ms = 0; for (int q = 0; q < 8; q++) ms += t18_mm_miss[q];
-                    if (t18_memo_pc) ESP_LOGI(TAG, "  polling memo (%08lx): %lu passes replayed, %lu run, %lu recorded", (unsigned long)t18_memo_pc, (unsigned long)(t18_mm_hit - h0), (unsigned long)(ms - m0), (unsigned long)(t18_mm_rec - r0_));
-                    h0 = t18_mm_hit; m0 = ms; r0_ = t18_mm_rec; }
-                if (t18_xjit_on) ESP_LOGI(TAG, "  translator: %lu new blocks, %lu k runs, %lu cache resets (translates after %lu visits) | FAST MENUS boosts %d (avg %d ms, up to %d ms behind, %d quick returns home), save boosts %d",
-                                          (unsigned long)(t18_xj_blocks - b0), (unsigned long)((t18_xj_runs - r0) / 1000), (unsigned long)(t18_xj_flushes - f0), (unsigned long)t18_xjit_hot(),
-                                          boosts, boosts ? (int)(boost_us / 1000 / boosts) : 0, (int)(boost_lag / 1000000), home_shorts, sv_boosts);
-                boosts = 0; boost_us = 0; boost_lag = 0; home_shorts = 0; sv_boosts = 0;
-                b0 = t18_xj_blocks; r0 = t18_xj_runs; f0 = t18_xj_flushes; c0 = t18_xj_changed; }
-#ifdef T18_PROF_CC
-            {   extern uint32_t t18_pcc[8], t18_pn, t18_hle_n; static uint32_t hn0;
-                extern uint64_t t18_xj_trcyc; static uint64_t tr0;
-                ESP_LOGI(TAG, "  T18 time (M ESP cycles): instructions %.0f (%lu k interpreted, %.0f cycles each; of that: old-path fallbacks %.0f, device accesses %.0f, translating %.0f), picture fill %.0f (%lu fills), idle %.0f, events %.0f",
-                         t18_pcc[0] / 1e6, (unsigned long)(t18_pn / 1000), t18_pn ? (double)t18_pcc[0] / t18_pn : 0.0, t18_pcc[4] / 1e6, t18_pcc[5] / 1e6, (double)(t18_xj_trcyc - tr0) / 1e6, t18_pcc[1] / 1e6,
-                         (unsigned long)(t18_hle_n - hn0), t18_pcc[2] / 1e6, t18_pcc[3] / 1e6);
-                tr0 = t18_xj_trcyc;
-                memset(t18_pcc, 0, sizeof t18_pcc); t18_pn = 0; hn0 = t18_hle_n; }
-#endif
-            if ((double)(gns - st_g0) / 1e9 / wall < 0.95)
-                ESP_LOGW(TAG, "  behind: longest step %lld ms, longest gap between steps %lld ms, napping %lld ms (%d naps, longest %lld ms, %d over 3 ms), now %lld ms behind",
-                         dg_step / 1000, dg_gap / 1000, dg_nap / 1000, dg_naps, dg_napmax / 1000, dg_longnaps, owed / 1000000);
-            dg_gap = dg_step = dg_nap = dg_napmax = 0; dg_naps = dg_longnaps = 0; dg_last = 0;
-            st_t0 = now; st_g0 = gns; st_busy = 0;
+
+        if(now-report>=3000000){
+            uint32_t windows=t18g_windows();
+            ESP_LOGI(TAG,"NEST ON R60 | ARMv4T | draw %08lx | %.2fx | %lu windows | %.2f changed fps | faults %lu | audio gaps %lu | max backlog %lld us",
+                 (unsigned long)t18g_raster(),(double)(gns-start_ns)/(1000.0*(now-report)),
+                 (unsigned long)(windows-prior),ready_count*1e6/(now-report),
+                 (unsigned long)t18g_errors(),(unsigned long)(t18_audio_starved-empty),(long long)most);
+            prior=windows;ready_count=0;empty=t18_audio_starved;
+            start_ns=gns;report=now;most=0;
         }
-        /* DEEP SLEEP (2026-12-04): while the game's screen is off it costs ~1% of the ESP, but waking every millisecond kept
-         * the board out of light sleep (overnight ~6 %/h). Now it naps up to T18_NAP_MS and then catches up the game time
-         * in one burst; a key (key_isr / game loop), a job or a snapshot wakes it at once. Not while Bluetooth is on. */
-        if (!s_t18_scr_on && s_pet_asleep && owed < 2000000LL && !t18link_on() && !peer_lock && !s_emu_job && !s_snap_req && s_emu_running) {
-            int64_t n0_ = esp_timer_get_time(); last_nap = n0_;
-            pm_hold(s_pm_emu, false);
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(T18_NAP_MS));
-            int64_t nd_ = esp_timer_get_time() - n0_;
-            s_nap_n++; s_nap_ms += (uint32_t)(nd_ / 1000);
-            key_hold = true;                           /* a key from the nap waits until the game time has caught up */
+        if(!s_t18_scr_on && s_pet_asleep && balance<2000 && !t18link_on() &&
+           !peer_lock && !s_emu_job && !s_snap_req && s_emu_running){
+            last_yield=esp_timer_get_time();
+            pm_hold(s_pm_emu,false);
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(T18_NAP_MS));
+            s_nap_n++;s_nap_ms+=(esp_timer_get_time()-last_yield)/1000;
+            slept=true;
+        }else if(balance<=0||now-last_yield>=40000){
+            last_yield=now;pm_hold(s_pm_emu,false);vTaskDelay(1);
         }
-        else if (owed < 2000000LL || now - last_nap > 50000) { int64_t n0_ = esp_timer_get_time(); last_nap = now; pm_hold(s_pm_emu, false); vTaskDelay(1);
-            int64_t nd_ = esp_timer_get_time() - n0_; dg_nap += nd_; dg_naps++; if (nd_ > dg_napmax) dg_napmax = nd_; if (nd_ > 3000) dg_longnaps++; }
     }
     if(peer_lock && s_pm_peer) esp_pm_lock_release(s_pm_peer);
     t18_peer_strip(false);
@@ -7966,103 +7637,28 @@ static void t18_emu_task(void *arg)
     s_emu_task_alive = false;
     emu_task_end();
 }
-/* 2026-12-03: extra internal RAM pieces for the T18 translator's code (the owner's session runs ~113 KB of translated
- * code, the colour core's block holds ~57 KB). A reserve stays free for the sound driver and the SD card (saves). */
-#define XJX_RESERVE (20 * 1024)   /* (2026-12-03: 24 -> 20 KB; the game had 53 KB free, largest 23.5 KB, and got nothing) */
-#define XJX_KEEP_BLOCK (8 * 1024)
-static void *s_xjx[6]; static int s_xjx_n; static uint32_t s_xjx_bytes; static void *s_xjp[2];
-#define XJP_USE 0   /* 2026-12-03: PSRAM pieces made the owner's session slower (108.7 vs 93 s): off */
-#define XJP_BYTES (124 * 1024 + 64)   /* the translator's PSRAM pieces (2) */
-static uint32_t s_xjx_reserve = XJX_RESERVE;   /* (the bench lowers it to test the pieces) */
-static void t18_extra_cache(void)
-{
-    void t18_xjit_add_cache(void *, uint32_t), t18_xjit_add_cache_ext(void *, uint32_t);
-    for (int i = 0; i < 2 && XJP_USE; i++) { if (!s_xjp[i]) s_xjp[i] = heap_caps_aligned_alloc(64, XJP_BYTES, MALLOC_CAP_SPIRAM); if (s_xjp[i]) t18_xjit_add_cache_ext(s_xjp[i], XJP_BYTES); }
-    if (!s_xjx_n) {
-        s_xjx_bytes = 0;
-        while (s_xjx_n < 6) {
-            size_t fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            size_t lb = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            if (fr < s_xjx_reserve + 8192) break;
-            size_t take = lb; if (fr - take < s_xjx_reserve) take = fr - s_xjx_reserve;
-            if (take < 8192) break;
-            void *p = heap_caps_malloc(take, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            ESP_LOGI(TAG, "  translator piece: free %u, largest %u -> take %u: %s", (unsigned)fr, (unsigned)lb, (unsigned)take, p ? "ok" : "failed");
-            if (!p) break;
-            if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < XJX_KEEP_BLOCK) {
-                /* (taking the whole block left no XJX_KEEP_BLOCK piece: take less of it, the rest stays free) */
-                heap_caps_free(p);
-                if (take < XJX_KEEP_BLOCK + 512 + 8192) break;
-                take -= XJX_KEEP_BLOCK + 512;
-                p = heap_caps_malloc(take, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-                if (!p) break;
-                if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < XJX_KEEP_BLOCK) { heap_caps_free(p); break; }
-            }
-            s_xjx[s_xjx_n++] = p; s_xjx_bytes += (uint32_t)take;
-        }
-    }
-    for (int i = 0; i < s_xjx_n; i++) t18_xjit_add_cache(s_xjx[i], (uint32_t)heap_caps_get_allocated_size(s_xjx[i]));
-    ESP_LOGI(TAG, "T18 translator extra pieces: %d internal, %u bytes, PSRAM %s | internal free now %u, largest %u",
-             s_xjx_n, (unsigned)s_xjx_bytes, s_xjp[1] ? "2 x 124 KB" : s_xjp[0] ? "124 KB" : "none", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-}
-/* 2026-12-03 MyMeets (t18_ble.c): when Bluetooth does not start for lack of fast memory, the translator pauses and lends
- * its code block (the colour core's s_emu_buf); given back when Bluetooth is off. Emulator task only. */
-static bool s_bt_lent, s_bt_shrunk;
-static void t18_extra_cache_free(void);
+
+/* No executable cache. The idle Colors buffer is available to the radio. */
+static bool s_bt_lent;
 bool t18_bt_lend_memory(void)
 {
-    extern int t18_xjit_on; void t18_xjit_free(void);
-    if (!t18_xjit_on || !s_emu_buf || s_emu_lent || s_bt_lent) return false;   /* (without the translator the core's state may be in it) */
-    t18_xjit_on = 0; t18_xjit_free(); t18_extra_cache_free();
-    heap_caps_free(s_emu_buf); s_emu_buf = NULL; s_bt_lent = true;
+    if(!s_emu_buf||s_emu_lent||s_bt_lent)return false;
+    nest_cache_bind(NULL,0);
+    heap_caps_free(s_emu_buf);s_emu_buf=NULL;s_bt_lent=true;
     return true;
 }
 void t18_bt_unlend_memory(void)
 {
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void);
-    if (!s_bt_lent) return;
-    s_bt_shrunk = false;                           /* (its extra pieces come back with it below) */
-    s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    t18_peer_strip(false);   /* reserve the strip before refilling optional caches */
-    if (s_emu_buf) {
-        extern int t18_xjit_cache_ready(void);
-        s_bt_lent=false; t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
-        if (t18_xjit_cache_ready()) { t18_extra_cache(); t18_xjit_on=1; }
-        else { t18_xjit_free(); t18_xjit_on=0; }
+    if(s_bt_lent){
+        s_emu_buf=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+        s_bt_lent=!s_emu_buf;
+        if(s_emu_buf && s_emu_running && s_t18)nest_cache_bind(s_emu_buf,sizeof(Emu));
     }
-    ESP_LOGI(TAG, "MyMeets: translator memory back: %s", s_emu_buf ? "yes" : "NO (the game runs without it; TamaNest restarts after the game)");
-}
-/* (2026-12-16) before lending: the translator gives back its EXTRA pieces and keeps running in its main block (the
- * pieces had grown to take the internal RAM freed for Bluetooth). Emulator task only. t18_bt_unshrink_memory puts
- * them back after Bluetooth. */
-bool t18_bt_shrink_memory(size_t peer_need)
-{
-    if (peer_need) {
-        t18_peer_strip(true);
-        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= peer_need)
-            return false;  /* enough now, keep all translated code */
-    }
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void); extern int t18_xjit_cache_ready(void);
-    if (!t18_xjit_on || !s_emu_buf || s_emu_lent || s_bt_lent || s_bt_shrunk || !s_xjx_n) return false;
-    t18_xjit_on = 0; t18_xjit_free(); t18_extra_cache_free();
-    t18_xjit_set_cache(s_emu_buf, sizeof(Emu));
-    if (t18_xjit_cache_ready()) t18_xjit_on = 1; else t18_xjit_free();
-    s_bt_shrunk = true;
-    return true;
-}
-void t18_bt_unshrink_memory(void)
-{
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void); extern int t18_xjit_cache_ready(void);
-    if (!s_bt_shrunk) return;
     t18_peer_strip(false);
-    s_bt_shrunk = false;
-    if (!s_emu_buf || s_bt_lent) return;
-    t18_xjit_on = 0; t18_xjit_free();
-    t18_xjit_set_cache(s_emu_buf, sizeof(Emu));
-    if (t18_xjit_cache_ready()) { t18_extra_cache(); t18_xjit_on = 1; } else t18_xjit_free();
 }
-static void t18_extra_cache_free(void) { for (int i = 0; i < s_xjx_n; i++) heap_caps_free(s_xjx[i]); s_xjx_n = 0; s_xjx_bytes = 0; for (int i = 0; i < 2; i++) { heap_caps_free(s_xjp[i]); s_xjp[i] = NULL; } }
-static void game_stop(void);
+bool t18_bt_shrink_memory(size_t need){if(need)t18_peer_strip(true);return false;}
+void t18_bt_unshrink_memory(void){t18_peer_strip(false);}
+
 static void r02_t18_worker(void *arg)
 {
     ulTaskNotifyTake(pdTRUE,portMAX_DELAY); /* stack exists before extra cache */
@@ -8095,43 +7691,15 @@ static bool t18_start(const char *filename)
     static EXT_RAM_BSS_ATTR const uint8_t *blk[128];
     for (uint32_t b = 0; b < 128; b++)
         blk[b] = s_rom_ram[b] ? s_rom_ram[b] : s_rom_map[b] < s_rs_nblk ? s_rs_base + (size_t)s_rom_map[b] * RS_BLK : NULL;
-    /* 2026-12-02: the translator (game code -> ESP32 code) gets the colour core's fast internal block (unused while a T18
-     * game runs) as its code cache, the core's state goes to PSRAM. Without that block: no translator, the state there. */
-    extern int t18_xjit_on; void t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t), t18_xjit_reset(void);
-    extern int t18_xjit_cache_ready(void);
-    t18_xjit_free();
-    bool xjit=s_emu_buf && !s_emu_lent && esp_ptr_in_diram_dram(s_emu_buf);
-    if (xjit) {
-        t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
-        xjit=t18_xjit_cache_ready()!=0;
-        if (!xjit) t18_xjit_free();
-    }
     void *mem=NULL;
-    t18_xjit_on=xjit;
-    ESP_LOGI(TAG,"[R02] ON start: JIT %s | PSRAM free %u largest %u | internal free %u largest %u",
-        xjit?"permission verified":"safe interpreter fallback",
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
-        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     s_emu = NULL;
-#if defined(T18_TF_STATS) && defined(T18_PROF_CC)
-    { void t18_tfs_reset(void); t18_tfs_reset(); }   /* (measuring build) */
-#endif
     loading_step(40, 62);                          /* (finds the game's routines: ~3 s) */
     t18g_char_name_reset();                        /* (another ROM: look for its name table again) */
     if (!t18g_open(blk, mem)) {
-        t18_xjit_on = 0; t18_xjit_free();
         s_rom_in_store = false; rom_ram_free();
         show_error("OUT OF MEMORY", s_loading_name);
         return false;
     }
-    wg_score_read=t18g_wg_score;
-    wg_cues=wg_interrupted=0;
-    wg_armed=false;
-    __atomic_store_n(&wg_released,s_tone_head,__ATOMIC_RELEASE);
-    s_wg_hybrid=t18g_wonder();
-    if (s_wg_hybrid) ESP_LOGI(TAG,"WG R59 | ARM + M!X | Wonder page hooks");
     s_t18 = true;
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     {   /* (2026-12-21) which model this really is, from the pet data address (the same in all versions of each model) */
@@ -8156,7 +7724,8 @@ static bool t18_start(const char *filename)
     if (!s_t18rec_save) remove("/sdcard/snaps/t18_session.sav");
 #endif
     struct stat save_st;
-    const bool had_save=stat(sp,&save_st)==0;
+    char rollback[180];snprintf(rollback,sizeof rollback,"%s.swap",sp);
+    const bool had_save=stat(sp,&save_st)==0 || stat(rollback,&save_st)==0;
     loading_step(62, 88);                          /* (reads the save: ~3 s for an On) */
     s_game_restored = t18g_load(sp);
     if (had_save && !s_game_restored) {
@@ -8171,6 +7740,7 @@ static bool t18_start(const char *filename)
     skin_shell_prepare(filename, 1);               /* (the player's shell picture, while the loading screen is up) */
     loading_finish();
     s_emu_task_h=NULL;
+    if(s_emu_buf&&!s_emu_lent)nest_cache_bind(s_emu_buf,sizeof(Emu));
     if (!emu_task_create(r02_t18_worker,"t18_task",8192)) {
         ESP_LOGE(TAG,"[R02] T18 worker allocation failed; internal free %u largest %u",
             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
@@ -8178,7 +7748,6 @@ static bool t18_start(const char *filename)
         s_emu_task_alive=false; game_stop();
         show_error("OUT OF MEMORY",s_loading_name); return false;
     }
-    if (xjit) t18_extra_cache(); /* reserve worker first; cache uses only remaining memory */
     clock_sync_load(filename);                     /* (shell_load below loads it again: needed here already) */
     if (s_clock_sync) t18_board_time();            /* the game always starts at the real date and time */
     s_time_warp = 1;
@@ -8198,9 +7767,7 @@ static bool t18_start(const char *filename)
     memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));
     s_ready_new = false; s_ready_t = 0; s_t18_scr_on = false;
     game_display_begin();
-    ESP_LOGI(TAG, "T18 game %s%s, translator %s (+%u KB in %d extra pieces) | internal RAM free %u, largest DMA block %u | PSRAM free %u KB", filename,
-             s_game_restored ? " (from its save)" : " (fresh start)", xjit ? "on" : "OFF (no fast memory)", (unsigned)(s_xjx_bytes / 1024), s_xjx_n, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    ESP_LOGI(TAG,"NEST ON R60 | direct ARMv4T | %s",filename);
     s_btn_mask = 0;
     s_emu_running = true;
     s_emu_task_alive = true;
@@ -8214,7 +7781,8 @@ static void t18_restart(void)                      /* RESTART ROM: the toy's res
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
     t18link_stop_now();
     t18g_reset();
-    { void t18_xjit_reset(void); t18_xjit_reset(); }   /* translated code: start again */
+    kq_reset();
+    if(s_emu_buf&&!s_emu_lent)nest_cache_bind(s_emu_buf,sizeof(Emu));
     if (s_clock_sync) t18_board_time();
     tone_reset();
     publish_cycles(0);
@@ -9030,20 +8598,16 @@ static void game_stop(void)
     tc_lcd_row_hook = NULL;
     tone_reset();
     if (s_t18) {
-#if defined(T18_TF_STATS) && defined(T18_PROF_CC)
-        { void t18_tfs_print(void); t18_tfs_print(); }   /* (measuring build: where the game was interpreted) */
-#endif
         t18link_stop_now();
         t18rec_write();
         heap_caps_free(s_t18rec); s_t18rec = NULL; heap_caps_free(s_t18recb); s_t18recb = NULL;   /* (PSRAM back in one piece) */
         t18g_close();
-        { extern int t18_xjit_on; void t18_xjit_release(void), t18_memo_release(void); t18_xjit_on = 0; t18_xjit_release(); t18_extra_cache_free(); t18_memo_release(); }   /* s_emu_buf is the colour core's again */
         t18ble_release();
         ESP_LOGI(TAG, "Meets/On ended: internal RAM free %u, largest %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
         ESP_LOGI(TAG, "Meets/On ended: PSRAM free %u KB, largest block %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
-        s_t18 = false; s_t18_scr_on = false; s_wg_hybrid=false;
+        s_t18 = false; s_t18_scr_on = false;
         if (s_rom_in_store) { s_rom_in_store = false; rom_ram_free(); }
         if (s_bt_lent) {                           /* (MyMeets: the colour core's block was not given back during the game) */
             s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -9344,9 +8908,6 @@ static void fast_menus_toggle(void)
         }
         return;
     }
-    s_fast_menus = !s_fast_menus;
-    nvs_handle_t nvs;
-    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_i32(nvs, "fastmenu", s_fast_menus); nvs_commit(nvs); nvs_close(nvs); }
 }
 
 static void save_flag(const char *key, int v);
@@ -10763,7 +10324,6 @@ static void brightness_load_apply(void)
 #endif
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
         if (nvs_get_i32(nvs, "fastmix", &v) == ESP_OK) mix_fast = v != 0;
-        if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
         if (nvs_get_i32(nvs, "clsoffs", &v) == ESP_OK && v >= 0 && v <= 300) s_cls_off_s = (int)v;
         else if (nvs_get_i32(nvs, "clsoff", &v) == ESP_OK && (v == 0 || v == 1 || v == 2 || v == 5)) s_cls_off_s = (int)v * 60;
         if (nvs_get_i32(nvs, "bumpfree", &v) == ESP_OK) s_bump_free = v != 0;
@@ -14944,7 +14504,7 @@ static void border_menu(void)
     }
 }
 
-/* Quick menu > GAME: how the game runs and sounds (AUDIO, GAME SPEED, CLOCK SYNC, FAST MENUS (Meets/On) or SCREEN OFF
+/* Quick menu > GAME: how the game runs and sounds (AUDIO, GAME SPEED, CLOCK SYNC, FAST MENUS (M!X) or SCREEN OFF
  * (classic toys), BUMP LIMIT (Friends)). */
 static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
 {
@@ -14958,7 +14518,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
             if (!s_cls_off_s) snprintf(v, sizeof v, "NEVER");
             else if (s_cls_off_s % 60) snprintf(v, sizeof v, "%d S", s_cls_off_s); else snprintf(v, sizeof v, "%d MIN", s_cls_off_s / 60);
             list_item(fm, sizeof fm, IC_LATER " SCREEN OFF", v);
-        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", (s_mix_audio?mix_fast:s_fast_menus) ? "ON" : "OFF");
+        } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", mix_fast ? "ON" : "OFF");
         list_item(bl, sizeof bl, IC_HEART " BUMP LIMIT", s_bump_free ? "OFF" : "ON");
         list_item(ck, sizeof ck, IC_CLOCK " CLOCK SYNC", s_clock_sync ? "ON" : "OFF");
         enum { G_AUDIO, G_SPEED, G_FAST, G_BUMP, G_CLOCK };
@@ -14966,9 +14526,9 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         if (!s_tgz_ui) { items[n] = gs; ids[n++] = G_SPEED; }             /* (2026-12-21: BUMP moved to the quick menu's actions) */
         items[n] = ck; ids[n++] = G_CLOCK;
         items[n] = au; ids[n++] = G_AUDIO;
-        if (!s_tgz_ui && (s_t18 || s_cls || s_mix_audio)) { items[n] = fm; ids[n++] = G_FAST; }   /* (FAST MENUS: Meets/On, M!X; SCREEN OFF: classics) */
+        if (!s_tgz_ui && !s_t18 && (s_cls || s_mix_audio)) { items[n] = fm; ids[n++] = G_FAST; }   /* (FAST MENUS: M!X; SCREEN OFF: classics) */
         if (s_cls && cls_friends_link()) { items[n] = bl; ids[n++] = G_BUMP; }
-        int r = run_list(IC_EXTRAS " GAME", items, n, sel);
+        int r = run_list(s_t18 ? IC_EXTRAS " NEST ON R60" : IC_EXTRAS " GAME", items, n, sel);
         if (r < 0) return false;
         sel = r;
         switch (ids[r]) {
@@ -16021,7 +15581,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R59 / %.12s", now);
+        snprintf(vv, sizeof vv, "R60 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -16032,7 +15592,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R59 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R60 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -16724,9 +16284,9 @@ static void datetime_menu(void)
 static void about_screen(void)
 {
     /* Keep the six pages and all upstream credits. The first two pages identify this fork. */
-    static const char title[] = IC_ABOUT " RUROUNIK R59";
+    static const char title[] = IC_ABOUT " RUROUNIK R60";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.16.2",
-                                      "FREE SOFTWARE  -  GPL-3.0", "", "R59 SOURCE IN BUILD ZIP",
+                                      "FREE SOFTWARE  -  GPL-3.0", "", "R60 SOURCE IN BUILD ZIP",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/RELEASE-R41", "QR FOR R41 BASE" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
@@ -16756,7 +16316,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 10, "SCAN FOR R41 BASE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R59 SOURCE IN YOUR ZIP", 2);
+            vlcd_text_small_center(y0 + w + 18, "R60 SOURCE IN YOUR ZIP", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -17062,7 +16622,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R59", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R60", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }
@@ -17430,366 +16990,6 @@ static void run_bench(void)
 }
 #endif
 
-#if TL_T18BENCH
-#ifndef T18_BENCH_DUMPSAV
-#define T18_BENCH_DUMPSAV 0
-#endif
-#ifndef T18_BENCH_MENU
-#define T18_BENCH_MENU 0   /* 1: the menu scene instead of the random-press replay */
-#endif
-#include "t18_bench.h"
-#include "xtensa_perfmon_access.h"
-#include "xtensa/xt_perf_consts.h"
-#ifndef T18_BENCH_SESSION
-#define T18_BENCH_SESSION 1   /* 1: replay SD:/snaps/t18_session.* (the owner's recorded session) when it is there */
-#endif
-static uint32_t sess_hash(void) { uint32_t h = 2166136261u; extern uint8_t *t18_sram; for (uint32_t i = 0; i < 0x20000u; i++) h = (h ^ t18_sram[i]) * 16777619u; return h; }
-/* 2026-12-03: replay the owner's recorded session (see t18rec_write): pass 1 translator off to 60 s (fingerprint),
- * pass 2 translator on to the end: ESP time per second of game and how far behind a device would fall (the emulator
- * gets ~85% of the ESP there; the rest is the screen, sound, menus) */
-static bool t18_session_bench(void)
-{
-    FILE *f = fopen("/sdcard/snaps/t18_session.txt", "r");
-    if (!f) return false;
-    char rom[96] = ""; int hs = 0, ne = 0;
-    if (fscanf(f, "rom %95s save %d events %d", rom, &hs, &ne) != 3 || ne <= 0) { fclose(f); return false; }
-    t18rec_t *ev = heap_caps_malloc((size_t)ne * sizeof *ev, MALLOC_CAP_SPIRAM);
-    int n = 0; unsigned long long us; unsigned m, k;
-    /* MyMeets events (mask 255 = connect k, 254 = a message: k bytes, index into bm) */
-    static t18recb_t *bm; static int bmn; if (!bm) bm = heap_caps_malloc(T18RECB_MAX * sizeof(t18recb_t), MALLOC_CAP_SPIRAM); bmn = 0;
-    while (ev && n < ne && fscanf(f, "%llu %u %u", &us, &m, &k) == 3) {
-        if (m >= 252 && m <= 254) { char hx[130] = ""; if (fscanf(f, "%129s", hx) != 1 || !bm || bmn >= T18RECB_MAX || k > 62) continue;
-                        t18recb_t *r = &bm[bmn]; r->n = (uint8_t)k; for (unsigned q = 0; q < k; q++) { unsigned v = 0; sscanf(hx + 2 * q, "%2x", &v); r->d[q] = (uint8_t)v; }
-                        k = (unsigned)bmn++; }
-        ev[n].us = us; ev[n].mask = (uint8_t)m; ev[n].k = (uint8_t)k; n++; }
-    fclose(f);
-    if (bmn) ESP_LOGI(TAG, "T18SESS: %d MyMeets messages in the session", bmn);
-    if (!n) { free(ev); return false; }
-    char rp[160]; rom_path(rp, sizeof rp, rom);
-    struct stat st0;
-    if (stat(rp, &st0) != 0 || !rom_store_load(rp, rom, (size_t)st0.st_size)) { ESP_LOGE(TAG, "T18SESS: no %s", rp); free(ev); return true; }
-    static const uint8_t *blk[128];
-    for (uint32_t b = 0; b < 128; b++)
-        blk[b] = s_rom_ram[b] ? s_rom_ram[b] : s_rom_map[b] < s_rs_nblk ? s_rs_base + (size_t)s_rom_map[b] * RS_BLK : NULL;
-    s_xjx_reserve = 6 * 1024;   /* (bench: test the extra pieces; nothing else needs the memory here) */
-    uint64_t end_us = (ev[n - 1].us + 3000000u) / 1000000u * 1000000u + 1000000u, fpt = end_us < 60000000u ? end_us : 60000000u;
-    ESP_LOGI(TAG, "T18SESS %s, %s, %d changes, %llu s of game", rom, hs ? "from the recorded save" : "from power-on", n, (unsigned long long)(end_us / 1000000u));
-    uint16_t *pic = heap_caps_malloc(128 * 128 * 2, MALLOC_CAP_SPIRAM);
-    uint32_t fp[4] = { 0, 0, 0, 0 };   /* (fp[2]: without the memo - idle timing differs, not compared) */
-    static const uint32_t HOTS[4] = { 64, 64, 256, 1024 };
-    for (int pass = 0; pass < 2; pass++) {
-        void t18_xjit_set_hot(uint32_t); t18_xjit_set_hot(64);
-        { extern int t18_memo_off; t18_memo_off = pass == 2; }   /* (pass 3: translator on, polling memo off) */
-        extern int t18_xjit_on; void t18_xjit_reset(void), t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t);
-        extern uint32_t t18_xj_blocks, t18_xj_flushes;
-        t18_xjit_free(); t18_xjit_set_cache(s_emu_buf, sizeof(Emu)); t18_extra_cache();
-        t18_xjit_on = pass > 0; t18_xjit_reset();
-        if (!t18g_open(blk, NULL)) { ESP_LOGE(TAG, "T18SESS: open failed"); break; }
-        if (hs && !t18g_load("/sdcard/snaps/t18_session.sav")) ESP_LOGE(TAG, "T18SESS: save NOT loaded");
-        t18g_set_cpu_k(4); t18g_set_draw_mode(s_draw_mode);
-#ifdef T18_TF_STATS
-        { void t18_tfs_reset(void); t18_tfs_reset(); }
-#endif
-        uint64_t stop = pass == 0 ? fpt : end_us;   /* (pass 3 = pass 2 without the memo) */
-        int ei = 0; double lag = 0, lagmax_all = 0; int behind_s = 0; uint64_t tot = 0;
-        uint32_t b0 = t18_xj_blocks, f0 = t18_xj_flushes;
-#ifdef T18_PROF_CC
-        extern uint32_t t18_pcc[8], t18_pn; uint64_t pc_tot[8] = { 0 }, pn_tot = 0; memset(t18_pcc, 0, sizeof t18_pcc); t18_pn = 0;
-        extern uint32_t t18_xj_runs; uint32_t xr0 = t18_xj_runs; uint64_t idle0 = t18g_idle_ticks(), cyc0 = t18g_cycles();
-#endif
-        for (uint64_t t = 0; t < stop; t += 1000000u) {
-            uint32_t used = 0; double lagmax = 0; int kmin = 16, kmax = 0, mask_seen = 0;
-            for (uint64_t u = t; u < t + 1000000u && u < stop; u += 2000u) {
-                static int mask = 0, kk = 4;
-                if (u == 0) { mask = 0; kk = 4; extern uint32_t t18_hle_q, t18_fp_q; t18_hle_q = 16; t18_fp_q = 16; }
-                static int bq[64], bqh, bqt; if (u == 0) bqh = bqt = 0;
-                while (ei < n && ev[ei].us <= u) {
-                    if (ev[ei].mask == 255) t18g_ble_connect(ev[ei].k);
-                    else if (ev[ei].mask == 254) { if (bqh - bqt < 64) bq[bqh++ % 64] = ev[ei].k; }
-                    else if (ev[ei].mask == 253) { const t18recb_t *r = &bm[ev[ei].k]; extern uint8_t *t18_sram;
-                        uint32_t a = (uint32_t)r->d[0] | r->d[1] << 8 | r->d[2] << 16 | (uint32_t)r->d[3] << 24;
-                        for (int q = 4; q < r->n; q++) if (a + q - 4 - 0xF8000000u < 0x20000u) t18_sram[a + q - 4 - 0xF8000000u] = r->d[q]; }
-                    else if (ev[ei].mask == 252) { const t18recb_t *r = &bm[ev[ei].k];
-                        t18g_set_time(r->d[0] | r->d[1] << 8, r->d[2], r->d[3], r->d[4], r->d[5], r->d[6]); }
-                    else { mask = ev[ei].mask; if (ev[ei].k != kk) { kk = ev[ei].k; t18g_set_cpu_k(kk & 0x1F); extern uint32_t t18_hle_q, t18_fp_q; t18_hle_q = kk & 0x80 ? FAST_FILL_Q : 16; t18_fp_q = fpq_of((kk >> 5) & 3); } }
-                    ei++; }
-                while (bqt != bqh) { const t18recb_t *r = &bm[bq[bqt % 64]]; if (!t18g_ble_from_phone(r->d, r->n)) break; bqt++; }
-                if (kk < kmin) kmin = kk;
-                if (kk > kmax) kmax = kk;
-                mask_seen |= mask;
-                uint32_t a0 = esp_cpu_get_cycle_count();
-                t18g_run_us(2000, mask);
-                if (pic) t18g_take_picture(pic);
-                uint32_t c = esp_cpu_get_cycle_count() - a0; used += c;
-                if (pass == 0) { static uint32_t lhz, lt; uint32_t hz = t18g_tone_hz(); if (u == 0) { lhz = 0; lt = 0; }
-                    if (hz != lhz) { printf("T18NOTE %7.1f ms %5lu Hz (previous lasted %.1f ms)\n", (u + 2000) / 1000.0, (unsigned long)hz, (u + 2000 - lt) / 1000.0); lhz = hz; lt = (uint32_t)(u + 2000); } }
-                lag += c / 240.0 / 0.85 - 2000.0; if (lag < 0) lag = 0;
-                if (lag > lagmax) lagmax = lag;
-                if (((u / 2000u) & 31u) == 0) vTaskDelay(1);
-            }
-            tot += used;
-#ifdef T18_PROF_CC
-            for (int q = 0; q < 8; q++) pc_tot[q] += t18_pcc[q];
-            pn_tot += t18_pn; memset(t18_pcc, 0, sizeof t18_pcc); t18_pn = 0;
-#endif
-            if (lagmax > lagmax_all) lagmax_all = lagmax;
-            if (lagmax > 100000) behind_s++;
-            {   extern uint32_t t18_io2_n[5], t18_mc_bytes, t18_sx_bytes, t18_spi_bytes; static uint32_t io0, mc0, sx0, sp0;
-                uint32_t io = t18_io2_n[0] + t18_io2_n[1] + t18_io2_n[2] + t18_io2_n[3] + t18_io2_n[4];
-            if (pass == 1) ESP_LOGI(TAG, "T18SESS %4llu s: ESP %4lu ms | behind up to %4.0f ms | keys %c%c%c | game CPU %d..%d%% | new blocks %4lu, resets %lu | slow accesses %lu k, copy %lu k, sx %lu k, spi %lu k",
-                                    (unsigned long long)(t / 1000000u), (unsigned long)(used / 240000u), lagmax / 1000.0,
-                                    (mask_seen & 1) ? 'A' : '-', (mask_seen & 2) ? 'B' : '-', (mask_seen & 4) ? 'C' : '-', 400 / kmax, 400 / kmin,
-                                    (unsigned long)(t18_xj_blocks - b0), (unsigned long)(t18_xj_flushes - f0),
-                                    (unsigned long)((io - io0) / 1000u), (unsigned long)((t18_mc_bytes - mc0) / 1000u), (unsigned long)((t18_sx_bytes - sx0) / 1000u), (unsigned long)((t18_spi_bytes - sp0) / 1000u));
-                io0 = io; mc0 = t18_mc_bytes; sx0 = t18_sx_bytes; sp0 = t18_spi_bytes; }
-#ifdef T18_PROF_CC
-            if (pass == 1) { extern uint64_t t18_xj_excyc, t18_xj_getcyc; static uint64_t ex0, ge0, q0[8];
-#define QD(k) ((unsigned long)((pc_tot[k] - q0[k]) / 240000u))
-                ESP_LOGI(TAG, "T18SESS        split (ms): run loop %lu, in translated code %lu, lookups %lu, device %lu, interp slow %lu, idle %lu, events %lu",
-                         QD(0), (unsigned long)((t18_xj_excyc - ex0) / 240000u), (unsigned long)((t18_xj_getcyc - ge0) / 240000u), QD(5), QD(4), QD(2), QD(3));
-#undef QD
-                {   extern uint32_t t18_runs[4], t18_xj_runs, t18_xj_why[8]; static uint32_t r0[4], xr0_, w0[8];
-                    ESP_LOGI(TAG, "T18SESS        counts (k): thumb_run %lu, arm_run %lu, fast-loop %lu, block runs %lu | exits why %lu %lu %lu %lu %lu %lu %lu %lu",
-                             (unsigned long)((t18_runs[0] - r0[0]) / 1000u), (unsigned long)((t18_runs[1] - r0[1]) / 1000u), (unsigned long)((t18_runs[2] - r0[2]) / 1000u), (unsigned long)((t18_xj_runs - xr0_) / 1000u),
-                             (unsigned long)((t18_xj_why[0] - w0[0]) / 1000u), (unsigned long)((t18_xj_why[1] - w0[1]) / 1000u), (unsigned long)((t18_xj_why[2] - w0[2]) / 1000u), (unsigned long)((t18_xj_why[3] - w0[3]) / 1000u),
-                             (unsigned long)((t18_xj_why[4] - w0[4]) / 1000u), (unsigned long)((t18_xj_why[5] - w0[5]) / 1000u), (unsigned long)((t18_xj_why[6] - w0[6]) / 1000u), (unsigned long)((t18_xj_why[7] - w0[7]) / 1000u));
-                    memcpy(r0, t18_runs, sizeof r0); xr0_ = t18_xj_runs; memcpy(w0, t18_xj_why, sizeof w0); }
-#ifdef T18_TF_STATS
-                {   extern unsigned long long tfs_afast, tfs_aslow, tfs_fast, tfs_enter; extern uint32_t t18_xj_aslot[8]; static unsigned long long a0, s0, f0, e0; static uint32_t sl0[8];
-                    ESP_LOGI(TAG, "T18SESS        interpreted (k): arm %llu + slow %llu, thumb %llu | ARM exits by slot %lu %lu %lu %lu %lu %lu",
-                             (tfs_afast - a0) / 1000u, (tfs_aslow - s0) / 1000u, (tfs_fast - f0) / 1000u,
-                             (unsigned long)(t18_xj_aslot[0] - sl0[0]), (unsigned long)(t18_xj_aslot[1] - sl0[1]), (unsigned long)(t18_xj_aslot[2] - sl0[2]), (unsigned long)(t18_xj_aslot[3] - sl0[3]), (unsigned long)(t18_xj_aslot[4] - sl0[4]), (unsigned long)(t18_xj_aslot[5] - sl0[5]));
-                    a0 = tfs_afast; s0 = tfs_aslow; f0 = tfs_fast; e0 = tfs_enter; memcpy(sl0, t18_xj_aslot, sizeof sl0); }
-                {   extern uint64_t t18_natcyc[4]; static uint64_t n0[4];
-                    ESP_LOGI(TAG, "T18SESS        native loops (ms): copy %lu, send+receive %lu, write %lu", (unsigned long)((t18_natcyc[0] - n0[0]) / 240000u), (unsigned long)((t18_natcyc[1] - n0[1]) / 240000u), (unsigned long)((t18_natcyc[2] - n0[2]) / 240000u));
-                    memcpy(n0, t18_natcyc, sizeof n0); }
-#endif
-                ex0 = t18_xj_excyc; ge0 = t18_xj_getcyc; memcpy(q0, pc_tot, sizeof q0); }
-#endif
-            b0 = t18_xj_blocks; f0 = t18_xj_flushes;
-            if (t + 1000000u == fpt) { fp[pass] = sess_hash(); ESP_LOGI(TAG, "T18SESS pass %d FINGER at %llu s: sram %08lx cyc %llu", pass + 1, (unsigned long long)((t + 1000000u) / 1000000u), (unsigned long)fp[pass], (unsigned long long)t18g_cycles()); }
-        }
-        {   extern uint32_t t18_mm_hit, t18_mm_miss[8], t18_mm_rec, t18_mm_recfail[8], t18_memo_pc;
-            ESP_LOGI(TAG, "T18SESS pass %d polling memo at %08lx: hits %lu, recorded %lu | misses: none %lu, regs %lu, budget %lu, reads %lu, other %lu | record failed %lu",
-                     pass + 1, (unsigned long)t18_memo_pc, (unsigned long)t18_mm_hit, (unsigned long)t18_mm_rec, (unsigned long)t18_mm_miss[0], (unsigned long)t18_mm_miss[3], (unsigned long)t18_mm_miss[4], (unsigned long)t18_mm_miss[7],
-                     (unsigned long)(t18_mm_miss[1] + t18_mm_miss[2] + t18_mm_miss[5] + t18_mm_miss[6]), (unsigned long)(t18_mm_recfail[0] + t18_mm_recfail[1] + t18_mm_recfail[2] + t18_mm_recfail[3] + t18_mm_recfail[4] + t18_mm_recfail[5] + t18_mm_recfail[6]));
-            t18_mm_hit = t18_mm_rec = 0; memset(t18_mm_miss, 0, sizeof t18_mm_miss); memset(t18_mm_recfail, 0, sizeof t18_mm_recfail); }
-        ESP_LOGI(TAG, "T18SESS pass %d (translator %s): %.1f s of ESP for %llu s of game | seconds more than 100 ms behind: %d, most behind %.0f ms",
-                 pass + 1, pass ? (pass == 1 ? "on, translate after 64 visits" : pass == 2 ? "on, after 256" : "on, after 1024") : "off", tot / 240e6, (unsigned long long)(stop / 1000000u), behind_s, lagmax_all / 1000.0);
-#ifdef T18_PROF_CC
-        ESP_LOGI(TAG, "T18SESS pass %d time split (s of ESP): all %.1f | interpreter instructions %.1f (%llu M instrs, incl. slow paths %.1f, device %.1f) | picture fill %.1f | idle skipping %.1f | events %.1f | the rest (translated code, translating, glue) %.1f | translated block runs %lu k | game CPU idle %.0f%%",
-                 pass + 1, tot / 240e6, pc_tot[0] / 240e6, (unsigned long long)(pn_tot / 1000000u), pc_tot[4] / 240e6, pc_tot[5] / 240e6, pc_tot[1] / 240e6, pc_tot[2] / 240e6, pc_tot[3] / 240e6,
-                 (tot - pc_tot[0] - pc_tot[1] - pc_tot[2] - pc_tot[3]) / 240e6, (unsigned long)((t18_xj_runs - xr0) / 1000u),
-                 100.0 * (double)(t18g_idle_ticks() - idle0) / (double)(t18g_cycles() - cyc0 + 1));
-#endif
-#ifdef T18_PROF_CC
-        {   extern uint32_t t18_runs[4]; extern uint64_t t18_armcyc;
-            ESP_LOGI(TAG, "T18SESS pass %d runs: thumb_run %lu, arm_run %lu (%.1f s of ESP), fast-loop entries %lu", pass + 1, (unsigned long)t18_runs[0], (unsigned long)t18_runs[1], t18_armcyc / 240e6, (unsigned long)t18_runs[2]);
-            memset(t18_runs, 0, sizeof t18_runs); t18_armcyc = 0; }
-#endif
-#ifdef T18_TF_STATS
-        if (pass >= 1) { void t18_tfs_print(void); t18_tfs_print(); }
-#endif
-        if (pass >= 1) { void t18_xjit_stats(void); t18_xjit_stats(); }
-        t18g_close();
-    }
-    ESP_LOGI(TAG, "T18SESS fingerprints %s", fp[0] == fp[1] ? "IDENTICAL" : "DIFFERENT");
-    free(pic); free(ev);
-    s_rom_in_store = false; rom_ram_free();
-    return true;
-}
-/* 2026-11-26: speed test of the T18 core (Tamagotchi Meets / On) on the first .bin in SD:/t18/ */
-static void run_t18_bench(void)
-{
-#if T18_BENCH_DUMPSAV
-    {   /* 2026-12-03: one-off: the owner's current save to the Mac (base64 lines "SAVB64 ...") */
-        static const char B[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        static const char *const DUMPF[2] = { "/sdcard/snaps/t18_session.sav", "/sdcard/snaps/t18_session.txt" };
-        for (int df = 0; df < 2; df++) {
-        FILE *f = fopen(DUMPF[df], "rb");
-        if (f) {
-            uint8_t in[57]; char out[80]; size_t n; uint32_t tot = 0;
-            printf("SAVBEGIN\n");
-            while ((n = fread(in, 1, sizeof in, f)) > 0) {
-                int o = 0;
-                for (size_t i = 0; i < n; i += 3) {
-                    uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < n ? (uint32_t)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
-                    out[o++] = B[v >> 18]; out[o++] = B[(v >> 12) & 63]; out[o++] = i + 1 < n ? B[(v >> 6) & 63] : '='; out[o++] = i + 2 < n ? B[v & 63] : '=';
-                }
-                out[o] = 0; printf("SAVB64 %s\n", out); tot += n;
-                if ((tot & 4095) < 57) vTaskDelay(1);
-            }
-            fclose(f); printf("SAVEND %lu\n", (unsigned long)tot);
-        }
-        }
-    }
-#endif
-    /* (t18_jit_probe: the 2026-11-29 feasibility test, no longer run) */
-    {   /* 2026-11-29: translator self-test (needs the guest RAM) */
-        extern uint8_t *t18_sram; int t18_xjit_selftest(int, int);
-        t18_sram = heap_caps_calloc(1, 0x20000, MALLOC_CAP_SPIRAM);
-        void t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t);
-        t18_xjit_free(); t18_xjit_set_cache(s_emu_buf, sizeof(Emu));
-        int64_t t0 = esp_timer_get_time();
-        int bad1 = t18_sram ? t18_xjit_selftest(0, 0) : -9;
-        int bad2 = t18_sram ? t18_xjit_selftest(0, 1) : -9;
-        int t18_xjit_selftest_arm(int, int);
-        int bad3 = t18_sram ? t18_xjit_selftest_arm(0, 0) : -9;
-        int bad4 = t18_sram ? t18_xjit_selftest_arm(0, 1) : -9;
-        ESP_LOGI(TAG, "XJTEST done: single %d wrong, sequences %d wrong, ARM single %d wrong, ARM sequences %d wrong (%lld ms)", bad1, bad2, bad3, bad4, (esp_timer_get_time() - t0) / 1000);
-        t18_xjit_free();
-        free(t18_sram); t18_sram = NULL;
-    }
-#if T18_BENCH_SESSION
-    if (t18_session_bench()) return;
-#endif
-    {   /* 2026-11-29: the owner's scene from the SD card (roms/on_magic_en.bin + saves/on_magic_en.sav), 20 s of
-         * guest time with a press every 700 ms, game CPU at full speed: ESP time split per 5 s */
-        const char *rn = "on_magic_en.bin"; char rp[160]; rom_path(rp, sizeof rp, rn);   /* (on_fairy_en.bin also checked identical, 2026-12-03) */
-        struct stat st0;
-        if (stat(rp, &st0) != 0 || !rom_store_load(rp, rn, (size_t)st0.st_size)) { ESP_LOGE(TAG, "T18SCENE: no %s", rp); return; }
-        static const uint8_t *blk[128];
-        for (uint32_t b = 0; b < 128; b++)
-            blk[b] = s_rom_ram[b] ? s_rom_ram[b] : s_rom_map[b] < s_rs_nblk ? s_rs_base + (size_t)s_rom_map[b] * RS_BLK : NULL;
-        for (int pass = 0; pass < 4; pass++) {   /* 1 off / 2 on: the save; 3 off / 4 on: power-on, first start (heavy flash writing) */
-        static uint8_t *copy[128];
-        (void)copy;
-        {   extern int t18_xjit_on; void t18_xjit_reset(void);
-            t18_xjit_on = pass & 1; t18_xjit_reset();
-            ESP_LOGI(TAG, "T18SCENE pass %d: translator %s, %s", pass + 1, (pass & 1) ? "ON" : "off", pass < 2 ? "the save" : "power-on"); }
-        {   /* the core's state in PSRAM, the colour core's 65 KB internal block as the translator's code cache (a PSRAM code
-             * cache was tried 2026-12-02: runs, but ~4x slower - instruction cache misses) */
-            void t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t);
-            t18_xjit_free(); t18_xjit_set_cache(s_emu_buf, sizeof(Emu)); }
-        if (!t18g_open(blk, NULL)) { ESP_LOGE(TAG, "T18SCENE: open failed"); return; }
-        char sp[160]; save_path(sp, sizeof sp, rn, ".sav");
-        bool ok = pass < 2 && t18g_load(sp);
-        ESP_LOGI(TAG, "T18SCENE save %s: %s", sp, ok ? "loaded" : "NOT loaded");
-        t18g_set_cpu_k(4); t18g_set_draw_mode(2);   /* (4 = full speed; 7 and 1 (4x) also checked identical, 2026-12-02) */
-        uint16_t *pic = heap_caps_malloc(128 * 128 * 2, MALLOC_CAP_SPIRAM);
-#if defined(T18_PROF_CC) && T18_BENCH_MENU
-        {   /* 2026-12-03: menu scene: A opens the name bubble and the menu, then A every 600 ms; ESP time per 250 ms of game */
-            extern uint32_t t18_pcc[8], t18_pn;
-            int presses[16] = { 0 }, np = 0;
-            for (int t = 2000; t <= 10500; t += 1500) presses[np++] = t;   /* 2026-12-03: C every 1.5 s (inside / outside / clock) */
-            uint64_t tot = 0, totg = 0;
-            for (int slice = 0; slice < 44; slice++) {
-                memset(t18_pcc, 0, sizeof t18_pcc); t18_pn = 0;
-                uint32_t a0 = esp_cpu_get_cycle_count();
-                for (int ms = slice * 250; ms < (slice + 1) * 250; ms += 2) {
-                    int b = 0;
-                    for (int i = 0; i < np; i++) if (ms >= presses[i] && ms < presses[i] + 80) b = 4;
-                    t18g_run_us(2000, b);
-                    if (pic) t18g_take_picture(pic);
-                }
-                uint32_t used = esp_cpu_get_cycle_count() - a0;
-                if (slice >= 4) { tot += used; totg += 250; }
-                if (slice >= 4) ESP_LOGI(TAG, "T18MENU pass %d %5d ms: ESP %3lu ms for 250 | instrs %4lu k (%3.0f cyc) fill %3.0f idle %3.0f events %3.0f fallbacks %3.0f device %3.0f (M)",
-                         pass + 1, slice * 250, (unsigned long)(used / 240000u), (unsigned long)(t18_pn / 1000), t18_pn ? (double)t18_pcc[0] / t18_pn : 0.0,
-                         t18_pcc[1] / 1e6, t18_pcc[2] / 1e6, t18_pcc[3] / 1e6, t18_pcc[4] / 1e6, t18_pcc[5] / 1e6);
-                vTaskDelay(1);
-            }
-            ESP_LOGI(TAG, "T18MENU pass %d: menu scrolling (4..11 s) took %.2f s of ESP for %.2f s of game (realtime x%.2f)", pass + 1, tot / 240e6, totg / 1000.0, (totg / 1000.0) / (tot / 240e6));
-        }
-        for (int part = 0; part < 0; part++) {
-#else
-        for (int part = 0; part < 4; part++) {
-#endif
-#ifdef T18_PROF_CC
-            extern uint32_t t18_pcc[8], t18_pn; memset(t18_pcc, 0, sizeof t18_pcc); t18_pn = 0;
-#endif
-            uint32_t c0 = esp_cpu_get_cycle_count(); uint64_t busy = 0; int pics = 0;
-            static uint32_t rnd, nextp, rel, kk; static int bm;
-            if (part == 0) { rnd = 12345; nextp = 1500; rel = 0; bm = 0; kk = 4; }
-            for (int ms = part * 15000; ms < (part + 1) * 15000; ms += 2) {
-                /* 2026-12-02: random A/B/C presses (40..400 ms, every 0.25..2.5 s) and the game CPU switching between
-                 * k 1..8 every 100 ms, like FAST MENUS and the CPU adapt do */
-                if ((uint32_t)ms >= nextp) { rnd = rnd * 1103515245u + 12345u; static const int K[6] = { 1, 1, 1, 2, 2, 4 };
-                    bm = K[(rnd >> 16) % 6]; rel = ms + 40 + (rnd >> 8) % 360; nextp = ms + 250 + (rnd >> 4) % 2250; }
-                if (bm && (uint32_t)ms >= rel) bm = 0;
-                if (ms % 100 == 0) { rnd = rnd * 1103515245u + 12345u; kk = 1 + (rnd >> 16) % 8; t18g_set_cpu_k((int)kk); }
-                int b = bm;
-                uint32_t a0 = esp_cpu_get_cycle_count();
-                t18g_run_us(2000, b);
-                busy += esp_cpu_get_cycle_count() - a0;
-                if (pic && t18g_take_picture(pic)) pics++;
-                if ((ms & 63) == 0) vTaskDelay(1);
-            }
-            (void)c0;
-#ifdef T18_PROF_CC
-            ESP_LOGI(TAG, "T18SCENE pass %d part %d: 15 s of game took %.2f s of ESP (realtime x%.2f) | instrs %lu k, %.0f ESP cycles each | instructions %.0f M (fallbacks %.0f, device %.0f) fill %.0f idle %.0f events %.0f | pictures %d",
-                     pass + 1, part, busy / 240e6, 15.0 / (busy / 240e6), (unsigned long)(t18_pn / 1000), t18_pn ? (double)t18_pcc[0] / t18_pn : 0.0,
-                     t18_pcc[0] / 1e6, t18_pcc[4] / 1e6, t18_pcc[5] / 1e6, t18_pcc[1] / 1e6, t18_pcc[2] / 1e6, t18_pcc[3] / 1e6, pics);
-#else
-            ESP_LOGI(TAG, "T18SCENE pass %d part %d: 15 s of game took %.2f s of ESP (realtime x%.2f) | pictures %d", part, busy / 240e6, 15.0 / (busy / 240e6), pics);
-#endif
-        }
-        {   /* hardware counters over 4 more seconds of the scene (per game instruction) */
-            static const struct { const char *n; int sel, mask; } ev[] = {
-                { "instrs", XTPERF_CNT_INSN, XTPERF_MASK_INSN_ALL }, { "cycles", XTPERF_CNT_CYCLES, 1 },
-                { "I-stall", XTPERF_CNT_I_STALL, 0x3FF }, { "D-stall", XTPERF_CNT_D_STALL, XTPERF_MASK_D_STALL_ALL },
-                { "bubbles", XTPERF_CNT_BUBBLES, XTPERF_MASK_BUBBLES_ALL }, { "taken branches", XTPERF_CNT_INSN, XTPERF_MASK_INSN_BRANCH_TAKEN },
-                { "loads", XTPERF_CNT_D_LOAD_U1, 0xF }, { "stores", XTPERF_CNT_D_STORE_U1, 0xF } };
-            char line[400]; int ln = 0;
-            for (int i = 0; i < 8; i += 2) {
-                xtensa_perfmon_stop();
-                xtensa_perfmon_init(0, ev[i].sel, ev[i].mask, 0, -1); xtensa_perfmon_init(1, ev[i + 1].sel, ev[i + 1].mask, 0, -1);
-                xtensa_perfmon_reset(0); xtensa_perfmon_reset(1);
-#ifdef T18_PROF_CC
-                extern uint32_t t18_pn; uint32_t pn0 = t18_pn;
-#endif
-                xtensa_perfmon_start();
-                for (int ms = 0; ms < 1000; ms += 2) t18g_run_us(2000, (ms % 700) < 150 ? 1 : 0);
-                xtensa_perfmon_stop();
-                double gi = 1;
-#ifdef T18_PROF_CC
-                gi = (double)(t18_pn - pn0); if (gi < 1) gi = 1;
-#endif
-                ln += snprintf(line + ln, sizeof line - ln, "%s %.1f, %s %.1f; ", ev[i].n, xtensa_perfmon_value(0) / gi, ev[i + 1].n, xtensa_perfmon_value(1) / gi);
-                vTaskDelay(1);
-            }
-            ESP_LOGI(TAG, "T18SCENE pass %d counters per game instruction: %s", pass + 1, line);
-        }
-        if (pass & 1) { void t18_xjit_stats(void); t18_xjit_stats(); }
-        {   /* fingerprint: the same with and without the translator */
-            uint32_t h = 2166136261u; extern uint8_t *t18_sram;
-            for (uint32_t i = 0; i < 0x20000u; i++) h = (h ^ t18_sram[i]) * 16777619u;
-            extern uint32_t t18_xj_blocks, t18_xj_runs, t18_xj_flushes, t18_xj_fail, t18_xj_changed, t18_xj_links, t18_xj_stopflush;
-            { extern uint32_t t18_spi_bytes, t18_spi_pc, t18_sx_pc, t18_sx_bytes; ESP_LOGI(TAG, "T18SCENE pass %d flash byte loop at %08lx: %lu bytes natively so far, send-and-receive loop at %08lx: %lu", pass + 1, (unsigned long)t18_spi_pc, (unsigned long)t18_spi_bytes, (unsigned long)t18_sx_pc, (unsigned long)t18_sx_bytes); }
-            ESP_LOGI(TAG, "T18SCENE pass %d FINGER cyc %llu sram %08lx | translator: %lu blocks, %lu runs, %lu flushes (%lu for stops), %lu not translatable, %lu changed RAM code, %lu links",
-                     pass + 1, (unsigned long long)t18g_cycles(), (unsigned long)h, (unsigned long)t18_xj_blocks, (unsigned long)t18_xj_runs,
-                     (unsigned long)t18_xj_flushes, (unsigned long)t18_xj_stopflush, (unsigned long)t18_xj_fail, (unsigned long)t18_xj_changed, (unsigned long)t18_xj_links);
-        }
-        free(pic);
-        t18g_close();
-        }
-        s_rom_in_store = false; rom_ram_free();
-        return;
-    }
-    DIR *d = opendir("/sdcard/t18");
-    if (!d) { ESP_LOGW(TAG, "T18 bench: no folder SD:/t18"); return; }
-    struct dirent *de; char name[128] = "";
-    while ((de = readdir(d))) if (de->d_name[0] != '.' && ends_with_ci(de->d_name, ".bin")) { snprintf(name, sizeof name, "%s", de->d_name); break; }
-    closedir(d);
-    if (!name[0]) { ESP_LOGW(TAG, "T18 bench: no .bin in SD:/t18"); return; }
-    char path[192]; snprintf(path, sizeof path, "/sdcard/t18/%s", name);
-    struct stat st; if (stat(path, &st) != 0 || st.st_size != 0x800000) { ESP_LOGW(TAG, "T18 bench: %s is not 8 MB", name); return; }
-    int64_t t0 = esp_timer_get_time();
-    if (!rom_store_load(path, name, (size_t)st.st_size)) { ESP_LOGE(TAG, "T18 bench: ROM store load failed"); return; }
-    ESP_LOGI(TAG, "T18 bench: ROM ready in %lld ms (%s)", (esp_timer_get_time() - t0) / 1000, s_rom_overflow ? "from memory" : "ROM store");
-    static const uint8_t *blk[128];
-    for (uint32_t b = 0; b < 128; b++)
-        blk[b] = s_rom_ram[b] ? s_rom_ram[b] : s_rom_map[b] < s_rs_nblk ? s_rs_base + (size_t)s_rom_map[b] * RS_BLK : NULL;
-    /* the colour core's internal block is not needed during the test: room for the T18 state in internal RAM */
-    heap_caps_free(s_emu_buf); s_emu_buf = NULL;
-    ESP_LOGI(TAG, "T18 bench: internal RAM free %u, largest block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-    t18_bench_run(blk, name);
-    s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!s_emu_buf) ESP_LOGE(TAG, "T18 bench: the colour core's internal block could not be allocated again");
-    rom_ram_free();
-}
-#endif
 
 void app_main(void)
 {
@@ -17803,13 +17003,13 @@ void app_main(void)
     esp_log_level_set("Adev_Codec", ESP_LOG_WARN);
     nvs_flash_init();
 #if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
-    {   /* (2026-12-05) memory protection on; the Meets/On translator opens "code from RAM" only while it runs */
+    {   /* Nest ON does not change RAM execution permissions. */
         uint32_t f = 0; bool mon = false, lk = false;
         esp_mprot_get_pms_area(MEMPROT_PMS_AREA_IRAM0_3, &f, DEFAULT_CPU_NUM);
         esp_mprot_get_monitor_en(MEMPROT_TYPE_IRAM0_SRAM, &mon, 0);
         esp_mprot_is_conf_locked_any(&lk);
         ESP_LOGI(TAG, "Memory protection: %s, running code from RAM %s%s", mon ? "on" : "OFF", (f & MEMPROT_OP_EXEC) ? "ALLOWED" : "blocked",
-                 lk ? " (locked)" : " (unlocked: Meets/On may open it)");
+                 lk ? " (locked)" : " (unlocked)");
     }
 #endif
 #if TL_MPTEST
@@ -18083,9 +17283,6 @@ void app_main(void)
 
 #if TL_BENCH
     run_bench();
-#endif
-#if TL_T18BENCH
-    run_t18_bench();
 #endif
     s_present_req = xSemaphoreCreateBinary();
     xTaskCreatePinnedToCore(display_task, "display_task", 4096, NULL, 4, NULL, 0);

@@ -13,6 +13,8 @@ endif()
 if(TAMANEST_BOARD STREQUAL "lcd154")
     set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;bsp/sdkconfig.defaults.lcd154")
 endif()
+# Exclude a stale R58/R59 component in an incremental working tree.
+list(APPEND EXCLUDE_COMPONENTS t18_core)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 add_compile_options(-Wno-format)

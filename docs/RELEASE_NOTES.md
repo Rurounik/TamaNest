@@ -1,6 +1,50 @@
-# Rurounik R59 · Meets and ON test
+# Rurounik R60 · Nest ON
 
 This is a modified build of TamaNest 1.16.2 by WavieGotchi. [Complete source](../) · [Controls and installation](../README.md) · [R41 base](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41)
+
+## R60 · Nest ON test
+
+Use the source in an empty folder. Run `FAST_UPDATE.cmd` for AMOLED 2.16 or
+`FAST_UPDATE_LCD.cmd` for LCD 1.54. The complete ESPConnect images for the
+two boards start at 0x0. The partition layout matches R58 and R59. Keep
+a separate copy of your microSD saves before trying this experimental core.
+
+### Execution and timing
+
+- Nest ON fetches ARM and Thumb instructions from the cartridge and SRAM.
+  Its processor, timers, RTC, LCD and serial logic live in `components/nest_on`.
+  The M!X key queue and audio producer run on the host. The firmware selects
+  its PLL and decides how to respond to a press. The optional whole-game
+  speed setting defaults to X1. FAST MENUS is absent from the Nest ON menu.
+- A data cache can replay an executed Thumb span when registers and all read
+  dependencies agree. Cartridge writes invalidate the cache. Repeated polling
+  is bounded by the next event. A forward copy runs in batches only when all
+  four ARM instructions and the memory limits agree. Each batch charges the
+  CPU for every completed iteration. The interpreted path handles other code.
+- The graphics path checks the routines in the guest's RAM before composing
+  indexed layers. It models a transfer cost per row and lets the original
+  firmware finish its last pixel. The host waits for the return before
+  showing the completed RGB window. Intermediate indexed windows stay private.
+  Transfer timing is a model and still requires validation on the ESP32-S3.
+- The v1 save stores an optional cursor for a suspended draw. Older saves with
+  no cursor still load. Keep the pre-test save for returning to an older build.
+  The host still provides the existing DLC, EZTOOLS, BLE, ESP-NOW and
+  cross-edition gift bridge. No cartridge or player save is distributed.
+
+### Verification
+
+Run `bash tests/nest_on/check.sh` from the source root. Supplying a list of
+local 8 MiB ROM paths adds idle and input runs, a comparison against the
+instruction-at-a-time CPU, and mid-draw restarts. The CPU comparison keeps
+the same graphics model. The separate pixel test in `tests/nest_on/graphics.sh`
+compares the renderer with the cartridge routine for sampled windows.
+
+On hardware, start with Wonder Garden and Fantasy Meets at X1. Check the room,
+the yard and the clock with B, then open and close menus with A/B/C. Test a
+normal idle animation, screen wake, Save & Quit and reopen. The USB line
+`NEST ON R60` includes guest speed, changed frames, faults, audio gaps and
+backlog. A stationary scene may produce very few changed frames. Verify
+the two radio paths with a peer and phone before using valuable saves.
 
 ## R59 · Meets and ON rendering
 

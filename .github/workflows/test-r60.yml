@@ -1,11 +1,11 @@
-name: R59 Meets and ON test firmware
+name: R60 Meets and ON test firmware
 on:
   push:
-    branches: [test-r59-meets-on]
+    branches: [test-r60-nest-on]
 permissions:
   contents: read
 concurrency:
-  group: tamanest-test-r59-meets-on
+  group: tamanest-test-r60-nest-on
   cancel-in-progress: true
 jobs:
   boards:
@@ -13,17 +13,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
-      - name: Verify the test commit and TG18 raster
+      - name: Verify the test commit and Nest ON core
         shell: bash
         run: |
           set -euo pipefail
           git init -q src
-          git -C src fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/test-r59-meets-on
+          git -C src fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/test-r60-nest-on
           test "$(git -C src rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           mkdir work dist
           git -C src archive --format=tar "$GITHUB_SHA" | tar -xf - -C work
           cd work
-          bash tests/t18_host/check.sh
+          bash tests/nest_on/check.sh
       - name: Build both full images with ESP-IDF 6.1
         shell: bash
         run: |
@@ -52,7 +52,7 @@ jobs:
               table = target.table.read_bytes()
               tn.check_table(table)
               version = check_image(app, project=target.project)
-              assert b'RUROUNIK R59' in app and b'NANO BLUE LOCK' in app
+              assert b'NEST ON R60' in app and b'RUROUNIK R60' in app and b'NANO BLUE LOCK' in app
               assert 0 < len(app) <= 0x300000
               assert version == '1.16.2', version
               assert image[0] == 0xe9 and len(image) == 0x612000
@@ -62,7 +62,7 @@ jobs:
               digest = hashlib.sha256(image).hexdigest()
               files.add(digest)
               print(target.label, version, len(app), 'bytes, full image', len(image), digest)
-              pathlib.Path('dist', 'R59_' + target.export.name).write_bytes(image)
+              pathlib.Path('dist', 'R60_' + target.export.name).write_bytes(image)
           assert len(files) == 2
           PY
           cd dist
@@ -71,7 +71,7 @@ jobs:
       - name: Store both ESPConnect images
         uses: actions/upload-artifact@v4
         with:
-          name: Rurounik_R59_ESPConnect_AMOLED_LCD
+          name: Rurounik_R60_ESPConnect_AMOLED_LCD
           path: dist/
           if-no-files-found: error
           retention-days: 14

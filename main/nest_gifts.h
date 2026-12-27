@@ -1,4 +1,4 @@
-/* R26. Included by t18cpu.c after the contiguous, read-only guest mapping.
+/* R26. Nest link adapter for the original cross-edition item bridge.
  * ON reads the peer's edition flags for both GIVE and GET. Present bit 1
  * only to that one LDRB. All other reads (including checksums), the packet
  * in RAM/flash, item IDs, quantity and both saves remain guest-controlled. */

@@ -23,13 +23,15 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
 - Changes for TamaNest: the generated threaded interpreter (`gen_turbo.py` -> `tc_turbo.c`), native graphics and
   drawing routines (`tc_hle.c`), timing, audio, save and flash-page handling, and the ESP32-S3 host (`main/`).
 
-## Meets/On core (`components/t18_core`)
+## Meets/On core (`components/nest_on`)
 
-- **T18 core of Paramix Studio** (from the T18Emu app) by mameise, https://github.com/mameise/Paramix-Studio, GNU GPL
-  version 3 or later: the ARM7TDMI and GPEL3101A system emulation for the Tamagotchi Meets / On firmware.
-- Changes for TamaNest: the translator to ESP32 code (`t18xjit.c`), faster interpreter paths, native routines for
-  the firmware's polling, flash and delay loops (`t18cpu.c`), reading the ROM from TamaNest's ROM store, and the
-  ESP32-S3 host (`main/t18_game.c`, `main/t18_ble.c`).
+- **Nest ON**, Rurounik R60, GPL-3.0-or-later. New ARM/Thumb execution, device scheduling, SPI controller
+  and drawing code. The earlier **Paramix Studio** T18Emu by mameise (https://github.com/mameise/Paramix-Studio,
+  GPL-3.0-or-later) was a reference for the machine interfaces and state layout.
+- The surrounding TamaNest host retains WavieGotchi's file, catalog and device integrations and the
+  Rurounik link bridge. The v1 save container and the conventions used by EZTOOLS and DLC remain compatible.
+  Earlier references below describe historical contributions. R60 does not link the previous T18 CPU
+  or Xtensa translator.
 
 ## Digimon Color / Pendulum Color core (`components/dmc`)
 

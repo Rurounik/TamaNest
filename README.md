@@ -1,8 +1,8 @@
-# Rurounik R59 · Meets and ON graphics test
+# Rurounik R60 · Nest ON test build
 
-**[R59 source](./)** · [Windows build](#build-on-windows) · [Blue Lock](#nano-blue-lock) · [VS Others](#esp-now-battles) · [Release notes](docs/RELEASE_NOTES.md)
+**[R60 source](./)** · [Windows build](#build-on-windows) · [Blue Lock](#nano-blue-lock) · [VS Others](#esp-now-battles) · [Release notes](docs/RELEASE_NOTES.md)
 
-Rurounik R59 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). This source package builds on [R41](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41). The home screen shows **RUROUNIK R59** and Settings shows **R59 / 1.16.2**. The About QR points to the R41 base. This package includes the R42 and R43 fixes, FULL and standby from R44, the R45 battle shake fix and the R47 AMOLED transfer fix.
+Rurounik R60 is an independent modification of [TamaNest 1.16.2 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/commit/a14c974af86c076c92f7e4895197fee206207556). This source package builds on [R41](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41). The home screen shows **RUROUNIK R60** and Settings shows **R60 / 1.16.2**. The About QR points to the R41 base. The complete R60 source is on the [test branch](https://github.com/Rurounik/TamaNest/tree/test-r60-nest-on). This package includes the R42 and R43 fixes, FULL and standby from R44, the R45 battle shake fix and the R47 AMOLED transfer fix.
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 
@@ -18,7 +18,7 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 ## Changes since R15
 
-- **R59 test** uses M!X indexed sprites for both supported Meets and ON drawing routines. Both boards automatically group completed updates in Smooth, with the usual 40 Hz display limit. See the [test notes](docs/RELEASE_NOTES.md).
+- **R60 test** replaces the Meets and ON CPU, timers and graphics with [Nest ON](components/nest_on). The ROM handles menu logic, buttons and transitions at the selected game speed. See the [test notes](docs/RELEASE_NOTES.md).
 - [Blue Lock](#nano-blue-lock) joined COLOUR TMGC in R55. R58 restores the missing sidesteps, reduces drawing work on both boards and limits weight training to visible A prompts.
 - [Pocket Designer and P's Station](#ps-station-and-pocket-designer-colour-tmgc) support ESP-NOW transfers. The P's checks the active flash pages when deciding how long to display **AWAY** after a Designer visit.
 - [Digivice Color Evolution](#digivice-color-evolution-colour-digimon) adds the 25th, D-3 and D-Ark families. Start with Native video. Smooth is experimental.
@@ -84,7 +84,7 @@ in-session sleep. A closed session resumes at its saved time.
 | Tamagotchi P's Pocket Designer | R41 beta · English menus, touch or buttons, item transfer to a P's via ESP-NOW |
 | Tamagotchi 4U | Playable, but needs further optimisation before it is perfect; custom status bars, EZTOOLS, BUMP, Touch Spot cards and app link |
 | Tamagotchi 4U+ | Playable, but needs further optimisation before it is perfect; custom status bars, EZTOOLS, BUMP, Touch Spot cards and app link |
-| Tamagotchi Meets/On/Some | Full speed, MyMeets over Bluetooth, FAST MENUS, custom status bars, EZTOOLS, DLC, connects to a second TamaNest. Tested: On Magic, Fairy and Wondergarden, Meets Magic (can slow down a little in busy scenes), Some Fairy, and Meets Sanrio (with the English patch) |
+| Tamagotchi Meets/On/Some | Experimental Nest ON core. The existing status bars, EZTOOLS, DLC, Bluetooth and ESP-NOW adapters are connected. Verify game speed, audio and radio on your hardware. Some is unverified. |
 | Tamagotchi M!X (20th Anniversary, Dream, Gift, Melody, Sanrio, Spacy ver.) | Full speed, custom status bars, EZTOOLS, connects to a second TamaNest (M!X with M!X) |
 
 English and Japanese dumps both work. Special editions are recognised automatically when they are known.
@@ -635,7 +635,7 @@ The full images include the bootloader, partition table and initial OTA data. Fl
 
 ## Build on Windows
 
-1. Extract the R59 source ZIP into its own folder. Install Python 3.10 or newer and Git.
+1. Extract the R60 source ZIP into its own folder. Install Python 3.10 or newer and Git.
 2. Run `00_PREPARAR.cmd` once to set up ESP-IDF 6.1.
 3. Run `01_BUILD_INCREMENTAL.cmd` to generate both full images under `build/ESPConnect/`. This step leaves the board untouched.
 4. For an application-only update on a compatible installation, close the serial monitor, connect just one board and run the matching fast update script above.
@@ -760,7 +760,7 @@ top to bottom).
 | **BUMP, Touch Spot cards and app link (4U/4U+)** | Quick menu > BUMP on the home screen: the toy's NFC BUMP without a second toy. Touch Spot cards and the app link come over Bluetooth from Rurounik's companion app for Android. |
 | **MyMeets (Meets/On/Some)** | Connect the MyMeets app (or MixingMeets) over Bluetooth, like the real toy: Gotchi Points, items and more. Bluetooth is only on while the game is in its app mode. |
 | **Connect two TamaNests** | Plus Color, Hexagontchi, iD, iD Lovely Melody, iD L and P's: the game's own connection menu works between two TamaNests over the air, like pointing two toys at each other (play, visits, presents). Start it on both, as on the real toys. Both need TamaNest 1.13.0 or newer. |
-| **FAST MENUS (Meets/On/Some)** | Quick menu > GAME: the On's menus open and scroll faster than on the real toy, and closing a menu with C goes straight back to the room. Only menus: walks, outings, games and animations keep their own speed. |
+| **Meets/On/Some** | The Quick Menu shows NEST ON R60 under GAME. Choose X1 for the normal clock. FAST MENUS is only available on M!X. |
 | **Screenshots** | Quick menu > SCREENSHOT: on the LCD 2.16 a camera button appears on the screen (tap it; the X closes it), otherwise a 3-second countdown; the game screen is saved to `screenshots/`. The main menu's SCREENSHOTS lists them by game with a small picture: open one large, then MORE > SEND TO PHONE shows a QR code that opens the picture (as a PNG) on a phone on the same Wi-Fi, or DELETE. |
 | **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations; locations for Meets/On/Some, two at a time) in the game's folder in `dlc/` (subfolders are fine), then quick menu > DLC > ADD FROM SD, which shows a picture of each item (B opens a page with a big picture). Works for iD, iD L, P's, 4U, 4U+ and Meets/On/Some. Files whose check number does not match (often fan-made) show a **!** and can be added anyway. |
 | **Tone** | Quick menu > GAME > TONE, for each game: ENHANCED (brighter, the default), FILTERED (softer), ORIGINAL (a plain buzzer tone; on Meets/On a match for the real toy's buzzer) or, for colour games, PIEZO (the Meets/On buzzer sound). |
@@ -796,8 +796,7 @@ TamaNest is free software under the **GNU GPL-3.0**.
 - Emulator core: based on **TamaEmu** by maragotchi (https://github.com/maragotchi/tamaemu, GPL-3.0) and the embedded core of
   **Paramix Studio** by mameise (https://github.com/mameise/Paramix-Studio, GPL-3.0), extended
   with a generated threaded interpreter and native graphics routines.
-- Meets/On core: the T18 core of **Paramix Studio** (T18Emu) by mameise (GPL-3.0), with TamaNest's translator to
-  ESP32 code and native routines.
+- **Nest ON** runs ARMv4T instructions from user cartridges and RAM. The earlier Paramix Studio T18 model by mameise informed the device and save format. See [NOTICE.md](NOTICE.md).
 - Classic cores: the E0C6200 and GPL191X interpreters by **Rurounik**, written after **BrickEmuPy** by azya52
   (https://github.com/azya52/BrickEmuPy, CC0); the Connection V3 and Tama-Go / Friends cores of **Paramix Studio**
   by mameise (GPL-3.0; the V3 core after BrickEmuPy, the Tama-Go core a port of **tamago** by asterick), and

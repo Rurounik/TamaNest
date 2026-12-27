@@ -1,6 +1,5 @@
 #pragma once
-/* Tamagotchi Meets / On (TG18 firmware) games in TamaNest: the T18 core (components/t18_core, from Paramix Studio's
- * T18Emu) with TamaNest's ROM store, saves, screen and sound. main.c does the menus, display and audio. */
+/* Meets/ON storage and host interface for Nest ON. */
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -18,14 +17,10 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem);
 void t18g_close(void);
 void t18g_reset(void);                    /* RESTART ROM: the toy's reset, its flash (save) is kept */
 
-/* Picture cost, in sixteenths. Native timing stays at 16. */
-#define T18G_MENU_Q 1u
-#define T18G_ROOM_Q 8u
-/* True only for the verified ON Wonder Garden cartridge. */
-bool t18g_wonder(void);
-bool t18g_wg_presented(void);
-void t18g_wg_input(bool playing,int before,int mask);
-bool t18g_wg_score(uint32_t first_hz,uint16_t out[4]);
+void nest_cache_bind(void *buf,unsigned size);
+uint32_t t18g_windows(void);
+uint32_t t18g_errors(void);
+uint32_t t18g_raster(void);
 /* run: us of guest time with the buttons in mask (A 1, B 2, C 4) */
 void t18g_run_us(uint32_t us, int mask);
 uint64_t t18g_cycles(void);               /* master ticks so far */
@@ -35,17 +30,10 @@ bool t18g_screen_on(void);                /* the game's screen is lit (off = the
 /* the latest finished picture (RGB565, 128x128) into dst; true if there was a new one since the last call */
 bool t18g_take_picture(uint16_t *dst);
 /* Emulator task only. Consume one finished picture. The view expires at
- * the next game operation. repeat is true only for a known heartbeat. */
+ * the next game operation. The producer only reports new frames. */
 const uint16_t *t18g_take_view(bool *repeat);
 
-/* the game's CPU at 4/k of its clock (k 4 = full speed .. 16 = a quarter); timers, clock and sound stay on time.
- * Busy scenes poll a lot between pictures: a slower CPU mostly shortens that polling (Paramix's CPU_ADAPT). */
-void t18g_set_cpu_k(int k);
-
-/* which LCD refreshes become pictures (TamaNest's DISPLAY setting). Never one in the middle of a full-screen redraw (the
- * real On shows no half-drawn pictures). 0 AUTHENTIC: every other refresh, up to 60 a second like the real panel;
- * 1 BALANCED: the same at up to 30 a second; 2 SMOOTH: finished pictures when the game waits for its next frame (other
- * drawing after 120 ms without one) */
+/* Host display cadence. No effect on guest execution. */
 void t18g_set_draw_mode(int mode);
 void t18g_set_native_rate(unsigned hz);
 
@@ -62,11 +50,11 @@ void t18g_param_wr(uint32_t off, uint32_t v, int n);
 void t18g_ram_copy(uint8_t *dst);
 int t18g_ram_rd(uint32_t addr);
 uint32_t t18g_loc_switch(void);           /* pet data offset of the downloaded-location switches (slot 0, slot 1 = +1), 0 = unknown */
-bool t18g_home_shortcut(bool armed);    /* FAST MENUS: skip the half-second wait back to the home screen (after each step) */
 uint32_t t18g_home_byte(void);            /* address of the "home room on screen" byte, 0 = not found */
 int t18g_away(void);                      /* 1 = the pet is out (outing / hotel), 0 = no, -1 = unknown for this ROM */           /* one byte of the game's RAM (0xF8000000..), -1 outside */
 
-/* DLC: the game's flash, read and overwritten directly (emulator task only); t18_flash_rd is in t18soc.h */
+/* DLC: the game's flash, read and overwritten directly (emulator task only) */
+uint8_t t18_flash_rd(uint32_t address);
 void t18g_flash_put(uint32_t a, const uint8_t *d, uint32_t n);
 void t18g_flash_fill(uint32_t a, uint8_t v, uint32_t n);
 
