@@ -546,13 +546,16 @@ static uint8_t *s_ovl_pool = NULL;
 static volatile bool s_emu_running = false;
 static volatile bool s_emu_task_alive = false;
 static volatile uint8_t s_btn_mask = 0;          /* bit0 A, bit1 B, bit2 C, as the game sees them */
-/* 2026-12-03 BUTTON QUEUE for Meets/On (idea and design: Rurounik's tg18_input.h; this is TamaNest's own version): every
- * change of the buttons goes into a queue (UI task) and reaches the game in order, each held for at least 32 ms (press) /
- * 16 ms (release) of the game's time - quick taps and taps while the emulator catches up after a busy moment were lost
- * or too short for the game's debounce. Full queue: back to the current state (no stale presses replayed). */
+/* UI task queues physical edges in order. On overflow discard stale edges.
+ * The M!X latch uses 32/16 ms. At X1, Wonder Garden and Fantasy accept
+ * a short tap after 40 ms and a second A after 50 ms released. Allow 4 ms
+ * margin for sampling. A held button stays down until it is released.
+ * No repeats, scene tests, guest writes or changes to the CPU clock. */
 #define KQ_N 64
 #define KQ_PRESS_NS 32000000ULL
 #define KQ_RELEASE_NS 16000000ULL
+#define NEST_KQ_PRESS_NS 44000000ULL
+#define NEST_KQ_RELEASE_NS 54000000ULL
 static volatile uint8_t s_kq[KQ_N]; static volatile uint32_t s_kq_head, s_kq_tail, s_kq_lost; static volatile uint8_t s_kq_last, s_kq_over;
 static void kq_reset(void) { s_kq_tail = s_kq_head; s_kq_last = 0; s_kq_over = 0; }
 static void kq_push(uint8_t m)        /* UI task */
@@ -565,7 +568,7 @@ static void kq_push(uint8_t m)        /* UI task */
     s_kq_head = s_kq_head + 1;
 }
 /* Shared M!X button latch, driven by executed guest time. */
-static inline void mix_key_step(uint64_t ns,uint8_t *mask,uint64_t *until)
+static inline void mix_key_step(uint64_t ns,uint8_t *mask,uint64_t *until,bool nest)
 {
     if (s_kq_over) { s_kq_tail=s_kq_head; s_kq_over=0; *until=0; }
     if (ns<*until) return;
@@ -574,7 +577,9 @@ static inline void mix_key_step(uint64_t ns,uint8_t *mask,uint64_t *until)
         next=s_kq[s_kq_tail%KQ_N]; s_kq_tail++;
     }
     if (next!=*mask) {
-        *until=ns+((next&~*mask) ? KQ_PRESS_NS:KQ_RELEASE_NS);
+        const bool down=(next&~*mask)!=0;
+        *until=ns+(nest ? (down ? NEST_KQ_PRESS_NS : NEST_KQ_RELEASE_NS)
+                        : (down ? KQ_PRESS_NS : KQ_RELEASE_NS));
         *mask=next;
     }
 }
@@ -6771,7 +6776,7 @@ static void emu_task(void *arg)
                         kq_reset(); mix_keys=want; mix_key_until=0; mix_boost_end=0;
                     } else {
                         const uint8_t before=mix_keys;
-                        mix_key_step(mix_ns,&mix_keys,&mix_key_until);
+                        mix_key_step(mix_ns,&mix_keys,&mix_key_until,false);
                         if ((mix_keys&~before) && mix_fast && !mix_guard) {
                             mix_boost_end=mix_ns+300000000ULL;
                             mix_windows=g_lcd_wdone;
@@ -7559,7 +7564,7 @@ static void t18_emu_task(void *arg)
             }
             const uint32_t slice=balance>1000?1000:(uint32_t)balance;
             if(balance<4000)slept=false;
-            if(!slept)mix_key_step(gns,&keys,&until);
+            if(!slept)mix_key_step(gns,&keys,&until,true);
             if(s_t18rec && record!=keys && s_t18rec_n<T18REC_MAX){
                 record=keys;
                 s_t18rec[s_t18rec_n++]=(t18rec_t){gns/1000,keys,4};

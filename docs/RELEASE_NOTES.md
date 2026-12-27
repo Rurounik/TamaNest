@@ -16,6 +16,11 @@ a separate copy of your microSD saves before trying this experimental core.
   The M!X key queue and audio producer run on the host. The firmware selects
   its PLL and decides how to respond to a press. The optional whole-game
   speed setting defaults to X1. FAST MENUS is absent from the Nest ON menu.
+- Short button edges are latched for a minimum of 44 ms down and 54 ms up
+  in Nest ON. In host tests, Wonder Garden and Fantasy Meets accepted a
+  40 ms press and required a 50 ms release between consecutive A presses.
+  The latch preserves held buttons and never generates repeats. M!X keeps
+  its own 32 ms and 16 ms intervals.
 - A data cache can replay an executed Thumb span when registers and all read
   dependencies agree. Cartridge writes invalidate the cache. Repeated polling
   is bounded by the next event. A forward copy runs in batches only when all
