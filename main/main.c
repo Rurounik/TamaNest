@@ -7665,6 +7665,7 @@ static void r02_t18_worker(void *arg)
     t18_emu_task(arg);
 }
 static void save_flag(const char *key, int v);
+static void game_stop(void);
 static bool t18_start(const char *filename)
 {
     char path[160];
