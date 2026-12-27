@@ -30,11 +30,24 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/build.log"
           trap 'grep -Ei "error:|FAILED:|^ERROR|\[ERRO\]" "$log" | head -40 || true; tail -70 "$log"' ERR
-          docker run --rm -v "$PWD/work:/work" -w /work -e IDF_TARGET=esp32s3 espressif/idf:v6.1 bash -ec '
-            export TN_FRAMEWORK="$IDF_PATH"
+          if docker pull espressif/idf:v6.1 >"$log" 2>&1; then
+            docker run --rm -v "$PWD/work:/work" -w /work -e IDF_TARGET=esp32s3 espressif/idf:v6.1 bash -ec '
+              export TN_FRAMEWORK="$IDF_PATH"
+              idf.py --version
+              python3 -Bu amoled216/tamanest.py build
+            ' >>"$log" 2>&1
+          else
+            echo "Using the official v6.1 Git tag for ESP32-S3"
+            git clone --depth 1 --branch v6.1 --recursive --shallow-submodules -j 6 \
+              https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/idf" >>"$log" 2>&1
+            "$RUNNER_TEMP/idf/install.sh" esp32s3 >>"$log" 2>&1
+            set +u
+            . "$RUNNER_TEMP/idf/export.sh" >>"$log" 2>&1
+            set -u
+            export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
             idf.py --version
-            python3 -Bu amoled216/tamanest.py build
-          ' >"$log" 2>&1
+            (cd work && python3 -Bu amoled216/tamanest.py build) >>"$log" 2>&1
+          fi
           grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
       - name: Check the ESPConnect files against the board builds
         shell: bash
@@ -47,6 +60,8 @@ jobs:
           from gravador import check_image
           files = set()
           for target in (tn.AMOLED, tn.LCD):
+              linked = (target.build / (target.project + '.map')).read_bytes()
+              assert b'libnest_on.a' in linked and b'libt18_core.a' not in linked
               image = target.export.read_bytes()
               app = target.app.read_bytes()
               table = target.table.read_bytes()
