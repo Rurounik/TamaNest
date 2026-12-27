@@ -18,7 +18,7 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 ## Changes since R15
 
-- **R59 test** uses M!X indexed sprites for both supported Meets and ON drawing routines. Select Smooth to group completed updates on both boards. The original display modes remain available. See the [test notes](docs/RELEASE_NOTES.md).
+- **R59 test** uses M!X indexed sprites for both supported Meets and ON drawing routines. Both boards automatically group completed updates in Smooth, with the usual 40 Hz display limit. See the [test notes](docs/RELEASE_NOTES.md).
 - [Blue Lock](#nano-blue-lock) joined COLOUR TMGC in R55. R58 restores the missing sidesteps, reduces drawing work on both boards and limits weight training to visible A prompts.
 - [Pocket Designer and P's Station](#ps-station-and-pocket-designer-colour-tmgc) support ESP-NOW transfers. The P's checks the active flash pages when deciding how long to display **AWAY** after a Designer visit.
 - [Digivice Color Evolution](#digivice-color-evolution-colour-digimon) adds the 25th, D-3 and D-Ark families. Start with Native video. Smooth is experimental.

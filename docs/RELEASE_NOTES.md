@@ -13,7 +13,11 @@ use the M!X decoder and a per-slice RGB565 palette. Opaque spans can emit
 two pixels per byte. Transparent pixels resume the layer walk, and masks,
 blending, live RGB565 and rotated sprites keep their specific sampling rules.
 The guest can interrupt a draw at the same pixel as before. A label row
-requires matching layer records and flash generation for reuse.
+requires matching layer records and flash generation for reuse. The
+early Fantasy variant with a shorter layer walk has a separate cycle table.
+The USB trace counts changed frames submitted to the display worker per
+second and the total completed fills since launch. The 40 Hz display limit
+applies to ordinary updates. A static picture needs no new frames.
 
 Smooth groups completed windows and scans for direct RAM writes. The
 English patcher's direct-colour path still captures completed fills.

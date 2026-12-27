@@ -10,7 +10,7 @@ static uint32_t rnd(void) { seed=1664525u*seed+1013904223u; return seed>>8; }
 static void put16(uint8_t *p,uint16_t v) {p[0]=v;p[1]=v>>8;}
 static void put32(uint8_t *p,uint32_t v) {put16(p,v);put16(p+2,v>>16);}
 static void add(uint32_t value) {hash=(hash^value)*16777619u;}
-static void scene(int id,int kind,int en) {
+static void scene(int id,int kind,int en,int compact) {
     static const unsigned flags[]={0,0x10,0x20,0x30,0x40,0x8000,0x8010,0x400,0xc00,
                                    0x1000,0x2000,0x4000,0x8040,0x4010,0,0};
     const unsigned n=id%17==0?26u:1u+rnd()%9;
@@ -19,7 +19,7 @@ static void scene(int id,int kind,int en) {
     t18_sram=ram; t18_hle_pc=start+256;
     put32(ram+256,0x465fb5f0u); put32(ram+268,0x9203b08bu);
     hv.fbv=start+512; put32(ram+512,fb);
-    hv.kind=kind; hv.en=en;
+    hv.kind=kind; hv.en=en; hv.compact=compact;
     for(int k=0;k<K_N;k++)
         hct_en[k]=HCT[kind-1][k]+(k==K_SH||k==K_NOHIT?HF_EN_SH:k==K_FBP?HF_EN_FB:0);
     hv.tr=start+1024; hv.lo=start+768;
@@ -62,9 +62,10 @@ int main(void) {
     t18_fblk[0]=flash; t18_fblk[1]=flash+65536;
     for(size_t i=0;i<sizeof flash;i++)flash[i]=rnd();
     for(int k=1;k<=2;k++)for(int en=0;en<=1;en++)
-        for(int i=0;i<100;i++)scene(i,k,en);
+        for(int i=0;i<100;i++)scene(i,k,en,0);
+    for(int i=0;i<100;i++)scene(i,2,0,1);
 #ifdef T18_WG_VERIFY
     assert(wg_test_pixels>10000 && wg_test_colours>10000);
 #endif
-    printf("400 scenes, %u slices, %u pixels, digest %08x\n",slices,pixels,hash);
+    printf("500 scenes, %u slices, %u pixels, digest %08x\n",slices,pixels,hash);
 }

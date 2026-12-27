@@ -50,7 +50,7 @@ int main(int argc,char **argv) {
     int q=argc>3?atoi(argv[3]):16;
     unsigned prior=0; uint32_t prev=0;
     for(int i=0;i<ms;i+=2) {
-        int keys[]={2,2,1,2,1,2,2,2,4,1,2,4};
+        static const int keys[]={2,2,1,2,1,2,2,2,4,1,2,4};
         int key=i>=2200 && i%700<100?keys[(i/700)%12]:0;
         t18_hle_q=q;
         t18g_wg_input(q==1,prior,key);

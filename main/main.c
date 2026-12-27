@@ -7606,6 +7606,9 @@ static void t18_emu_task(void *arg)
     uint64_t gns = 0, st_g0 = 0;
     StableNote t18_note = {0};
     uint64_t wg_sound_ns=0;
+    extern volatile uint32_t t18_hle_done;
+    const uint32_t windows_start=t18_hle_done;
+    uint32_t ready_count=0;
     uint32_t starve0 = t18_audio_starved, full0 = t18_audio_full, waits0 = s_t18_note_waits;
     int cpu_k = 4, cpu_ok = 0, k_min = 4, k_max = 4;   /* CPU adapt: the game's CPU at 4/cpu_k of its clock */
     int64_t ad_busy = 0;                                 /* ESP time spent emulating since the last adapt check */
@@ -7766,6 +7769,7 @@ static void t18_emu_task(void *arg)
                     s_t18_pic_n++;
                     if (changed || force) {
                         s_ready_new=true; s_ready_t=esp_timer_get_time(); r02_publish=true;
+                        if (changed) ready_count++;
                         if (s_wg_hybrid) {
                             wg_disp.ticket.token=0;
                             if (wg_disp.key_us && t18g_wg_presented()) {
@@ -7869,6 +7873,10 @@ static void t18_emu_task(void *arg)
             ESP_LOGI(TAG, "realtime x%.2f | ESP busy %.0f%% | T18 screen %s | game CPU %d..%d%% (now %d%%)", (double)(gns - st_g0) / 1e9 / wall,
                      100.0 * (double)st_busy / (double)(now - st_t0), s_t18_scr_on ? "on" : "off", 400 / k_max, 400 / k_min, 400 / cpu_k);
             k_min = k_max = cpu_k;
+            if (s_t18_scr_on)
+                ESP_LOGI(TAG,"T18 R59 | changed frames ready %.1f/s | fills %lu",
+                    ready_count/wall,(unsigned long)(t18_hle_done-windows_start));
+            ready_count=0;
             if (s_wg_hybrid) {
                 uint32_t seq=__atomic_load_n(&wg_disp.shown,__ATOMIC_ACQUIRE);
                 ESP_LOGI(TAG,"WG22 | staged %lu, compose %lu us, submit %lu us",
@@ -7893,9 +7901,8 @@ static void t18_emu_task(void *arg)
                              (unsigned long)s_tone_changes, (unsigned long)((waits-waits0)*8u),
                              (unsigned long)(starve-starve0), (unsigned long)(full-full0));
                 if (s_wg_hybrid && s_tone_changes) {
-                    extern uint32_t t18_wg_windows;
                     ESP_LOGI(TAG, "WG R22 | windows %lu, page cues %lu, interrupted %lu",
-                             (unsigned long)t18_wg_windows, (unsigned long)wg_cues, (unsigned long)wg_interrupted);
+                             (unsigned long)(t18_hle_done-windows_start), (unsigned long)wg_cues, (unsigned long)wg_interrupted);
                 }
                 waits0=waits; starve0=starve; full0=full;
                 (void)sum; memset(t18_tmr_w, 0, sizeof t18_tmr_w); t18_aud_fast = t18_aud_duty = 0; s_tone_changes = 0; }
@@ -8124,7 +8131,7 @@ static bool t18_start(const char *filename)
     wg_armed=false;
     __atomic_store_n(&wg_released,s_tone_head,__ATOMIC_RELEASE);
     s_wg_hybrid=t18g_wonder();
-    if (s_wg_hybrid) ESP_LOGI(TAG,"WG R22 | ARM + M!X | prepared rows + internal DMA");
+    if (s_wg_hybrid) ESP_LOGI(TAG,"WG R59 | ARM + M!X | Wonder page hooks");
     s_t18 = true;
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     {   /* (2026-12-21) which model this really is, from the pet data address (the same in all versions of each model) */

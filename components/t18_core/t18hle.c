@@ -24,6 +24,7 @@ uint32_t t18_hle_n;                  /* fills done natively */
 static struct {
     uint32_t L, fbv, tr, lo;         /* layer list, picture pointer, red table (green +0x200, blue +0x400), blend range */
     uint8_t toff, kind, cnt, rec;    /* table offset, form, layer count and first record in the list */
+    uint8_t compact;                 /* verified shorter kind-2 layer walk */
     uint8_t en;                      /* TamaNest 2026-12-16: the English patcher's fill (picture-buffer layer = direct RGB565) */
     uint32_t sp, lr, a0, a1, a2, a3; /* the call in progress */
     uint16_t idx; uint8_t y, x, on;
@@ -236,6 +237,7 @@ HLE_COLD static uint32_t fp_code(uint32_t a, uint32_t len)
 #define HF_FP_PIX1 0xC86488CFu      /* kind 1: per-pixel routine and its sampling routine */
 #define HF_FP_SMP1 0xED689851u
 #define HF_FP_PIX2 0xAB5ABE09u              /* kind 2: per-pixel routine with the sampling inside */
+#define HF_FP_PIX2_COMPACT 0x8E15598Cu    /* early Fantasy variant, same layer layout */
 /* TamaNest 2026-12-16: the "Tamagotchi Meets English patcher" firmwares (fantasy, pastel, sanrio, sweets): the
  * picture-buffer layer (flag 0x1000) holds RGB565 colours; the per-pixel routine returns them inverted (negative)
  * and the fill writes a negative value straight to the picture (no colour tables, no tint), through new code 0x40
@@ -263,10 +265,13 @@ uint32_t hk[K_N];
 #endif
 /* guest cycles per counter and kind: fitted against the interpreter (host/ref.c T18_HLE_CHECK, all 9 firmwares,
  * about 1000 fills: 0.05 % off on average); NOHIT and H did not occur: estimates */
-static const uint16_t HCT[2][K_N] = {
+static const uint16_t HCT[3][K_N] = {
     /* PIX ROW CALL ST1 ST2 ST3 BLEND NOHIT XN XB FBP  S0   SH  SW YF XF B8 B4O B4E B10 B10Y B10X B10R DIV Z  H  DN DB */
     {  0,  0,  0,   0,  0,  7,  122,  224, 75, 89, 322, 166, 390, 0, 21, 5, 0, 37, 0,  0,  2,   0,   0,   64, 16,25,43,56 },
     {  0,  0,  0,   0,  0,  7,  122,  224, 70, 86, 326, 154, 385, 0, 21, 5, 0, 29, 0,  0,  2,   0,   0,   61, 18,25,36,49 },
+    /* Kind 2 compact. ARM single-step deltas vs kind 2: miss X -20/-28,
+     * Y -6/-13, null -2, live buffer -28, transparent -27, hit -25. */
+    {  0,  0,  0,   0,  0,  7,  122,  224, 50, 58, 298, 127, 360, 0, 21, 5, 0, 29, 0,  0,  2,   0,   0,   61, 16,25,30,36 },
 };
 #define HC(k) (hc[k])
 #define HKC(k) do { HK(k); *cy += HC(k); } while (0)
@@ -499,7 +504,7 @@ HLE_OPT static int t18_hle_fill(arm7_t *c, uint64_t target)
     const uint8_t *L = sp_(hv.L), *R0 = L + hv.rec;
     uint32_t n = L[hv.cnt];
     if (c->watch || n > T18_HLE_MAXL) return 0;
-    const uint16_t *hc = hv.en ? hct_en : HCT[hv.kind - 1u];
+    const uint16_t *hc = hv.en ? hct_en : HCT[hv.compact ? 2u : hv.kind - 1u];
     uint32_t mult = c->cyc_mult, cyc = 0;
     if (!(hv.on && hv.sp == c->r[13] && hv.lr == c->r[14] && hv.a0 == c->r[0] && hv.a1 == c->r[1] && hv.a2 == c->r[2] && hv.a3 == c->r[3])) {
         if (c->r[3] >= 255u || (c->r[1] & 0xFFu) == 255u) return 0;   /* would run forever in the firmware too */
@@ -718,7 +723,7 @@ static int t18_hle_pix(arm7_t *c)
     uint32_t n = L[hv.cnt];
     if (n > T18_HLE_MAXL) return 0;
     uint32_t fb = rd32a(c, hv.fbv), cyc = 0, x = c->r[0] & 0xFFFFu, y = c->r[1] & 0xFFFFu;
-    const uint16_t *hc = hv.en ? hct_en : HCT[hv.kind - 1u];
+    const uint16_t *hc = hv.en ? hct_en : HCT[hv.compact ? 2u : hv.kind - 1u];
     /* Label writers visit the same layers for every pixel on a line.
      * Compare the small, aligned record list directly instead of hashing
      * every word on every call. Larger lists and mutable image headers
@@ -809,7 +814,7 @@ HLE_COLD int t18_hle_find(void)
         uint32_t pix = bl_tgt(a + 0xB0u);
         if (pix - 0xF8000000u >= T18_SRAM_SIZE - 0x280u) continue;
         const uint8_t *q = sp_(pix);
-        uint32_t kind = 0, L = 0, fbl = 0, dvl = 0;
+        uint32_t kind = 0, L = 0, fbl = 0, dvl = 0, compact = 0;
         if (g16(q + 12) == 0xB087u && g16(q + 14) == 0x9004u && (g16(q + 16) & 0xFF00u) == 0x4B00u && g16(q + 18) == 0x7A1Cu) {
             uint32_t sm = bl_tgt(pix + 0xE4u);   /* kind 1: sub sp,#28; str r0,[sp,#16]; ldr r3,=list; ldrb r4,[r3,#8] */
 #ifdef T18_HLE_FP
@@ -821,7 +826,9 @@ HLE_COLD int t18_hle_find(void)
 #ifdef T18_HLE_FP
             { extern void t18_hle_fp(int, uint32_t, uint32_t, uint32_t); t18_hle_fp(2, fp_code(a, 0x1E8u), fp_code(pix, 0x27Cu), 0); }
 #endif
-            if (fp_code(pix, 0x27Cu) != (en ? HF_FP_PIX2_EN : HF_FP_PIX2)) continue;   /* kind 2: sub sp,#20; ldr r3,=list; ldrb r4,[r3,#4] */
+            const uint32_t match=fp_code(pix,0x27Cu);
+            compact=!en && match==HF_FP_PIX2_COMPACT;
+            if (!compact && match!=(en ? HF_FP_PIX2_EN : HF_FP_PIX2)) continue;
             kind = 2; L = lit(pix + 14u); fbl = lit(pix + 0x23Au); dvl = lit(pix + 0xF0u); hv.cnt = 4; hv.rec = 8;
         } else continue;
         uint32_t tr = lit(a + 0x46u);
@@ -832,7 +839,7 @@ HLE_COLD int t18_hle_find(void)
         /* the divide helper of the "inverted" layers (bit 13): ARM __aeabi_idivmod as in all firmwares seen */
         { uint8_t b[16]; for (uint32_t i = 0; i < 16; i++) b[i] = t18_flash_rd((dvl - 0x20000000u + i) & 0x7FFFFFu);
           if (dvl - 0x20000000u >= 0x800000u || g32(b) != 0xE3510000u || g32(b + 8) != 0xE92D4003u || g32(b + 12) != 0xEBFFFFB3u) continue; }
-        hv.kind = (uint8_t)kind; hv.L = L; hv.fbv = fbl; hv.tr = tr; hv.lo = lit(a + 0xD6u);
+        hv.compact = (uint8_t)compact; hv.kind = (uint8_t)kind; hv.L = L; hv.fbv = fbl; hv.tr = tr; hv.lo = lit(a + 0xD6u);
         hv.toff = (uint8_t)((g16(p + (en ? 0xC0 : 0xBC)) >> 6) & 31u); hv.on = 0; hv.en = (uint8_t)en;
         if (en) for (int k = 0; k < K_N; k++) {
             int32_t v = HCT[kind - 1u][k] + (k == K_SH || k == K_NOHIT ? HF_EN_SH : k == K_FBP ? HF_EN_FB : 0);
