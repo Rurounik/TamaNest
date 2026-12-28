@@ -15,9 +15,12 @@ The menu and file tools are built for size. Both original 3 MiB OTA slots remain
 
 ## Guia rápido da R71
 
-Extraia o incremental sobre a pasta do projeto R69, com o projeto fechado. Use o CMD
+O [relatório do Digivice](docs/R71_DIGIVICE.md) explica os testes de desempenho
+e como medir o D-Ark no aparelho. O incremental da R71 parte da R70 completa.
+
+Extraia o incremental sobre a pasta do projeto R70, com o projeto fechado. Use o CMD
 da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
-aplicativo em uma placa já configurada com a R69, use `FAST_UPDATE.cmd` no AMOLED
+aplicativo em uma placa já configurada com a R70, use `FAST_UPDATE.cmd` no AMOLED
 ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
 `0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
 antes do primeiro teste, em especial de `saves/` e do Bank.
