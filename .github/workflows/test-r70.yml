@@ -41,7 +41,7 @@ jobs:
           "$RUNNER_TEMP/ps"
           bash tests/r64/build.sh "$RUNNER_TEMP/host"
           bash tests/r64/radio/compile.sh "$RUNNER_TEMP/host"
-      - name: Build firmware with ESP-IDF 6.1
+      - name: Build with ESP-IDF 6.1 and compare the incremental rebuild
         shell: bash
         run: |
           set -euo pipefail
@@ -52,6 +52,9 @@ jobs:
               export TN_FRAMEWORK="$IDF_PATH"
               idf.py --version
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
+              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r70.first
+              python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
+              sha256sum -c /tmp/r70.first
             ' >>"$log" 2>&1
           else
             echo "Using the official v6.1 Git tag for ESP32-S3"
@@ -63,7 +66,7 @@ jobs:
             set -u
             export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
             idf.py --version
-            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}) >>"$log" 2>&1
+            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r70.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r70.first") >>"$log" 2>&1
           fi
           grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
       - name: Check the ESPConnect files against the board builds
