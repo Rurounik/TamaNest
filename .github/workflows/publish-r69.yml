@@ -1,0 +1,184 @@
+name: Build and publish Rurounik R69
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-r69.yml]
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: tamanest-r69-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'Rurounik/TamaNest' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      REV: 4a3f31c483f36c8387b357f10458a16245eb710c
+      TAG: wavie-1.18.0-r69
+      GH_REPO: Rurounik/TamaNest
+    steps:
+      - name: Verify the pinned main source and compile host checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "https://github.com/$GH_REPO.git"
+          git -C src fetch --no-tags --depth=2 origin refs/heads/main
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          test "$(git -C src rev-parse "$GITHUB_SHA^1")" = "$REV"
+          mkdir work dist
+          git -C src archive --format=tar "$REV" -- . ':!web' ':!.github' | tar -xf - -C work
+          test ! -d work/web
+          test ! -d work/.github
+          test -f work/docs/tamanest.png
+          test -z "$(find work -type f \( -iname '*.bin' -o -iname '*.rom' -o -iname '*.sav' -o -iname '*.mp4' \) -print -quit)"
+          git -C src archive --format=zip --prefix=Rurounik_R69/ "$REV" -- . ':!web' ':!.github' >dist/TamaNest_R69_Source.zip
+          unzip -tq dist/TamaNest_R69_Source.zip
+          cd work
+          test -f components/t18_core/r64_window.inc
+          grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
+          bash tests/r64/build.sh "$RUNNER_TEMP/host"
+          bash tests/r64/radio/compile.sh "$RUNNER_TEMP/host"
+      - name: Build both full images with ESP-IDF 6.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/build.log"
+          trap 'grep -Ei "error:|FAILED:|^ERROR|\[ERRO\]" "$log" | head -40 || true; tail -70 "$log"' ERR
+          if docker pull espressif/idf:v6.1 >"$log" 2>&1; then
+            docker run --rm -v "$PWD/work:/work" -w /work -e IDF_TARGET=esp32s3 espressif/idf:v6.1 bash -ec '
+              export TN_FRAMEWORK="$IDF_PATH"
+              idf.py --version
+              python3 -Bu amoled216/tamanest.py build
+            ' >>"$log" 2>&1
+          else
+            echo "Using the official v6.1 Git tag for ESP32-S3"
+            git clone --depth 1 --branch v6.1 --recursive --shallow-submodules -j 6 \
+              https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/idf" >>"$log" 2>&1
+            "$RUNNER_TEMP/idf/install.sh" esp32s3 >>"$log" 2>&1
+            set +u
+            . "$RUNNER_TEMP/idf/export.sh" >>"$log" 2>&1
+            set -u
+            export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
+            idf.py --version
+            (cd work && python3 -Bu amoled216/tamanest.py build) >>"$log" 2>&1
+          fi
+          grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
+      - name: Check the ESPConnect files against the board builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, pathlib, sys
+          sys.path.insert(0, 'work/amoled216')
+          import tamanest as tn
+          from gravador import check_image
+          files = set()
+          for target in (tn.AMOLED, tn.LCD):
+              linked = (target.build / (target.project + '.map')).read_bytes()
+              assert b'libt18_core.a' in linked and b'libnest_on.a' not in linked
+              image = target.export.read_bytes()
+              app = target.app.read_bytes()
+              table = target.table.read_bytes()
+              tn.check_table(table)
+              version = check_image(app, project=target.project)
+              assert b'RUROUNIK R69' in app and b'WAVIE-1.18.0-R69' in app
+              assert 0 < len(app) <= 0x300000
+              assert version == '1.18.0', version
+              assert image[0] == 0xe9 and len(image) == 0x612000
+              assert image[0x8000:0x8000+len(table)] == table
+              assert image[0x10000:0x10000+len(app)] == app
+              assert image[0x610000:] == bytes([255])*8192
+              digest = hashlib.sha256(image).hexdigest()
+              files.add(digest)
+              print(target.label, version, len(app), 'bytes, full image', len(image), digest)
+              pathlib.Path('dist', target.export.name).write_bytes(image)
+          assert len(files) == 2
+          PY
+          cd dist
+          sha256sum *.bin *.zip | tee SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish both verified ESPConnect images as Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test -f dist/TamaNest_AMOLED216.bin
+          test -f dist/TamaNest_LCD154.bin
+          test "$(wc -l < dist/SHA256SUMS)" = 3
+          test -z "$(git -C src ls-remote --tags origin "refs/tags/$TAG")"
+          cat >notes.md <<'NOTES'
+          Modified edition based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). Both full USB images were built for ESP32-S3 with ESP-IDF 6.1.
+
+          | Board | ESPConnect USB firmware |
+          | --- | --- |
+          | Waveshare AMOLED 2.16″ | [TamaNest_AMOLED216.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_AMOLED216.bin) |
+          | Waveshare LCD 1.54″ | [TamaNest_LCD154.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_LCD154.bin) |
+
+          **Instalação** · Faça uma cópia dos saves. Escolha apenas o BIN da sua placa e grave por USB no ESPConnect em **`0x0`**. A imagem completa pode redefinir configurações. Confira **RUROUNIK R69** no menu inicial.
+
+          **Installation** · Back up your saves, then flash one matching image over USB at **`0x0`**. This resets OTA selection and may reset settings. Do not put a full image in the SD update folder.
+
+          ### ON / Meets
+
+          - Smooth mode presents completed frames. Fast Menus shortens the wait for the first frame during home navigation.
+          - Reduces redundant work during timer polling and the dress minigame. Includes fast item saves and faster Moon Terrace lookup.
+          - Keeps M!X-style audio, ESP-NOW and Bluetooth support. Host checks included Wonder Garden and translated Fantasy Meets. Physical board testing remains pending.
+
+          [R69 firmware source](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_R69_Source.zip) · [SHA-256 checksums](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/SHA256SUMS) · [Build instructions](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r69#instalação-em-português)
+          NOTES
+          gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R69_Source.zip dist/SHA256SUMS \
+            --target "$REV" --title "Rurounik R69 · ON / Meets · AMOLED 2.16 + LCD 1.54" --notes-file notes.md --draft
+          gh release download "$TAG" --dir verified
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+          echo "Published $TAG at $REV"
+      - name: Retire only the 15 merged and unchanged development branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/pulls?state=open" --jq length)" = 0
+          git init -q history
+          git -C history remote add origin "https://github.com/$GH_REPO.git"
+          git -C history fetch --no-tags --filter=tree:0 --depth=120 origin refs/heads/main
+          git -C history ls-remote --heads origin >current
+          leases=()
+          deletions=()
+          while read -r rev branch; do
+            test "$branch" != main
+            test "$(awk -v name="refs/heads/$branch" '$2==name {print $1}' current)" = "$rev"
+            git -C history merge-base --is-ancestor "$rev" "$REV"
+            leases+=("--force-with-lease=refs/heads/$branch:$rev")
+            deletions+=(":refs/heads/$branch")
+          done <<'BRANCHES'
+          80e569728c3b842ac47f12f289a599fa4490c47e colors-display-r01
+          e5f41482635e363b204672ed2415f7d34149b769 display-r02
+          1530707fb4bee0062e39fe250601eae959b247fa release-amoled-r12
+          9a1dd8e4bbacc98bda75aaa627560cf0e076be45 release-amoled-r26
+          b766715e75e1a08ca2cde9ed8d763f9ee5f816ec release-r15
+          f620e818668482695dfc193d8851b91556d377be release-r19
+          b4940b607725734f7f87e6a68341a84a5fcc3ff4 release-r41
+          e46c6630b7f2314143b66f4b0c330489227dc3c9 release-r45
+          0369c9725e818fef6bbcc065744737a621c97565 release-r58
+          3c51b0e6d43a5b3e9df0e971a557aaf99ba90de5 test-r59-meets-on
+          7e7a86762b33d2b05d639c8d5141643f271e2338 test-r60-nest-on
+          9f563246742a134e13f71e814c8d8058150762f8 test-r61-nest-on
+          5ad0357ee7813b35a5b07c6dbf2d75745c2c67af test-r64-nest-on
+          601b03d0bb87fa01ff6ac295df613030e66a62f3 vintage-classics-r04
+          37698bbcd62452429cc5a5b7363051df1d5cf230 wifi-classics-r03
+          BRANCHES
+          test "${#deletions[@]}" = 15
+          git -C history -c 'credential.helper=!gh auth git-credential' push --atomic "${leases[@]}" origin "${deletions[@]}"
+          git -C history ls-remote --heads origin
