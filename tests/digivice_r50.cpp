@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // g++ -std=c++20 -O2 -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/digivice_r50.cpp components/dmc/isa/unsp_amalgam.cpp -o /tmp/dvr50
-// /tmp/dvr50 your-unlocked-red.bin
+// /tmp/dvr50 your-digivice.bin
 // Compare accelerated spans against the independent single-step interpreter.
 #include "digivice.cpp"
+#include "digivice_test_rom.h"
 #include <cassert>
 #include <random>
 int main(int argc,char **argv) {
     assert(argc==2);
     const char *why=nullptr;
-    auto d=dv_open(argv[1],ARK,&why),ref=dv_open(argv[1],ARK,&why);
-    assert(d && ref && d->edition==0x25139b43);
+    U id=test_fingerprint(argv[1]);
+    auto d=dv_open(argv[1],id,&why),ref=dv_open(argv[1],id,&why);
+    assert(d && ref);
     auto &a=*d->cpu.m_core,&b=*ref->cpu.m_core;
     auto &op=d->draw;
     std::mt19937 rng(500);
@@ -17,6 +19,7 @@ int main(int argc,char **argv) {
               op.angle_result,op.skip_fade,op.shade,op.transform_args[0],
               op.transform_args[1],op.transform_args[2],op.init_args,op.init_flags,
               op.dimensions}) {
+        if(!ip){assert(d->model!=DV_ARK);continue;}
         bool enter=ip==op.begin[0] || ip==op.begin[1] || ip==op.begin[2];
         assert(ip && (enter || op.has_bp(ip)));
         U checked=0,refused=0;
@@ -66,7 +69,7 @@ int main(int argc,char **argv) {
                 if(trial%20==0){r[2]=0x8000;reject=true;}
             } else if(ip==op.skip_fade) {
                 p[4]=0x180;p[5]=0;
-                mem[0x1000]=rng()%2048;
+                mem[d->model==DV_D3?0xff5:d->model==DV_25?0x1248:0x1000]=rng()%2048;
                 if(trial%15==0){p[5]=1;reject=true;}
             } else if(ip==op.shade) {
                 p[8]=0x180;p[9]=0;p[10]=rng()%21;p[48]=rng()%33;

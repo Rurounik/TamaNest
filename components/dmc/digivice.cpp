@@ -137,13 +137,13 @@ struct Digivice final : UnspBus {
     }
     #include "digivice_pages.inc"
     Registers *state=nullptr;
-    unsigned pending=0,held=0,sample=0,scan=0;
-    // D-Ark reads six pins separately, once per guest frame. Queue edges
+    unsigned held=0,sample=0,scan=0;
+    // The ROMs read their own four to six pins once per scan. Queue edges
     // in order instead of OR-ing fast taps into a single chord.
     B press[8]={};
     unsigned push=0,pop=0;
     void scan_keys() {
-        if(model!=DV_ARK || push==pop) {sample=held|pending;pending=0;return;}
+        if(push==pop) {sample=held;return;}
         unsigned edge=press[pop%8];
         if(edge&sample) {sample=0;return;} // release between repeated taps
         sample=edge;++pop;
@@ -369,7 +369,7 @@ struct Digivice final : UnspBus {
         cpu.fault=false; cpu.accelerate=false;
         cpu.m_win_base=~0u;cpu.m_win_ptr=nullptr;cpu.m_win_mask=0;
         cpu.m_vectorbase=0xfff0;cpu.m_bus=this;cpu.m_ram=ram;cpu.m_ram_limit=RAM-1;
-        pending=held=sample=scan=0;push=pop=0;
+        held=sample=scan=0;push=pop=0;
         motion=nullptr;motion_byte=0;
         imu_addr=imu_phase=0;data_ready=single=false;
         awaiting_palette=frame=wait=irq=off=io_error=false;
@@ -404,9 +404,7 @@ struct Digivice final : UnspBus {
         unspent=0;
         clock_dac(us);
         const unsigned edge=keys&~held;
-        if(model==DV_ARK) {
-            if(edge && push-pop<8) {press[push%8]=B(edge);++push;}
-        } else pending|=edge;
+        if(edge && push-pop<8) {press[push%8]=B(edge);++push;}
         held=keys;
         // Reload D120 at 48 MHz. Advance the timer in bulk, including wrap.
         if(reg(0x7a00)&0x2000) {
@@ -424,6 +422,10 @@ struct Digivice final : UnspBus {
             }
 #ifndef DV_REFERENCE
             if(!(irq && !s.m_irq)) {
+                if(cpu.pc()==0x1ef && draw.upload) {
+                    unsigned used=upload_pairs(budget);
+                    if(used) {budget-=used;continue;}
+                }
                 if(cpu.pc()==0xc8c) {
                     unsigned used=led_pairs(budget);
                     if(used) {budget-=used;continue;}
@@ -596,7 +598,22 @@ Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,si
     // Check the absolute address as part of the fingerprint, too.
     static constexpr U waits[]={0,0xdf7ddd3a,0x4d870b32,0x01f42b45};
     d->wrap_poll=match(d->hw.poll-31,51,waits[d->model]);
-    d->pace.verified=d->model==DV_ARK && d->wrap_poll && match(0x5087f,279,0x073dc7f5);
+    // Validate the complete frame loop before coalescing worker turns.
+    // In particular the 25th firmware asks for 199 ticks, not 200.
+    static constexpr struct {
+        U start,words,id,measure,long_call;
+        H ticks;
+    } loops[]={
+        {},
+        {0x4af9d,277,0x8ea526e7,0x4b02c,0x55234,200},
+        {0x5087f,279,0x073dc7f5,0x5090e,0x5e747,200},
+        {0x4a2c4,222,0xeee6192c,0x4a2f6,0x50656,199}
+    };
+    const auto &timing=loops[d->model];
+    d->pace.verified=d->wrap_poll && match(timing.start,timing.words,timing.id);
+    d->pace.measure=timing.measure;
+    d->pace.period=timing.ticks;
+    d->pace.long_call=timing.long_call;
     d->draw.setup(d->model,match);
     static constexpr U codec[][3]={{},{0x578d5,0x57912,0x6e5dfac3},
         {0x60e37,0x60e74,0x559d5199},{0x52db1,0x52d74,0xef08e343}};
@@ -653,7 +670,7 @@ Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,si
     // All identification and cold probes are done. Try a single
     // unbuffered page reader. Retain the validated stdio fallback if
     // the mount cannot provide another descriptor during the handoff.
-    if(d->model==DV_ARK && d->staging) {
+    if(d->staging) {
         int fd=::open(path,O_RDONLY);
         if(fd>=0) {
             if(::lseek(fd,0,SEEK_END)==DV_BYTES) {

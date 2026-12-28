@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // g++ -std=c++20 -O2 -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/digivice_r73.cpp components/dmc/isa/unsp_amalgam.cpp -o /tmp/dvr73
-// /tmp/dvr73 your-d-ark.bin
+// /tmp/dvr73 your-digivice.bin
 // Compare the fast paths with single instructions, including all scratch
 // words, carries, shift state, the last cycle cost and return PC.
 #include "digivice.cpp"
@@ -23,14 +23,26 @@ int main(int argc,char**argv) {
       0x11395,0x1d629,0x31d04,0xfedf,
       0x1d7e8,0x1d812,0x1d82e,0x1d85f,0x3158f,0x315af,
       0xff49,0x31d6f,0x280f0,0x28291,0x4b8f8,0x289ea};
- for(U site:sites)for(int trial=0;trial<6000;trial++){
+ // Look up the verified physical PC in this revision, then compare
+ // against unmodified scalar instructions at that PC.
+ std::map<U,U> entry;
+ for(U pc=BOOT;pc-BOOT<PINNED/2;pc++) {
+     U key=d->draw.hot_key(pc);
+     if(!key || (key>>19)!=1)continue;
+     assert(!entry.count(key&0x7ffff));
+     entry[key&0x7ffff]=pc;
+ }
+ const U count=d->model==DV_25?15:d->model==DV_D3?27:sizeof(sites)/sizeof(U);
+ assert(entry.size()==count);
+ for(U site:sites)if(entry.count(site))for(int trial=0;trial<6000;trial++){
+     U actual=entry.at(site);
      auto &s=*d->cpu.m_core,&b=*ref->cpu.m_core;
      U bp=0x2100,sp=0x20f0;
      for(int i=-80;i<80;i++)d->ram[bp+i]=rand();
      for(int i=0;i<150;i++)d->ram[0x100+i]=rand();
      for(int i=0;i<6;i++)s.m_r[i]=H(rand());
      s.m_sb=rand()&15;
-     s.m_r[6]=(H(rand())&0xffc0)|(site>>16);s.m_r[7]=H(site);
+     s.m_r[6]=(H(rand())&0xffc0)|(actual>>16);s.m_r[7]=H(actual);
      s.m_r[0]=sp;
      H *p=d->ram+bp;
      if(site>=0x113f4 && site<=0x1208c) {
@@ -60,14 +72,7 @@ int main(int argc,char**argv) {
      b=s;memcpy(ref->ram,d->ram,2*RAM);
      U *r=s.m_r,ip=d->cpu.pc(),start=ip,at=ip,sr=r[6];int cost=0;
      const U limit=trial%4?500:rand()%150;
-     U used=0;
-     if(ip>=0x113f4 && ip<=0x1208c)used=d->next_channel(r,sr,s.m_sb,ip,at,cost,limit);
-     else if(ip==0x11395 || ip==0x280f0 || ip==0x28291 || ip==0x289ea || ip==0x4b8f8)
-       used=d->selector_entry(r,sr,s.m_sb,ip,at,cost,limit);
-     else if(ip>=0x1d629 && ip<=0x1d85f)used=d->selector_fields(r,sr,s.m_sb,ip,at,cost,limit);
-     else if(ip==0x315af || ip==0x3158f)used=d->keyframe(r,sr,s.m_sb,ip,at,cost,limit);
-     else if(ip==0xff49 || ip==0x31d6f)used=d->finish_channel(r,sr,s.m_sb,ip,at,cost,limit);
-     else if(ip==0x31d04 || ip==0xfedf)used=d->start_channel(r,sr,s.m_sb,ip,at,cost,limit);
+     U used=d->shared_block(d->draw.hot_key(ip),r,sr,s.m_sb,ip,at,cost,limit);
      assert(used<=limit);
      if(!used){
        assert(ip==start && at==start && !cost && sr==r[6]);
@@ -88,7 +93,8 @@ int main(int argc,char**argv) {
      }
      ++ok[start];
  }
- for(U addr:sites) {
+ for(auto [tag,addr]:entry) {
+     (void)tag;
      assert(ok[addr] && skip[addr] && ok[addr]+skip[addr]==6000);
      printf("%x matched %u, unchanged fallbacks %u\n",addr,ok[addr],skip[addr]);
  }

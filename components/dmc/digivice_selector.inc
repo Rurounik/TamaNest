@@ -40,7 +40,7 @@ unsigned selector_entry(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
         ip=alternate?0x282b5:0x282cc;at=ip-1;
         return alternate?32:38;
     }
-    if(ip==0x4b8f8 && !p[4] && ptr && ptr<RAM && ptr!=sp && left>=13 && !(ram[ptr]&0x2000)) {
+    if(ip==0x4b8f8 && !p[4] && ptr && ptr<RAM && ptr!=sp && left>=13 && !(ram[ptr]&(model==DV_25?0x8000:0x2000))) {
         *p=H(r[5]);r[1]=r[4]=0;r[3]=ptr;r[0]=sp+2;
         sr=p[1];at=ip+35;ip=((sr&63)<<16)|p[2];cost=10;
         return 13;

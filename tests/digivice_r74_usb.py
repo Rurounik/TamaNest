@@ -11,6 +11,8 @@ assert accept(b"[DIGIVICE] R74 blocks age 320000 us count 8")
 assert accept(b"[DIGIVICE] R74 blocks 0 us 1000123 999998 1000000 900000 0 0")
 assert not accept(b"[DIGIVICE] R74 blocks 0 us 123 123 123 123 123 name")
 assert not accept(b"[DIGIVICE] R74 blocks 0 us 1 2 3 4")
+assert accept(b"[DIGIVICE] R75 model DIGIVICE 25TH, LCD154")
+assert accept(b"[DIGIVICE] R75 model D-3 PAILDRAMON, AMOLED216")
 rows = []
 reader["evolution_summary"]([10,14], (14, 4, dict(enumerate([1000000]*4))), rows.append)
 assert "20.000 FPS, 2/2" in rows[-1]
@@ -19,10 +21,13 @@ assert "incompleta" in rows[-1]
 
 
 class Port:
+    def __init__(self, version):
+        self.version = version
+
     in_waiting = 256
     def read(self, n):
         return (b"[DIGIVICE] R74 blocks age 1000000 us count 3\r\n"
-                b"[DIGIVICE] R74 blocks 0 us 1000000 1200000 1000000 0 0 0\r\n")
+                b"[DIGIVICE] R74 blocks 0 us 1000000 1200000 1000000 0 0 0\r\n").replace(b"R74", self.version)
 
 
 def key(markers, save):
@@ -33,7 +38,9 @@ def key(markers, save):
 
 
 monitor = reader["monitor"]
-with patch.dict(monitor.__globals__, {"key_stop":key}), patch("time.monotonic", return_value=6.0):
-    monitor(Port(), rows.append)
-assert "16.667 FPS, 0/1" in rows[-1]
-print("D-Ark USB block alignment and filtering passed")
+for version in (b"R74", b"R75"):
+    rows.clear()
+    with patch.dict(monitor.__globals__, {"key_stop":key}), patch("time.monotonic", return_value=6.0):
+        monitor(Port(version), rows.append)
+    assert "16.667 FPS, 0/1" in rows[-1]
+print("Digivice USB block alignment and filtering passed for R74 and R75")

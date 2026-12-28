@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // g++ -DDV_DIRECT_IO -std=c++20 -O2 -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/digivice_r74.cpp components/dmc/isa/unsp_amalgam.cpp -o /tmp/dvr74
-// /tmp/dvr74 your-d-ark.bin
+// /tmp/dvr74 your-digivice.bin
 // Compare the fast paths with single instructions, including all scratch
 // words, carries, shift state, the last cycle cost and return PC.
 #include "digivice.cpp"
@@ -40,19 +40,32 @@ int main(int argc,char**argv) {
       0x4914b,0x39653,0x3965f,0x39698,0x3969f,0x125bb,
       0x125cc,0x125f6,0x5fe21,0x5fe42,0x5fe4a,0x5fecc,
       0x5fb5a,0x5fb68,0x60a2f,0x60a86};
- for(U site:sites)for(int trial=0;trial<6000;trial++){
+ // Look up the verified physical PC in this revision, then compare
+ // against unmodified scalar instructions at that PC.
+ std::map<U,U> entry;
+ for(U pc=BOOT;pc-BOOT<PINNED/2;pc++) {
+     U key=d->draw.hot_key(pc);
+     if(!key || (key>>19)!=0)continue;
+     assert(!entry.count(key&0x7ffff));
+     entry[key&0x7ffff]=pc;
+ }
+ const U count=d->model==DV_25?19:d->model==DV_D3?30:sizeof(sites)/sizeof(U);
+ assert(entry.size()==count);
+ for(U site:sites)if(entry.count(site))for(int trial=0;trial<6000;trial++){
+     U actual=entry.at(site);
      auto &s=*d->cpu.m_core,&b=*ref->cpu.m_core;
      U bp=0x2100,sp=0x20f0;
      for(int i=-80;i<80;i++)d->ram[bp+i]=rand();
      for(int i=0;i<150;i++)d->ram[0x100+i]=rand();
      for(int i=0;i<6;i++)s.m_r[i]=H(rand());
      s.m_sb=rand()&15;
-     s.m_r[6]=(H(rand())&0xffc0)|(site>>16);s.m_r[7]=H(site);
+     s.m_r[6]=(H(rand())&0xffc0)|(actual>>16);s.m_r[7]=H(actual);
      s.m_r[0]=sp;
      H *p=d->ram+bp;
-     assert(d->draw.fast_site(site));
+     assert(d->draw.fast_site(actual));
      s.m_r[5]=bp;
      U *regs=s.m_r;
+     const U desc=d->model==DV_D3?0xff1:0xffc;
      switch(site){
      case 0x114f0:case 0x11574:
        regs[0]=bp-1;p[76]=0x100;p[77]=0;
@@ -101,15 +114,15 @@ int main(int argc,char**argv) {
      case 0x39653:case 0x39698:
        regs[0]=bp-1;break;
      case 0x3965f:
-       regs[0]=bp-3;p[8]=0xffc;p[9]=p[3]=0;p[2]=trial%5?0x100:0xffc;
+       regs[0]=bp-3;p[8]=desc;p[9]=p[3]=0;p[2]=trial%5?0x100:desc;
        p[10]=rand()%16;regs[1]=rand()%24;
-       for(U k=0;k<4;k++)d->ram[0xffc+k]=rand();
+       for(U k=0;k<4;k++)d->ram[desc+k]=rand();
        break;
      case 0x3969f:
        regs[0]=bp-3;if(trial&1)p[25]=0;break;
      case 0x125bb:case 0x125cc:case 0x125f6:
        regs[0]=bp-(site==0x125bb?3:5);
-       p[50]=0x100;p[51]=0;break;
+       p[d->model==DV_ARK?50:49]=0x100;p[d->model==DV_ARK?51:50]=0;break;
      case 0x5fe21:
        for(U j=0;j<trial%5;j++)d->ram[sp+10-j]=0;
        break;
@@ -125,7 +138,7 @@ int main(int argc,char**argv) {
      b=s;memcpy(ref->ram,d->ram,2*RAM);
      U *r=s.m_r,ip=d->cpu.pc(),start=ip,at=ip,sr=r[6];int cost=0;
      const U limit=trial%4?500:rand()%150;
-     U used=d->ark_hot(r,sr,s.m_sb,ip,at,cost,limit);
+     U used=d->shared_block(d->draw.hot_key(ip),r,sr,s.m_sb,ip,at,cost,limit);
      assert(used<=limit);
      if(!used){
        assert(ip==start && at==start && !cost && sr==r[6]);
@@ -147,7 +160,8 @@ int main(int argc,char**argv) {
      }
      ++ok[start];
  }
- for(U addr:sites) {
+ for(auto [tag,addr]:entry) {
+     (void)tag;
      assert(ok[addr] && skip[addr] && ok[addr]+skip[addr]==6000);
      printf("%x matched %u, unchanged fallbacks %u\n",addr,ok[addr],skip[addr]);
  }

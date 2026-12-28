@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// D-Ark. One verified basic block per entry, ending at or before a
+// Common layout. One verified basic block per entry, ending at or before a
 // guest call, spin or return. No lookahead beyond the available slots.
 // Called only for a full PC registered by DrawOps::setup on this ROM.
 __attribute__((noinline))
 unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
     const U sp=r[0],bp=r[5];
+    const U display=model==DV_D3?0xff1:0xffc;
+    const U table_base=model==DV_D3?0x12ea:model==DV_25?0x1540:0x12f6;
     auto stop=[&](U next,U slots,int cycles=6) {
         at=next-1;ip=next;cost=cycles;return slots;
     };
@@ -18,7 +20,8 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
     case 0x490f3:case 0x4910f:
         if(left<20 || !sp || sp>=RAM-3 || (reg(0x705a)&0xf0))return 0;
         ram[sp]=H(bp);
-        reg(0x705b)=ram[sp+3];r[2]=reg(0x7050)=ip==0x490f3?0xa083:0xa0a3;
+        reg(0x705b)=ram[sp+3];r[2]=reg(0x7050)=model==DV_25?(ip==0x490f3?0xa0bf:0xa0af):
+            (ip==0x490f3?0xa083:0xa0a3);
         r[3]=0x7050;r[4]=0;
         return ret(ip+27,sp+2,20);
     case 0x4914b: {
@@ -35,7 +38,7 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
         U n=first?9:5;
         if(left<n || bp<3 || bp>=RAM-17 || sp!=bp-1)return 0;
         H *p=ram+bp;
-        if(first){p[8]=0xffc;p[9]=0;}
+        if(first){p[8]=H(display);p[9]=0;}
         p[first?10:17]=p[4];r[3]=p[-2]=16;r[4]=p[-1]=p[1];
         r[0]=bp-3;sr=nz(sr,r[4]);
         return stop(first?0x3965d:0x3969d,n,8);
@@ -43,11 +46,11 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
     case 0x3965f: {
         if(left<156 || bp<0x1003 || bp>=RAM-19 || sp!=bp-3)return 0;
         H *p=ram+bp;
-        if(p[8]!=0xffc || p[9] || p[3] || r[1]>65535)return 0;
+        if(p[8]!=display || p[9] || p[3] || r[1]>65535)return 0;
         U index=p[10]*r[1],dst=p[2]+1+4*index;
         if(index>=0x4000 || dst+3>=sp)return 0;
         p[11]=H(dst);p[12]=0;p[13]=4;p[14]=p[15]=p[16]=0;
-        for(U j=0;j<4;j++)p[19]=ram[dst+j]=ram[0xffc+j];
+        for(U j=0;j<4;j++)p[19]=ram[dst+j]=ram[display+j];
         r[0]=bp-1;r[1]=4;r[2]=r[3]=r[4]=sb=0;sr=UNSP_Z|UNSP_C;
         return stop(0x39698,156,2);
     }
@@ -69,15 +72,16 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
             r[2]=p[-2]=p[4];r[3]=p[-1]=p[5];r[4]=bp-1;sr&=0xfc00;
             return stop(0x125ca,13);
         }
-        U ptr=p[50];
-        if(sp!=bp-5 || !ptr || ptr+3>=sp || p[51])return 0;
+        const U arg=model==DV_ARK?50:49;
+        U ptr=p[arg];
+        if(sp!=bp-5 || !ptr || ptr+3>=sp || p[arg+1])return 0;
         const H *v=ram+ptr;
         U flags=v[2];
         if(ip==0x125cc) {
             U n=(flags&256)?28:34;
             if(left<n)return 0;
-            p[12]=H(r[1]);p[13]=H(r[2]);p[32]=(flags&256)?0:v[3];
-            r[2]=p[-4]=H(bp+14);p[-3]=0;p[-2]=p[32];r[3]=p[-1]=1;r[4]=bp-1;
+            p[12]=H(r[1]);p[13]=H(r[2]);p[arg-18]=(flags&256)?0:v[3];
+            r[2]=p[-4]=H(bp+14);p[-3]=0;p[-2]=p[arg-18];r[3]=p[-1]=1;r[4]=bp-1;
             sr=0;sb=(flags>>4)&15;
             return stop(0x125f4,n);
         }
@@ -286,7 +290,7 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
         H *p=ram+bp;
         if(ip==0x25a3d) {
             if(sp!=bp-3 || left<17)return 0;
-            p[0]=H(r[1]);p[5]=p[8]=0;p[6]=p[17];p[7]=0x12f6;
+            p[0]=H(r[1]);p[5]=p[8]=0;p[6]=p[17];p[7]=H(table_base);
             sr=(sr&0xfc00)|UNSP_Z;r[0]=bp-5;
         } else {
             bool first=ip==0x25a51;
@@ -304,7 +308,7 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
                 r[4]=p[3]=H(value);sr=nz(r[2]<<10,value);
                 return stop(0x25a8f,26);
             }
-            r[1]=offset;r[2]=0;p[9]=p[12]=0;p[10]=H(value);p[11]=0x12f6;
+            r[1]=offset;r[2]=0;p[9]=p[12]=0;p[10]=H(value);p[11]=H(table_base);
             sr=((src>>16)<<10)|UNSP_Z;
         }
         p[-1]=p[-3]=0;p[-2]=p[0];r[3]=p[-4]=40;r[4]=0;
@@ -348,4 +352,42 @@ unsigned ark_hot(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
     }
     default:return 0;
     }
+}
+
+// Only an instruction address is translated here. RAM, return addresses
+// and external reads remain those of the loaded cartridge. On a miss the
+// caller resumes on the original word with no state change.
+__attribute__((noinline))
+U shared_block(U key,U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
+    const U site=key&0x7ffff,delta=ip-site;
+    U next=site,last=site,used;
+    bool returns=false;
+    if(key>>19) {
+        switch(site) {
+        case 0x3158f:case 0x315af:
+            used=keyframe(r,sr,sb,next,last,cost,left);break;
+        case 0x31d04:case 0xfedf:
+            used=start_channel(r,sr,sb,next,last,cost,left);break;
+        case 0x31d6f:case 0xff49:
+            returns=true;
+            used=finish_channel(r,sr,sb,next,last,cost,left);break;
+        case 0x11395:case 0x280f0:case 0x28291:case 0x4b8f8:case 0x289ea:
+            returns=site==0x4b8f8 || site==0x289ea;
+            used=selector_entry(r,sr,sb,next,last,cost,left);break;
+        case 0x1d629:case 0x1d7e8:case 0x1d812:case 0x1d82e:case 0x1d85f:
+            used=selector_fields(r,sr,sb,next,last,cost,left);break;
+        default:
+            used=next_channel(r,sr,sb,next,last,cost,left);break;
+        }
+    } else {
+        used=ark_hot(r,sr,sb,next,last,cost,left);
+        // The conditional return at 0x12431 exists only at delta zero.
+        returns=site==0x490f3 || site==0x4910f || site==0x3969f ||
+                site==0x60a86 || site==0x25b3c;
+    }
+    if(used) {
+        at=last+delta;
+        ip=returns?next:next+delta;
+    }
+    return used;
 }

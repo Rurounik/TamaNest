@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // g++ -std=c++20 -O2 -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/digivice_r71.cpp components/dmc/isa/unsp_amalgam.cpp -o /tmp/dvr71
-// /tmp/dvr71 your-d-ark.bin
+// /tmp/dvr71 your-digivice.bin
 // Use the ordinary unSP decoder as the oracle, including the final
 // instruction, all temporary writes, the complete RAM and device registers.
 #include "digivice.cpp"
@@ -15,7 +15,7 @@ int main(int argc,char **argv) {
     auto d=dv_open(argv[1],test_fingerprint(argv[1]),&why),ref=dv_open(argv[1],test_fingerprint(argv[1]),&why);
     assert(d && ref);
     auto &a=*d->cpu.m_core,&b=*ref->cpu.m_core;
-    assert(d->model==DV_ARK);
+    assert(d->draw.root_step && (d->model==DV_25 || d->draw.actor));
     const auto &op=d->draw;
     // Read through the small DMA fallback across page boundaries.
     std::vector<B> expect(3*PAGE+17),actual(expect.size());
@@ -32,7 +32,8 @@ int main(int argc,char **argv) {
     // Exercise the arithmetic fallback without any memoized loop hits.
     d->math_loop=0;
     for(U ip:{op.actor,op.root_step}) {
-        assert(ip && op.has_bp(ip));
+        if(!ip)continue;
+        assert(op.has_bp(ip));
         U checked=0,refused=0;
         for(U trial=0;trial<12000;trial++) {
             const U bp=0x2100;

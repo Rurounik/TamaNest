@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // g++ -std=c++20 -O2 -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/digivice_r72.cpp components/dmc/isa/unsp_amalgam.cpp -o /tmp/dvr72
-// /tmp/dvr72 your-d-ark.bin
+// /tmp/dvr72 your-digivice.bin
 #include "digivice.cpp"
 #include "digivice_test_rom.h"
 #include <cassert>
@@ -12,25 +12,27 @@ static void clocks(Digivice *d) {
     assert(g.verified);
     H *p=d->ram;
     U base=200;
-    p[base+11]=200;p[base+12]=150;
+    const U ticks=d->model==DV_25?199:200;
+    assert(g.period==ticks);
+    p[base+11]=ticks;p[base+12]=ticks-50;
     for(U i=0;i<65536;i++) {
         g.clear();
         g.observe(H(i),base);
         assert(g.credit==0);
-        g.observe(H(i+200),base);
+        g.observe(H(i+ticks),base);
         assert(!g.credit);
-        g.observe(H(i+420),base);
-        p[base+9]=H(i+420);p[base-1]=50;
+        g.observe(H(i+2*ticks+20),base);
+        p[base+9]=H(i+2*ticks+20);p[base-1]=50;
         g.settle(p,base-2,base);
         assert(p[base-1]==34 && !g.armed);
         g.settle(p,base-2,base);
         assert(p[base-1]==34);
-        g.observe(H(i+604),base);assert(g.credit==4);
-        p[base+9]=H(i+604);p[base-1]=1;p[base+12]=199;
+        g.observe(H(i+3*ticks+4),base);assert(g.credit==4);
+        p[base+9]=H(i+3*ticks+4);p[base-1]=1;p[base+12]=ticks-1;
         g.settle(p,base-2,base);
-        assert(p[base-1]==1);p[base+12]=150;
+        assert(p[base-1]==1);p[base+12]=ticks-50;
         g.observe(H(i+1250),base);assert(!g.credit);
-        g.observe(H(i+1470),base);p[base-1]=52;
+        g.observe(H(i+1270+ticks),base);p[base-1]=52;
         g.settle(p,base-2,base);assert(!g.locked && p[base-1]==52);
     }
     dv_resync(d);
@@ -45,7 +47,7 @@ int main(int argc,char **argv) {
     Digivice *d=dv_open_fast(argv[1],id,&why,&pool[1],sizeof(FastMemory));
     Digivice *ref=dv_open_fast(argv[1],id,&why,&pool[1],sizeof(FastMemory)-1);
     assert(d && ref && dv_fast_memory(d) && !dv_fast_memory(ref));
-    assert(d->model==DV_ARK && d->ram==d->fast->ram && d->pixels==d->fast->pixels);
+    assert(d->ram==d->fast->ram && d->pixels==d->fast->pixels);
     assert(dv_stats(d).dma_kib==4 && !(uintptr_t(d->staging)&63));
     assert(d->staging>=d->fast->card &&
            d->staging+4096<=d->fast->card+sizeof(d->fast->card));
@@ -65,6 +67,7 @@ int main(int argc,char **argv) {
     std::mt19937 rng(720);
     for(U ip:{t.turn_emit,t.turn_tile,t.turn_begin,t.turn_xy,t.lookup,
               t.turn_init,t.turn_effect,t.turn_end,0x5ebd6u,0x5eca3u,0x5ecf3u}) {
+        if(d->model!=DV_ARK && (!ip || ip>=0x50000))continue;
         assert(ip);
         U executed=0,declined=0;
         const bool native=ip==t.turn_emit || ip==t.turn_tile || ip==t.turn_begin ||
@@ -75,8 +78,9 @@ int main(int argc,char **argv) {
             H *p=ram+base;
             for(int j=-12;j<64;j++)p[j]=H(rng());
             for(int j=0;j<32;j++)ram[base+100+j]=H(rng());
-            for(int j=0;j<32;j++)ram[0xffc+j]=H(rng());
-            ram[0x1011]=trial%7?trial%128:H(rng());
+            U first=d->model==DV_D3?0xff1:d->model==DV_25?0x1244:0xffc;
+            for(int j=0;j<32;j++)ram[first+j]=H(rng());
+            ram[first+21]=trial%7?trial%128:H(rng());
             p[0]=0x9800+(rng()%512);p[1]=rng()%5;p[4]=H(rng());
             p[16]=0x1024;p[17]=0;p[18]=0x1218;p[19]=0;
             p[51]=base+100;p[52]=0;

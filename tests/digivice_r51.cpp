@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // g++ -std=c++20 -O2 -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/digivice_r51.cpp components/dmc/isa/unsp_amalgam.cpp -o /tmp/dvr51
-// /tmp/dvr51 your-unlocked-red.bin
+// /tmp/dvr51 your-digivice.bin
 // Compare the accelerated path at each boundary with the single-step CPU.
 #include "digivice.cpp"
+#include "digivice_test_rom.h"
 #include <cassert>
 #include <random>
 int main(int argc,char **argv) {
     assert(argc==2);
     const char *why=nullptr;
-    auto d=dv_open(argv[1],ARK,&why),ref=dv_open(argv[1],ARK,&why);
-    assert(d && ref && d->edition==0x25139b43);
+    U id=test_fingerprint(argv[1]);
+    auto d=dv_open(argv[1],id,&why),ref=dv_open(argv[1],id,&why);
+    assert(d && ref);
     auto &a=*d->cpu.m_core,&b=*ref->cpu.m_core;
     auto &op=d->draw;
     std::mt19937 rng(5100);
     for(U ip:{op.fifo,op.bright[0],op.bright[1],op.effect_cell,op.parent,
               op.append,op.factors,op.coord,op.indices[0],op.indices[1]}) {
+        if(!ip){assert(d->model!=DV_ARK);continue;}
         const bool fifo=ip==op.fifo;
         assert(ip && (fifo || op.has_bp(ip)));
         U checked=0,refused=0;
@@ -66,7 +69,7 @@ int main(int argc,char **argv) {
                 if(trial%17==2){r[5]=RAM-10;reject=true;}
                 if(trial%17==3 && ip==op.append){mem[0x182]=0;mem[0x272]=bp-1;reject=true;}
             } else if(ip==op.indices[0] || ip==op.indices[1]) {
-                U slot=ip==op.indices[0]?15:7;
+                U slot=ip==op.indices[1]?7:d->model==DV_25?16:15;
                 d->put_pair(p+slot,trial%2?0x153000+rng()%4096:0xc000+rng()%5000);
                 if(trial%19==0){p[slot+1]=0x60;reject=true;}
                 if(trial%19==1){r[5]=RAM-1;reject=true;}
@@ -89,6 +92,7 @@ int main(int argc,char **argv) {
                 n=d->ark_fifo(r,mem,sr,to,d->pc,cost,budget);
                 if(n){r[6]=(sr&0xffc0)|(to>>16);r[7]=H(to);a.m_icount=100-cost;}
             } else n=d->native_bp(ip,r[6],d->word(ip),budget);
+            if(n>budget || (reject && n))fprintf(stderr,"ip %05x n %u budget %u reject %d trial %u\n",ip,n,budget,reject,trial);
             assert(n<=budget && (!reject || !n));
             for(U j=0;j<n;j++) {
                 ref->pc=ref->cpu.pc();

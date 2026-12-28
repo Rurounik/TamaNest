@@ -6,36 +6,38 @@
 // Set up the descriptor search and the two bank walks. Stop before the
 // first comparison or bit test. The guest still selects the actual slot.
 __attribute__((noinline))
-static U ark_begin(U *r,H *mem,U &sr,U &sb,const H *code,
+U ark_begin(U *r,H *mem,U &sr,U &sb,const H *code,
                    U &ip,U &at,int &cost,U left) {
     const U sp=r[0];
     if(sp<0x1020 || sp>=RAM-25)return 0;
     H *p=mem+sp;
-    if(ip==0x3951e) {
-        const U bit=mem[0xffc]&1;
+    const bool d3=model==DV_D3;
+    const U flags=d3?0xff1:0xffc;
+    if(ip==draw.begin[0]) {
+        const U bit=mem[flags]&1;
         p[0]=H(r[5]);p[-2]=3-bit;p[-3]=1-bit;
         p[-5]=p[-7]=p[-8]=0;p[-6]=1;
-        p[-9]=0x954f;p[-10]=3;
+        p[-9]=H(ip+49);p[-10]=3;
         r[0]=sp-11;r[5]=sp-7;r[3]=0;r[4]=sp-8;
-        ip=0x39582;sr=3;at=0x3954d;cost=9;
+        at=ip+47;ip+=100;sr=3;cost=9;
         return 39;
     }
-    const bool reserve=ip==0x395d2;
+    const bool reserve=ip==draw.begin[2];
     const U index=p[3],used=reserve?62:44;
     if(index>1 || left<used)return 0;
-    const U base=reserve?0xd7a:0xd7b;
+    const U base=(d3?0xd6f:0xd7a)+!reserve;
     p[0]=H(r[5]);
     p-=reserve?22:6;
     if(reserve) {
-        p[0]=mem[0xffc]>>11;
-        p[1]=code[0x6ffa4-BOOT+p[0]];
+        p[0]=mem[flags]>>11;
+        p[1]=code[(d3?0x5f114:0x6ffa4)-BOOT+p[0]];
         p[6]=H(base);p[7]=0;
-        sr=0x1803;
+        sr=d3?0x1403:0x1803;
     } else {
         p[3]=H(base);p[4]=0;sr&=0xfc00;
     }
     r[5]=p-mem;r[0]=r[5]-1;
-    ip=reserve?0x395ef:0x3958b;
+    ip+=reserve?29:9;
     // The addresses, index and bounds required by ark_bank are now valid.
     ark_bank(r,mem,sr,sb,ip,37,reserve?1:0);
     ip+=22;at=ip-1;cost=6;
@@ -97,9 +99,9 @@ static bool ark_origin(U *r,H *mem,U &sr,U &ip,U &at) {
     mem[dest]=H(r[1]);mem[dest+1]=H(r[2]);
     mem[dest+2]=mem[dest+3]=0;
     p[-6]=p[-2]=H(dest);p[-4]=H(dest+6);
-    p[-5]=p[-3]=p[-1]=0;p[-8]=1;p[-7]=0x2236;
+    p[-5]=p[-3]=p[-1]=0;p[-8]=1;p[-7]=H(ip+48);
     r[0]=bp-9;r[1]=r[4]=0;r[2]=bp-1;r[3]=dest;
-    sr=3;at=0x12234;ip=0x3581c;
+    sr=3;at=ip+46;ip=ip==0x12206?0x3581c:0x3a93a;
     return true;
 }
 
@@ -136,17 +138,17 @@ static bool ark_angle_result(U *r,H *mem,U &sr,U &ip,U &at) {
 // A palette can go straight to the next row if the effect flag or the
 // global intensity is clear. Check both live words, including the shift
 // register left by the first test.
-static U ark_skip_fade(U *r,H *mem,U &sr,U &sb,U &ip,U &at) {
+U ark_skip_fade(U *r,H *mem,U &sr,U &sb,U &ip,U &at) {
     if(r[5]>=RAM-5)return 0;
     H *p=mem+r[5];
     U ptr=p[4];
     if(!ptr || ptr>=RAM || p[5])return 0;
     U v=mem[ptr];
-    if((v&2) && mem[0x1000]>=1024)return 0;
+    if((v&2) && mem[reinterpret_cast<const H *>(boot)[ip-BOOT+12]]>=1024)return 0;
     r[3]=(v&2)?10:ptr;r[4]=0;
     sb=((v&1)<<3)|(sb>>1);
     sr=UNSP_Z|UNSP_C|3;
-    at=(v&2)?0x39a35:0x39a2b;ip=0x39b6b;
+    at=ip+((v&2)?18:8);ip=0x30000u|reinterpret_cast<const H *>(boot)[ip-BOOT+9];
     return v&2?16:9;
 }
 
@@ -171,11 +173,11 @@ static U ark_shade(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
         U addr=base+n;
         p[8]=H(addr);p[10]-=n;
         r[1]=p[51]<<5;r[2]=addr;r[3]=0;r[4]=mem[addr-1];
-        sr=UNSP_Z|3;sb=0;at=0x39abc;
+        sr=UNSP_Z|3;sb=0;at=ip+71;
     }
     if(!p[10] && left-used>=8) {
         p[10]=0xffff;r[4]=0xffff;
-        sr=(sr&0xfc00)|3|UNSP_C|UNSP_Z;at=0x39abe;ip=0x39b6b;
+        sr=(sr&0xfc00)|3|UNSP_C|UNSP_Z;at=ip+73;ip+=246;
         used+=8;
     }
     return used;
@@ -217,14 +219,14 @@ static U ark_init_args(U *r,H *mem,U &sr,U &ip,U &at,int &cost,U left) {
     H *p=mem+bp;
     if(!p[10]) {
         r[4]=0;sr=(sr&0xfc00)|UNSP_Z|UNSP_C;
-        ip=0x28166;at=0x28105;cost=5;
+        at=ip+3;ip+=100;cost=5;
         return 4;
     }
     if(left<18)return 0;
-    p[-7]=H((sr&0xfc00)|2);p[-6]=0x811a;
+    p[-7]=H((sr&0xfc00)|2);p[-6]=H(ip+24);
     p[-5]=p[7];p[-4]=p[8];p[-3]=p[-1]=0;p[-2]=15;
     r[0]=bp-8;r[2]=15;r[3]=0;r[4]=bp-1;
-    sr=p[-7];ip=0x4bdfc;at=0x28118;cost=9;
+    sr=p[-7];at=ip+22;ip=ip==0x28102?0x4bdfc:ip==0x2c85d?0x471e5:0x43baf;cost=9;
     return 18;
 }
 
@@ -273,7 +275,7 @@ static U ark_dimensions(U *r,H *mem,U &sr,U &sb,const H *code) {
 // RGB words and flags as the last completed iteration left them.
 __attribute__((noinline))
 U ark_bright(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
-    const bool copy=ip==0x397f9;
+    const bool copy=ip==draw.bright[0];
     const U bp=r[5],stride=copy?73:68,tmp=copy?17:53;
     if(bp>=RAM-tmp-3)return 0;
     H *p=mem+bp;
@@ -300,11 +302,11 @@ U ark_bright(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
         p[tmp]=v;p[tmp+1]=(last>>10)&31;p[tmp+2]=(last>>5)&31;p[tmp+3]=last&31;
         p[8]=H(dst+n);p[10]-=n;
         r[1]=last&0x3e0;r[2]=dst+n;r[3]=0;r[4]=last;
-        sr=UNSP_Z|3;sb=0;at=copy?0x39846:0x39b07;
+        sr=UNSP_Z|3;sb=0;at=ip+(copy?77:71);
     }
     if(!p[10] && left-used>=8) {
         p[10]=0xffff;r[4]=0xffff;sr=(sr&0xfc00)|UNSP_C|UNSP_Z|3;
-        at=copy?0x39848:0x39b09;ip=copy?0x398db:0x39b6b;used+=8;
+        at=ip+(copy?79:73);ip=0x30000u|reinterpret_cast<const H *>(boot)[at+1-BOOT];used+=8;
     }
     return used;
 }
@@ -317,6 +319,31 @@ U ark_fifo(U *r,H *mem,U &sr,U &ip,U &at,int &cost,U left) {
     const U count=r[14],src=r[2];
     if(!audio_sp || !cpu.m_core->m_irq || mem[0x706] || (r[15]&0x60)!=0x40 ||
        !count || count>8 || (src+count!=0x87e && src+count!=0x9be) || src>=RAM-7)return 0;
+    // D-3 and 25th clamp and double the mixer result before the
+    // port write. Keep the raw product in RAM, including on clipping.
+    // The branch selected for each sample determines the guest budget.
+    if(model!=DV_ARK) {
+        U n=0,used=0,value=0,gain=mem[0x9be];
+        U &sb=cpu.m_core->m_sb;
+        while(n<count) {
+            H raw=H((gain*U(int16_t(mem[src+n])))>>16);
+            bool high=int16_t(raw)>=0x3ffc,low=int16_t(raw)<-0x4000;
+            U slots=(high?23u:low?24u:25u)-(n+1==count);
+            if(slots>left-used)break;
+            used+=slots;++n;
+            value=high?0x7fef:low?0x8000:H(raw<<1);
+            if(!high && !low)sb=((sb<<1)|(raw>>15))&15;
+            mem[0x708]=raw;
+            write16(0x78f9,H(value));
+            mem[model==DV_D3?0xd6e:0xd36]=H(value);
+        }
+        if(!n)return 0;
+        r[2]=src+n;r[3]=0;r[4]=value;r[5]=gain;r[14]=count-n;
+        sr=(sr&0xfc00)|UNSP_C|(n==count?UNSP_Z:0);
+        if(n==count){at=0x949e;ip=0x94a1;cost=4;}
+        else {at=0x949f;cost=5;}
+        return used;
+    }
     const bool done=left>=count*19-1;
     U n=done?count:left/19;
     if(!n)return 0;
@@ -364,8 +391,8 @@ U ark_effect_cell(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
     p[16]=H(obj[10]+p[3]);p[17]=H(obj[11]+p[4]);
     p[19]=H((layer<<8)|((index-1)&255));sb=(layer>>8)&15;
     r[2]=p[-2]=H(bp+7);r[3]=p[-1]=0;r[4]=bp-1;r[0]=bp-5;
-    sr=p[-4]=2;p[-3]=0xf55c;
-    ip=0x28291;at=0x2f55a;
+    sr=p[-4]=H(ip>>16);p[-3]=H(ip+129);
+    at=ip+127;ip=0x20000u|reinterpret_cast<const H *>(boot)[at+1-BOOT];
     return used;
 }
 
@@ -388,10 +415,10 @@ static U ark_parent(U *r,H *mem,U &sr,U &ip,U &at,U left) {
     if(parent) {
         r[0]=bp-7;r[3]=p[-2]=H(parent+118);p[-1]=0;
         p[-4]=H(base+118);p[-3]=0;
-        p[-6]=1;p[-5]=0x2011;at=0x1200f;ip=0x3546f;
+        p[-6]=1;p[-5]=H(ip+90);at=ip+88;ip=ip==0x11fb7?0x3546f:0x3a58d;
     } else {
         r[0]=bp-5;r[3]=p[-2]=H(base+118);p[-1]=0;
-        p[-4]=1;p[-3]=0x202d;at=0x1202b;ip=0x35437;
+        p[-4]=1;p[-3]=H(ip+118);at=ip+116;ip=ip==0x11fb7?0x35437:0x3a555;
     }
     sr=3;
     return n;
@@ -463,6 +490,43 @@ static bool ark_coord(U *r,H *mem,U &sr,U &sb) {
     return true;
 }
 
+// Both families build text in RAM as well as reading it from a bank.
+// Retain the terminating test and the live pointer in the caller's frame.
+bool read_label_word(U *r,U &sr,U slot,U out) {
+    U bp=r[5];
+    if(bp>=RAM-std::max(slot+1,out))return false;
+    H *p=ram+bp;
+    U src=pair(p+slot);
+    if(!src || src>=0x3fffff || (src>=RAM && src<BOOT) ||
+       (src>=bp+slot && src<=bp+slot+1) || H(src)==65535)return false;
+    H value=read16(src);
+    put_pair(p+slot,src+1);p[out]=value;
+    r[1]=H(src);r[2]=src>>16;r[3]=H(src+1);r[4]=value;
+    sr=nz((src>>16)<<10,value);
+    return true;
+}
+
+// The 25th accumulates a 16-bit sum of a live input block. Process one
+// contiguous mapping at a time. Keep the caller's final bounds check.
+U sum_guest_words(U *r,U &sr,U left) {
+    U bp=r[5];
+    if(bp>=RAM-7 || left<16)return 0;
+    H *p=ram+bp;
+    U i=p[1],end=p[7],base=pair(p+5);
+    if(i>=end || base>=0x400000-i)return 0;
+    U addr=base+i;
+    U n=std::min({end-i,left/16, BLOCK/2-(addr&(BLOCK/2-1))});
+    if(addr<RAM && (addr+n>RAM || (addr<=bp+1 && addr+n>bp)))return 0;
+    const H *v=addr<RAM?ram+addr:rom_run(addr,n);
+    if(!v || !n)return 0;
+    U sum=p[0];
+    for(U j=0;j<n;j++)sum+=v[j];
+    addr+=n-1;
+    p[0]=H(sum);r[3]=H(addr);r[4]=p[1]=H(i+n);
+    sr=nzsc((addr>>16)<<10,i+n-1,1,i+n);
+    return 16*n;
+}
+
 // The evolution sequence scans ordinary cell indices between control
 // words. Leave every marker to the interpreter and stay in one mapping.
 U ark_indices(U *r,H *mem,U &sr,U &ip,U &at,U left) {
@@ -473,7 +537,13 @@ U ark_indices(U *r,H *mem,U &sr,U &ip,U &at,U left) {
     U ptr=p[slot]|(U(p[slot+1])<<16);
     U n=std::min<U>(scan?left/25:1,BLOCK/2-(ptr&(BLOCK/2-1)));
     if(!n || !H(ptr+n))return 0;
-    const H *src=rom_run(ptr,n);
+    if(!ptr)return 0;
+    if(ptr<RAM) {
+        if(model==DV_ARK)return 0;
+        n=std::min(n,RAM-ptr);
+        if(ptr<=bp+slot+1 && ptr+n>bp)return 0;
+    }
+    const H *src=ptr<RAM?mem+ptr:rom_run(ptr,n);
     if(!src || io_error)return 0;
     U j=0;
     while(j<n && src[j] && src[j]<0xf000)++j;
@@ -539,17 +609,19 @@ U ark_root_step(U *r,H *mem,U &sr,U &sb,unsigned left) const {
 // the post-decrement on either exit, even if there is nothing to draw.
 unsigned turn_begin(U *r,H *mem,U &sr,U &ip,U &at,int &cost) {
     U base=r[5];
-    if(base<=0x1011 || base>=RAM-22)return 0;
+    const H *op=reinterpret_cast<const H *>(boot)+(ip-BOOT);
+    const U index=op[12],limit=op[15];
+    if(base<=index || base>=RAM-22)return 0;
     H *p=mem+base;
     H n=H(p[4]-1);
     if(n&0x8000) {
         r[4]=p[4]=n;sr=nzsc(sr,n,65535,n+65536u);
-        at=ip+6;ip=0x2891d;cost=5;return 7;
+        at=ip+6;ip=0x20000u|op[7];cost=5;return 7;
     }
-    if(mem[0x1011]>127) {
-        U i=mem[0x1011];
-        r[4]=i;p[4]=n;p[20]=0;sr=nzsc(sr&63,i,65408,i+65409);
-        at=ip+17;ip=0x2891d;cost=5;return 14;
+    if(mem[index]>limit) {
+        U i=mem[index];
+        r[4]=i;p[4]=n;p[20]=0;sr=nzsc(sr&63,i,65535-limit,i+65536-limit);
+        at=ip+17;ip=0x20000u|op[7];cost=5;return 14;
     }
     U src=pair(p);
     if(src<BOOT || H(src)>=65534)return 0;
@@ -563,15 +635,16 @@ unsigned turn_begin(U *r,H *mem,U &sr,U &ip,U &at,int &cost) {
     at=ip+37;ip+=38;cost=6;
     return 32;
 }
-static bool turn_xy(U *r,H *mem,U &sr) {
+bool turn_xy(U *r,H *mem,U &sr) {
     U base=r[5];
-    if(base<=0x1010 || base>=RAM-52)return false;
+    const U yaddr=model==DV_D3?0x1005:model==DV_25?0x1258:0x1010;
+    if(base<=yaddr || base>=RAM-52)return false;
     H *p=mem+base;
     U desc=pair(p+51);
     if(desc<base+53 || desc>=RAM-10)return false;
-    p[25]=H(mem[desc+9]+p[23]+mem[0x100f]);
-    H y=H(p[24]-mem[desc+10]+mem[0x1010]);
-    r[3]=0x1010;r[4]=p[26]=H(y+240);
+    p[25]=H(mem[desc+9]+p[23]+mem[yaddr-1]);
+    H y=H(p[24]-mem[desc+10]+mem[yaddr]);
+    r[3]=yaddr;r[4]=p[26]=H(y+240);
     sr=nzsc(sr&63,y,240,y+240);
     return true;
 }
@@ -605,4 +678,50 @@ static unsigned lookup_rows(U *r,H *mem,U &sr,U &sb,U left) {
     r[2]=r[4]=0;r[3]=p[2]=i;sb=count>>12;
     sr=nzsc(0,0,0,0);
     return used;
+}
+
+// A second display pass in D-3 and 25th uses a shorter actor record.
+// Evaluate the live multipliers and clamp both channels before entering
+// the descriptor builder. Retain every intermediate field on the stack.
+static U object_opacity(U *r,H *mem,U &sr,U &sb) {
+    U bp=r[5];
+    if(bp<6 || bp>=RAM-55 || r[0]+1!=bp)return 0;
+    H *p=mem+bp;
+    U obj=p[54];
+    if(!obj || p[55] || obj+114>=bp-5)return 0;
+    H *v=mem+obj;
+    p[9]=p[35]=H(r[1]);p[10]=p[36]=H(r[2]);
+    U prod=v[113]*U(v[6]);
+    H x=H(prod)>>8,y=H(int16_t(v[114])>>3);
+    U slots=76;
+    p[37]=x;p[38]=64;p[39]=std::min<H>(x,64);slots+=x>64;
+    if(y&0x8000){p[42]=0;slots-=7;}
+    else{p[40]=y;p[41]=32;p[42]=std::min<H>(y,32);slots+=y>32;}
+    p[11]=p[39];p[12]=p[42];r[2]=p[-4]=H(bp+13);
+    p[-3]=p[-1]=0;p[-2]=v[8];
+    r[3]=0;r[4]=bp-1;r[0]=bp-5;sr=0;
+    sb=((v[114]&7)<<1)|((prod>>7)&1);
+    return slots;
+}
+
+// Pack both coordinates, flip bits, layer and palette. Yield at the
+// scale call so variations of its implementation are handled normally.
+static U object_descriptor(U *r,H *mem,U &sr,U &sb) {
+    U bp=r[5];
+    if(bp<8 || bp>=RAM-55 || r[0]+5!=bp)return 0;
+    H *p=mem+bp;
+    U obj=p[54];
+    if(!obj || p[55] || obj+112>=bp-7)return 0;
+    H *v=mem+obj;
+    U flags=v[4],layer=v[5],extra=(flags&0x600)==0x600;
+    p[43]=(v[2]&256)?0:p[12];p[44]=extra?v[107]:0;
+    p[24]=H((p[24]&0xfc0)|((flags&0x180)<<7)|((v[1]>>14)<<12)|(p[9]>>10));
+    p[25]=H((layer&255)|((layer>>9)<<8));
+    p[26]=H((p[26]&0xf000)|((flags&2)<<10)|((flags&4)<<8)|((flags&0x2000)>>4)|
+            ((p[11]&127)<<2)|((flags>>11)&3));
+    p[27]=H((p[44]<<8)|((p[43]&63)<<2)|((flags>>9)&3));
+    p[22]=v[110];p[23]=v[112];
+    r[2]=p[-6]=p[7];r[3]=p[-5]=p[8];r[4]=bp-5;r[1]=v[1];r[0]=bp-7;
+    sb=v[112]>>12;sr=0;
+    return 231+6*extra-((v[2]>>8)&1);
 }

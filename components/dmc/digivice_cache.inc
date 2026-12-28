@@ -70,12 +70,12 @@ void memo_init() {
     inner_math=inner[model];
     math_loop=sites[model][0]+20;
     draw.add_bp(math_loop);
-    // The verified D-Ark helper can run without recording scratch RAM.
+    // The verified division helper can run without recording scratch RAM.
     if(!draw.ratio)candidates[inner_math&255]=inner_math>>8;
     for(U ip:sites[model])if(ip) {
         // With the direct descriptor helpers, tracing this volatile
         // allocation loop costs more than walking the live entries.
-        if(ip==0x3951e && draw.find && draw.ark_alloc && draw.ark_desc &&
+        if(ip==draw.begin[0] && draw.find && draw.ark_alloc && draw.ark_desc &&
            draw.bank[0] && draw.bank[1] && draw.div16)continue;
         candidates[ip&255]=ip>>8;
     }

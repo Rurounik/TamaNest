@@ -11,6 +11,39 @@ static inline U nzsc(U sr,U x,U y,U v) {
     return nz(sr&~(UNSP_S|UNSP_C),v) | ((v&0x10000)>>10)
          | (((v>>9)^((x^y)>>8))&UNSP_S);
 }
+// Program two bytes per word through the original flash port. The RAM
+// routine is writable. Compare it against the entire validated code copy,
+// including the two latch waits. Never cross a page or a worker boundary.
+unsigned upload_pairs(U budget) {
+    auto &s=*cpu.m_core;
+    U *r=s.m_r;
+    U src=r[2],count=r[5],addr=state->address;
+    if(!count || count>0xffff || budget<22 || audio_sp || !src || src>=RAM ||
+       reg(0x7b41)!=0x12 || addr<PINNED || addr>=DV_BYTES-1 ||
+       memcmp(ram+0x1ef,boot+2*(draw.upload-BOOT),56))return 0;
+    U n=std::min({count,budget/22,RAM-src,(BLOCK-addr%BLOCK)/2});
+    if(!n)return 0;
+    U status=read16(0x7b40);
+    if(!(status&0x8000))return 0;
+    // Port 0x12 writes raw bytes. Reserve the page once, before
+    // touching the data or advancing the address and port latches.
+    B *dst=sector(addr);
+    if(!dst || io_error)return 0;
+    dst+=addr%BLOCK;
+    for(U i=0;i<n;i++) {
+        U v=ram[src+i];
+        dst[2*i]=B(v);dst[2*i+1]=B(v>>8);
+    }
+    reg(0x7b45)=ram[src+n-1]>>8;reg(0x7b40)=H(status);
+    state->address+=2*n;
+    r[1]=status;r[2]=src+n;r[5]=count-n;
+    s.m_sb=(ram[src+n-1]>>4)&15;
+    r[6]=nzsc(r[6],count-n+1,0xfffe,count-n+0x10000);
+    pc=0x20a;r[7]=r[5]?0x1ef:0x20b;
+    s.m_icount=r[5]?96:98;
+    return n*22;
+}
+
 // The 25th sends pairs of LED bits from a RAM routine during evolution.
 // Each complete iteration shifts two words and updates one GPIO latch.
 // There is no external edge consumer on this model. Recheck the code in
@@ -266,7 +299,34 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
             budget-=24;at=0x123fa;ip=0x60eeb;cost=9;break;
         }
         return 0;
+    case DrawOps::Path::SumWords: {
+        U used=sum_guest_words(r,sr,budget);
+        if(used){budget-=used;at=ip+15;cost=4;break;}
+        return 0;
+    }
+    case DrawOps::Path::Glyph: {
+        // Batch packing the layer, tile index and the next two arguments.
+        // The ROM call that actually emits the glyph remains a boundary.
+        U bp=r[5],sp=r[0];
+        if(budget<20 || bp>=RAM-22 || sp<3 || sp>=bp || !bp)return 0;
+        H *p=mem+bp;
+        p[19]=H((p[5]<<8)|((p[22]-1)&255));
+        r[2]=mem[sp-1]=H(bp+7);r[3]=mem[sp]=0;r[4]=sp;r[0]=sp-2;
+        s.m_sb=(p[5]>>8)&15;sr&=0xfc00;
+        budget-=20;at=ip+24;ip+=25;cost=6;break;
+    }
+    case DrawOps::Path::Advance:
+        if(budget>=10 && read_label_word(r,sr,0,22)) {
+            budget-=10;at=ip+10;ip+=11;cost=6;break;
+        }
+        return 0;
     case DrawOps::Path::Indices:
+        if(model==DV_25 && ip==draw.indices[0]) {
+            if(budget>=10 && read_label_word(r,sr,16,5)) {
+                budget-=10;at=ip+10;ip+=11;cost=6;break;
+            }
+            return 0;
+        }
         if((ip==draw.indices[0] || ip==draw.indices[1]) && budget>=23) {
             U used=ark_indices(r,mem,sr,ip,at,budget);
             if(used){budget-=used;cost=4;break;}
@@ -364,9 +424,21 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
         }
         return 0;
     case DrawOps::Path::Length:
-        if(ip==draw.length && hw.mul64 && hw.shift64 && budget>=237 && !audio_sp) {
-            U used=ark_length(r,mem,sr,s.m_sb,budget);
-            if(used){budget-=used;ip+=119;at=ip-1;cost=6;break;}
+        if((ip==draw.length || ip==draw.vector) && hw.mul64 && hw.shift64 && budget>=237 && !audio_sp) {
+            U used=ark_length(r,mem,sr,s.m_sb,budget,ip);
+            if(used){budget-=used;ip+=ip==draw.vector?132:119;at=ip-1;cost=6;break;}
+        }
+        return 0;
+    case DrawOps::Path::Opacity:
+        if(budget>=78 && !audio_sp) {
+            U used=object_opacity(r,mem,sr,s.m_sb);
+            if(used){budget-=used;ip+=97;at=ip-1;cost=6;break;}
+        }
+        return 0;
+    case DrawOps::Path::Descriptor:
+        if(budget>=237 && !audio_sp) {
+            U used=object_descriptor(r,mem,sr,s.m_sb);
+            if(used){budget-=used;ip+=256;at=ip-1;cost=6;break;}
         }
         return 0;
     case DrawOps::Path::Attributes:
@@ -661,10 +733,19 @@ unsigned local_run(unsigned budget) {
     int cost=0;
     while(budget && ip-BOOT<PINNED/2-1) {
         const H op=code[ip-BOOT];
-        if(!trace && __builtin_expect(draw.fast_site(ip),0) && !audio_sp &&
-           (!realtime || budget>=512)) {
-            U used=ark_hot(r,sr,s.m_sb,ip,at,cost,budget);
-            if(used){budget-=used;continue;}
+        if constexpr(!trace) {
+            U key=draw.hot_key(ip);
+            if(__builtin_expect(key!=0,0) && !audio_sp &&
+               (!realtime || budget>=(key>>19?384u:512u))) {
+                U used=shared_block(key,r,sr,s.m_sb,ip,at,cost,budget);
+                if(used){budget-=used;continue;}
+            }
+        }
+        if(!trace && op==0x4640 && ip==draw.settle && r[3] && r[3]<=0xffff && budget>=60) {
+            // Eleven iterations of an instruction-only settling loop.
+            U n=std::min(r[3],budget/60);
+            r[3]-=n;r[2]=0;sr=nzsc(sr,0,65535,65536);
+            budget-=60*n;at=ip+9;cost=4;continue;
         }
         const U a=(op>>9)&7, f=op>>12, mode=(op>>6)&7, n=(op>>3)&7, b=op&7, k=op&63;
         U next=ip+1,executed=ip;
@@ -672,12 +753,6 @@ unsigned local_run(unsigned budget) {
             // The compiler emits long runs of stack copies. Decode only
             // BP accesses here. A branch, hardware hook, out-of-range
             // operand or end of the slice always leaves this path.
-            if(!trace && __builtin_expect(ip-0x1d629<=0x236 || (op==0x9621 && ip-0x1204a<=0x42),0) &&
-               draw.selector && !audio_sp && (!realtime || budget>=384)) {
-                U used=ip<0x1d629?next_channel(r,sr,s.m_sb,ip,at,cost,budget)
-                                 :selector_fields(r,sr,s.m_sb,ip,at,cost,budget);
-                if(used){budget-=used;continue;}
-            }
             H word=op;
             for(;;) {
                 U dest=(word>>9)&7;
@@ -708,7 +783,7 @@ unsigned local_run(unsigned budget) {
                         // All iterations use the same five BP words. Their
                         // initial values and the three outputs were logged
                         // above. Avoid tracing the same inputs on every bit.
-                        bool once=trace && (model!=DV_ARK || memo->overflow);
+                        bool once=trace && memo->overflow;
                         budget-=divide_loop(r,mem+r[5],sr,s.m_sb,budget,once);
                         at=ip+26;
                         if(r[4]&0x8000) {ip+=27;cost=2;} else cost=4;
@@ -893,14 +968,6 @@ unsigned local_run(unsigned budget) {
             if(jump) next=(next+(mode?-k:k))&0x3fffff;
             cost=jump?4:2;
         } else if((op&0xf1c0)==0x0040 && a<6) {
-            if(!trace && !audio_sp && draw.selector && (!realtime || budget>=384)) {
-                U used=0;
-                if(ip==0x315af)used=keyframe(r,sr,s.m_sb,ip,at,cost,budget);
-                else if(ip==0x31d6f || ip==0xff49)used=finish_channel(r,sr,s.m_sb,ip,at,cost,budget);
-                else if(ip==0x1d812)used=selector_fields(r,sr,s.m_sb,ip,at,cost,budget);
-                else if(ip==0x1145b)used=next_channel(r,sr,s.m_sb,ip,at,cost,budget);
-                if(used){budget-=used;continue;}
-            }
             if(!trace && op==0x0043 && ip==draw.group && budget>=159) {
                 unsigned slots=setup_group(r,mem,sr,s.m_sb,code+(ip-BOOT));
                 if(slots) {
@@ -1009,14 +1076,8 @@ unsigned local_run(unsigned budget) {
                     unspent=budget;goto done;
                 }
             }
-            if(!trace && draw.selector && !audio_sp && (!realtime || budget>=384) &&
-               (ip==0x280f0 || ip==0x28291 || ip==0x289ea || ip==0x4b8f8 || ip==0x3158f || ip==0x11395)) {
-                U used=ip==0x3158f?keyframe(r,sr,s.m_sb,ip,at,cost,budget)
-                                    :selector_entry(r,sr,s.m_sb,ip,at,cost,budget);
-                if(used){budget-=used;continue;}
-            }
             if(draw.special_entry(ip)) {
-                if(!trace && ip-0x3951e<=0xb4 && budget>=39 && !audio_sp &&
+                if(!trace && budget>=39 && !audio_sp &&
                    (ip==draw.begin[0] || ip==draw.begin[1] || ip==draw.begin[2])) {
                     U used=ark_begin(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
                     if(used){budget-=used;continue;}
@@ -1062,7 +1123,7 @@ unsigned local_run(unsigned budget) {
                         cost=10;budget-=slots;continue;
                     }
                 }
-                if(ip==draw.norm && (!trace || model==DV_ARK) && budget>=18 && r[0]<RAM-4 && r[0]+2!=audio_sp) {
+                if(ip==draw.norm && budget>=18 && r[0]<RAM-4 && r[0]+2!=audio_sp) {
                     if constexpr(trace) {
                         // Return flags, return PC, both limbs and saved BP.
                         for(U j=1;j<=4;j++)load(r[0]+j);
@@ -1092,10 +1153,6 @@ unsigned local_run(unsigned budget) {
                         H *bp=mem+r[0];sr=bp[1];at=ip+(wide?138:139);
                         ip=((sr&63)<<16)|bp[2];r[0]+=2;
                         cost=10;budget-=slots;continue;
-                    }
-                    if(draw.selector && !audio_sp && (!realtime || budget>=384)) {
-                        U used=start_channel(r,sr,s.m_sb,ip,at,cost,budget);
-                        if(used){budget-=used;continue;}
                     }
                 }
                 if((ip==hw.shift64 || ip==hw.mul64) && budget>=71 && r[0]>=5 && r[0]<RAM-10) {
@@ -1147,12 +1204,6 @@ unsigned local_run(unsigned budget) {
                 executed=ip+1+sub;next=executed+2;cost=4;budget-=1+sub;
             } else {store(r[0]--,H(r[5]));cost=6;}
         } else if(f<=13 && mode!=2 && a<6 && f!=5 && f!=7) {
-            if(!trace && ((op==0x0b0d && ip-0x113f4<=0x52) || ip==0x1d82e) &&
-               draw.selector && !audio_sp && (!realtime || budget>=384)) {
-                U used=ip==0x1d82e?selector_fields(r,sr,s.m_sb,ip,at,cost,budget)
-                                  :next_channel(r,sr,s.m_sb,ip,at,cost,budget);
-                if(used){budget-=used;continue;}
-            }
             U x=H(r[a]),y,addr=0;
             if(!trace && budget>=2 && ip-BOOT<PINNED/2-4) {
                 const H *q=code+(ip-BOOT);
@@ -1352,12 +1403,12 @@ unsigned local_run(unsigned budget) {
             if(!trace && realtime) {
                 // Re-enter on the CALL itself, before changing its arguments.
                 if(burst && !--burst) {unspent=budget;++pace.limited;goto done;}
-                if(ip==0x5090e || ip==0x5091c)frame_call(ip,r);
+                if(ip==pace.measure || ip==pace.measure+14)frame_call(ip,r);
             }
             if(!trace && realtime && budget<2900 && memo) {
                 U dest=(k<<16)|code[ip-BOOT+1];
                 if(candidates[dest&255]==(dest>>8) && dest>=BOOT &&
-                   (budget<1600 || (pace.verified && dest==0x5e747))) {unspent=budget;goto done;}
+                   (budget<1600 || (pace.verified && dest==pace.long_call))) {unspent=budget;goto done;}
             }
             next++;
             store(sp,H(next));store(sp-1,(sr&0xffc0)|(next>>16));
@@ -1384,19 +1435,19 @@ unsigned local_run(unsigned budget) {
         } else if((op&0xffc0)==0xfe80) {
             next=(k<<16)|code[ip-BOOT+1];cost=5;
         } else if((op&0xffc0)==0xfe00) {
-            if(!trace && ip==draw.turn_init && budget>=21 && r[5]>0x1011 && r[5]<RAM-19) {
+            if(!trace && ip==draw.turn_init && budget>=21 && r[5]>code[ip-BOOT+2] && r[5]<RAM-19) {
                 H *p=mem+r[5];
-                U i=mem[0x1011];
-                p[16]=H(0x1014+H(i<<2));p[17]=U(0x1014+H(i<<2))>>16;
-                r[4]=p[18]=H(0x1214+i);r[3]=p[19]=(0x1214+i)>>16;
-                r[1]=0x1214;r[2]=0;s.m_sb=((s.m_sb<<2)|(i>>14))&15;
+                U i=mem[code[ip-BOOT+2]],objects=code[ip-BOOT+7],order=code[ip-BOOT+19];
+                p[16]=H(objects+H(i<<2));p[17]=(objects+H(i<<2))>>16;
+                r[4]=p[18]=H(order+i);r[3]=p[19]=(order+i)>>16;
+                r[1]=order;r[2]=0;s.m_sb=((s.m_sb<<2)|(i>>14))&15;
                 sr=nzsc(sr&63,0,0,r[3]);
                 at=ip+24;ip+=25;cost=6;budget-=21;continue;
             }
-            if(!trace && ip==draw.turn_end && budget>=14 && r[5]>0x1011 && r[5]<RAM-1) {
-                ++mem[0x1011];sr&=0x3ff;
+            if(!trace && ip==draw.turn_end && budget>=14 && r[5]>code[ip-BOOT+2] && r[5]<RAM-1) {
+                ++mem[code[ip-BOOT+2]];sr&=0x3ff;
                 advance_cell(r,mem+r[5],sr);
-                at=ip+15;ip=0x286d3;cost=5;budget-=14;continue;
+                at=ip+15;ip=0x20000u|code[ip-BOOT+16];cost=5;budget-=14;continue;
             }
             if(!trace && ip==draw.turn_effect && budget>=136 &&
                prepare_effect<true>(r,mem,sr,s.m_sb,code[ip-BOOT+2])) {

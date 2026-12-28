@@ -4,6 +4,7 @@
 // All outputs, including scratch words, are guest state. No texture or
 // palette values are assumed constant between calls.
 struct DrawOps {
+    U upload=0,settle=0,sum_words=0,glyph[2]={},advance=0;
     U ratio=0,norm64=0,shl64=0,high=0,low=0;
     U parent=0,append=0,factors=0,coord=0,indices[2]={};
     U fifo=0,bright[2]={},effect_cell=0;
@@ -11,6 +12,7 @@ struct DrawOps {
     U begin[3]={},child=0,origin=0,angle=0,angle_result=0,skip_fade=0,shade=0;
     U ark_fill=0,ark_search=0;
     U window=0,axes=0,bank[3]={},palette_row=0,div16=0;
+    U vector=0,opacity=0,descriptor=0;
     U magnitude=0,history=0,length=0,attributes=0;
     U channels[2]={},actor=0,root_step=0;
     bool imu=false,selector=false;
@@ -53,48 +55,79 @@ struct DrawOps {
         B tag=bp_site[bucket(pc)];
         return tag && (tag==B(pc>>6) || tag==0xff);
     }
-    // Upper bits plus the bucket recover the full PC. A collision
-    // disables one shortcut, never a check. Zero is outside the boot map.
-    H hot[256]={};
-    static U hot_index(U pc) {return (pc^(pc>>10))&255;}
-    void register_hot(U pc) {hot[hot_index(pc)]=H(pc>>8);}
-    bool fast_site(U pc) const {return hot[hot_index(pc)]==(pc>>8);}
+    // The tag and low byte of the bucket identify the complete word PC.
+    // Bits 12..30 select a shared block by its D-Ark layout address.
+    // The top bit distinguishes the shorter (384 slot) descriptor budget.
+    U hot[256]={},multiplier=0;
+    U hot_index(U pc) const {return (pc^((pc>>9)*multiplier))&255;}
+    U hot_key(U pc) const {
+        const U word=hot[hot_index(pc)];
+        return (word&4095)==(pc>>8)?word>>12:0;
+    }
+    bool fast_site(U pc) const {return hot_key(pc)!=0;}
     template<class Match>
     void setup(DvModel model,Match match) {
+        // All three use the same compiler. Only register exact, complete
+        // matches, including relocated branches and stack layout changes.
+        // A blank entry means the cartridge needs its own implementation.
+        struct Span { U pc,hash; };
+        struct Group { Span ark,d3,white; H length; B first,count; };
+        static constexpr Group groups[]={
+            {{0x123fc,0x67e66588},{0x16f3a,0x67e66588},{0,0}             , 18, 0,1},
+            {{0x124af,0x98ed7f8d},{0,0}             ,{0,0}             ,147, 1,1},
+            {{0x25a2f,0x1417b9c5},{0x2a145,0x12bcd5a8},{0x28d37,0xe7d79432}, 96, 2,4},
+            {{0x25b3c,0x93de49fd},{0x2a252,0xe95b170f},{0x28e44,0x71306089},301, 6,1},
+            {{0x285b1,0x7f6569df},{0x2cd0c,0x7f6569df},{0x2e055,0x7f6569df},135, 7,1},
+            {{0x114f0,0xc95814b6},{0x171b3,0xc95814b6},{0,0}             , 69, 8,1},
+            {{0x11574,0x10999d3e},{0x17237,0x10999d3e},{0,0}             ,216, 9,1},
+            {{0x12236,0x0061f57a},{0x17ebd,0xf21f31e2},{0,0}             ,254,10,3},
+            {{0x12413,0xce4b4172},{0,0}             ,{0,0}             ,156,13,3},
+            {{0x490f3,0x49d296fd},{0x44cfe,0x49d296fd},{0x431e4,0xc35fbc75}, 56,16,2},
+            {{0x4914b,0x48708960},{0x44d56,0x48708960},{0,0}             , 25,18,1},
+            {{0x39653,0x98d17af2},{0x3c10d,0xeedffdef},{0,0}             , 94,19,4},
+            {{0x125bb,0xf81cf1de},{0x181c4,0x75789f49},{0x14c8f,0xa0aa0063},120,23,3},
+            {{0x5fe21,0xa1adf69e},{0x56756,0xbec1ecea},{0x51cb8,0xeb7498a4},182,26,4},
+            {{0x5fb5a,0xa7663252},{0x56660,0xe9da6b99},{0x51bc2,0x6aa006ca}, 25,30,2},
+            {{0x60a2f,0x0a6716e9},{0x574cd,0x7b26b1e6},{0x529b6,0xc729c9a2}, 94,32,2},
+            {{0x1d7de,0x2cebaa0f},{0x1f317,0x18a9944c},{0x1f88c,0x545627ef},277,34,4},
+            {{0x289ea,0x65cb8adf},{0x2d145,0x65cb8adf},{0x2e48e,0x65cb8adf}, 96,38,1},
+            {{0x280f0,0xfee368c1},{0x2c84b,0xfff3a110},{0x2db94,0x8de10f46}, 18,39,1},
+            {{0x28291,0x09bd7017},{0x2c9ec,0x30c3908c},{0x2dd35,0xc2478110}, 61,40,1},
+            {{0x4b8f8,0x8d401f0e},{0x46ce1,0x8d401f0e},{0x436d5,0x4d4361ee}, 36,41,1},
+            {{0x3158f,0xb35af9c5},{0x38ecd,0x2c6f4d7e},{0x366a4,0xff31e192}, 71,42,2},
+            {{0x31d04,0x53a8b488},{0x39642,0xca8db460},{0x36e19,0xb2441d28},139,44,2},
+            {{0x0fedf,0x58cfcc88},{0x387a3,0x2333d205},{0x35039,0x669b7d9c},140,46,2},
+            {{0x1d629,0x7f9f6d4b},{0x1f162,0x7f9f6d4b},{0x1f6d7,0x7f9f6d4b}, 42,48,1},
+            {{0x11395,0xe0ca374f},{0x17058,0xe0ca374f},{0,0}             , 77,49,1},
+            {{0x113e2,0xd1533f2e},{0x170a5,0x4967be9e},{0,0}             ,121,50,5},
+            {{0x1203a,0xfc5c8a4a},{0x17cc1,0x60beeb12},{0,0}             , 99,55,5},
+            {{0x1145b,0x816fe3f0},{0x1711e,0x612bc2de},{0,0}             , 57,60,1},
+        };
+        static constexpr B offsets[]={
+            0,0,0,14,34,68,0,0,0,0,0,87,184,0,15,30,
+            0,28,0,0,12,69,76,0,17,59,0,33,41,171,0,14,
+            0,87,10,52,80,129,0,0,0,0,0,32,0,107,0,106,
+            0,0,18,38,58,79,100,16,32,48,65,82,0,
+        };
+        static_assert(sizeof(offsets)==61);
+        multiplier=model==DV_ARK?58u:model==DV_D3?24u:23u;
+        selector=true;
+        for(auto &g:groups) {
+            const Span &site=model==DV_ARK?g.ark:model==DV_D3?g.d3:g.white;
+            if(!site.pc)continue;
+            const bool desc=g.first>=34;
+            if(!match(site.pc,g.length,site.hash) ||
+               (g.ark.pc==0x25b3c && !match(site.pc+0x6c1,3,0x80610e8d))) {
+                if(desc)selector=false;
+                continue;
+            }
+            for(U j=0;j<g.count;j++) {
+                U offset=offsets[g.first+j],pc=site.pc+offset;
+                U key=g.ark.pc+offset;
+                hot[hot_index(pc)]=(pc>>8)|(key<<12)|(desc?0x80000000u:0u);
+            }
+        }
         if(model==DV_ARK) {
-            // Validated CPU spans.
-            if(match(0x123fc,18,0x67e66588))register_hot(0x123fc);
-            if(match(0x124af,147,0x98ed7f8d))register_hot(0x124af);
-            if(match(0x25a2f,96,0x1417b9c5))
-                for(U pc:{0x25a2f,0x25a3d,0x25a51,0x25a73})register_hot(pc);
-            if(match(0x25b3c,301,0x93de49fd) && match(0x261fd,3,0x80610e8d))register_hot(0x25b3c);
-            if(match(0x285b1,135,0x7f6569df))register_hot(0x285b1);
-            if(match(0x114f0,69,0xc95814b6))register_hot(0x114f0);
-            if(match(0x11574,216,0x10999d3e))register_hot(0x11574);
-            if(match(0x12236,254,0x0061f57a))
-                for(U pc:{0x12236,0x1228d,0x122ee})register_hot(pc);
-            if(match(0x12413,156,0xce4b4172))
-                for(U pc:{0x12413,0x12422,0x12431})register_hot(pc);
-            if(match(0x490f3,56,0x49d296fd))
-                for(U pc:{0x490f3,0x4910f})register_hot(pc);
-            if(match(0x4914b,25,0x48708960))register_hot(0x4914b);
-            if(match(0x39653,94,0x98d17af2))
-                for(U pc:{0x39653,0x3965f,0x39698,0x3969f})register_hot(pc);
-            if(match(0x125bb,120,0xf81cf1de))
-                for(U pc:{0x125bb,0x125cc,0x125f6})register_hot(pc);
-            if(match(0x5fe21,182,0xa1adf69e))
-                for(U pc:{0x5fe21,0x5fe42,0x5fe4a,0x5fecc})register_hot(pc);
-            if(match(0x5fb5a,25,0xa7663252))
-                for(U pc:{0x5fb5a,0x5fb68})register_hot(pc);
-            if(match(0x60a2f,94,0x0a6716e9))
-                for(U pc:{0x60a2f,0x60a86})register_hot(pc);
-            selector=match(0x1d7de,277,0x2cebaa0f) && match(0x289ea,96,0x65cb8adf) &&
-                match(0x280f0,18,0xfee368c1) && match(0x28291,61,0x09bd7017) &&
-                match(0x4b8f8,36,0x8d401f0e) && match(0x3158f,71,0xb35af9c5) &&
-                match(0x31d04,139,0x53a8b488) && match(0xfedf,140,0x58cfcc88) &&
-                match(0x1d629,42,0x7f9f6d4b) && match(0x11395,77,0xe0ca374f) &&
-                match(0x113e2,121,0xd1533f2e) && match(0x1203a,99,0xfc5c8a4a) &&
-                match(0x1145b,57,0x816fe3f0);
             if(match(0x4be00,86,0xce025444))ark_fill=0x4be00;
             if(match(0x4bba1,95,0xd3eeba28))ark_search=0x4bba4;
             if(match(0x1ffed,18,0x4c7b4394)) {
@@ -320,7 +353,55 @@ struct DrawOps {
             }
             U child_pc=d3?0x168c3:0x135fc;
             if(match(child_pc,127,d3?0x925c6b08:0x8892d922))child=child_pc;
+            auto verified=[&](U addr,U words,U first,U second) {
+                return match(addr,words,d3?first:second)?addr:0u;
+            };
+            length=verified(d3?0x1814b:0x14c16,119,0xf0b24b46,0x7a85b0c2);
+            attributes=verified(d3?0x1823f:0x14d0a,168,0xdd52d12d,0xdd52d12d);
+            vector=verified(d3?0x19189:0x19a42,132,0x1a30b33e,0x60457061);
+            opacity=verified(d3?0x19236:0x19aef,97,0xfc1519e0,0xfc1519e0);
+            descriptor=verified(d3?0x1929a:0x19b53,256,0x97a59b6b,0x97a59b6b);
+            // Recheck the copy in guest RAM before every use. The same
+            // addresses also host unrelated code during reset.
+            if(match(0x1fd68,28,0xfe143bfc))upload=0x1fd68;
+            if(match(0x952d,11,0x36a561a9))settle=0x952d;
+            if(!d3 && match(0x3700f,16,0xc1ac08e4))sum_words=0x3700f;
+            if(!d3 && match(0x33a18,11,0x521b0079))indices[0]=0x33a18;
+            for(U j=0;j<2;j++) {
+                U addr=(d3?0x36509:0x33d47)+j*0x256;
+                if(match(addr,25,0x703b9677))glyph[j]=addr;
+            }
+            U next=d3?0x3669f:0x33edd;
+            if(match(next,11,0x3ba7ba12))advance=next;
+            if(match(0x941b,134,d3?0x0e9120e0:0xb02a2960))fifo=0x941b;
+            // These loops share the instruction layout, but the data bank,
+            // sprite limit and continuation PC depend on the cartridge.
+            turn_emit=verified(d3?0x2cf7f:0x2e2c8,232,0x94170154,0x94170154);
+            if(mul)turn_tile=verified(d3?0x2cf69:0x2e2b2,22,0x60bca9b1,0x60bca9b1);
+            turn_effect=verified(d3?0x2cec6:0x2e20f,160,0xb2b30ee6,0x95844854);
+            turn_init=verified(d3?0x2ce15:0x2e15e,25,0x77d66eb4,0xa8172df0);
+            turn_begin=verified(d3?0x2ce2e:0x2e177,38,0xa9b5df96,0x7bdf9093);
+            turn_xy=verified(d3?0x2cea0:0x2e1e9,27,0xeb30d0fe,0x5f2fa640);
+            turn_end=verified(d3?0x2d067:0x2e3b0,17,0x0038009c,0x497b7090);
+            bright[0]=verified(d3?0x3c2b3:0x39780,81,0x7f4d91f0,0xf89bc247);
+            bright[1]=verified(d3?0x3c57a:0x39a47,75,0x9f2123a9,0x05a56204);
+            skip_fade=verified(d3?0x3c4dd:0x399aa,20,0x81a09f4e,0xc0f8d854);
+            shade=verified(d3?0x3c52f:0x399fc,75,0xb73f823b,0x01b5ec7f);
+            effect_cell=verified(d3?0x364a3:0x33ce1,130,0x5b21b94c,0x9a99f424);
+            init_args=verified(d3?0x2c85d:0x2dba6,24,0xc368f560,0x52b957cb);
+            if(ratio)root_step=verified(d3?0x46e5d:0x43827,27,0xd22118e3,0x4c3e4245);
             if(d3) {
+                if(match(0x170a5,121,0x4967be9e))channels[0]=0x170a5;
+                if(match(0x17cc1,99,0x60beeb12))channels[1]=0x17cc1;
+                if(mul && match(0x1a0b1,64,0x4902dbed))actor=0x1a0b1;
+                if(match(0x12c21,20,0xc3401c98))ark_zero=0x12c21;
+                if(match(0x3c0bf,78,0x9a1adbee) && match(0x3c16b,5,0xd7276c5e))ark_alloc=0x3c0bf;
+                if(match(0x3bfd8,49,0xfb49ef46))begin[0]=0x3bfd8;
+                if(bank[0] && match(0x3c03c,9,0xa8799406))begin[1]=0x3c03c;
+                if(bank[1] && match(0x3c08c,29,0xf4e44959))begin[2]=0x3c08c;
+                if(match(0x17c3e,118,0xebaae842))parent=0x17c3e;
+                if(match(0x17e8d,48,0x4043f8f2))origin=0x17e8d;
+                if(match(0x361d0,35,0x0ba78197))indices[0]=0x361d0;
                 if(match(0x17e1b,51,0x9a23a14e))transform_args[0]=0x17e1b;
                 if(match(0x17e4f,29,0x92dd68ed))transform_args[1]=0x17e4f;
                 if(match(0x17e6c,30,0x1127a21b))transform_args[2]=0x17e6c;
@@ -330,6 +411,7 @@ struct DrawOps {
         if(match(p.scale,57,p.scale_id))scale=p.scale;
         if(match(p.small,508,p.small_id))small=p.small+0x170;
         if(match(p.wide,500,p.wide_id))wide=p.wide+0x169;
+        if(!wide || !small)channels[0]=channels[1]=0;
         if(model==DV_ARK && ratio==0x60140 && match(0x4bab6,27,0xf4129944))root_step=0x4bab6;
         if(model==DV_ARK && wide==0x31d04 && small==0xfedf) {
             if(match(0x113e2,121,0xd1533f2e))channels[0]=0x113e2;
@@ -349,7 +431,7 @@ struct DrawOps {
         ArkZero,Rotate,Text,Center,Record,Children,
         Find,High,Scan,Cells,Slots,Stack,
         Stage,Place,Emit,TurnEmit,TurnTile,TurnBegin,
-        TurnXy,Lookup,Copy,Fade,
+        TurnXy,Lookup,Copy,Fade,SumWords,Glyph,Advance,Opacity,Descriptor,
     };
     // Compact key includes the entire pinned PC. Linear probing also
     // covers D-3 and 25th sites that share a D-Ark bucket.
@@ -370,6 +452,9 @@ struct DrawOps {
         handlers[i]=pc|(U(path)<<24);
     }
     void select_bp(U order,U div64) {
+        add(Path::SumWords,sum_words);
+        add(Path::Glyph,glyph[0]);add(Path::Glyph,glyph[1]);
+        add(Path::Advance,advance);
         add(Path::RootStep,root_step);
         add(Path::Actor,actor);
         for(U ip:{walk[0],walk[1],walk[2]})add(Path::Walk,ip);
@@ -400,6 +485,9 @@ struct DrawOps {
         add(Path::Magnitude,magnitude);
         add(Path::History,history);
         add(Path::Length,length);
+        add(Path::Length,vector);
+        add(Path::Opacity,opacity);
+        add(Path::Descriptor,descriptor);
         add(Path::Attributes,attributes);
         for(U ip:{channels[0],channels[1]})add(Path::Channels,ip);
         add(Path::ArkScale,ark_scale);
@@ -688,27 +776,33 @@ U ark_history(U *r,H *mem,U &sr,U &sb,U left) const {
 // the two squares separately, before adding. Its 64-bit multiply and
 // right shift also leave the previous product on the guest stack.
 __attribute__((noinline))
-static U ark_length(U *r,H *mem,U &sr,U &sb,U left) {
+U ark_length(U *r,H *mem,U &sr,U &sb,U left,U entry) const {
+    const bool second_pass=entry==draw.vector;
+    const U arg=second_pass?54:model==DV_ARK?50:49;
+    const U slot=second_pass?47:arg-7;
+    const U axis=second_pass?117:118;
     const U bp=r[5];
-    if(bp<20 || bp>=RAM-51 || r[0]!=bp-1)return 0;
+    if(bp<20 || bp>=RAM-arg-1 || r[0]!=bp-1)return 0;
     H *p=mem+bp;
-    const U base=p[50];
-    if(!base || p[51] || base+125>=bp-19)return 0;
+    const U base=p[arg];
+    if(!base || p[arg+1] || base+axis+7>=bp-19)return 0;
     const H *m=mem+base;
-    const U x=pair(m+118),y=pair(m+120);
+    if(second_pass && (m[2]&64))return 0;
+    const U x=pair(m+axis),y=pair(m+axis+2);
     auto extra=[](U v){return 18*bool(H(v))+19*bool(v>>16)+10*(v>>31);};
-    const U slots=237+extra(x)+extra(y);
+    const U slots=(second_pass?248:237)+extra(x)+extra(y);
     if(slots>left)return 0;
     auto square=[](U v){int64_t n=int32_t(v);return uint64_t(n*n);};
     const U first=U(square(x)>>16);
     const uint64_t second=square(y);
     const U sum=first+U(second>>16);
-    put_pair(p+4,x);put_pair(p+6,y);put_pair(p+8,pair(m+124));
-    put_pair(p+30,first);p[43]=H(y);
-    p[44]=p[45]=(y>>31)?0xffff:0;p[46]=H(second);
+    H *v=p+(second_pass?1:4);
+    put_pair(v,x);put_pair(v+2,y);put_pair(v+4,pair(m+axis+6));
+    put_pair(p+(second_pass?31:arg-20),first);p[slot]=H(y);
+    p[slot+1]=p[slot+2]=(y>>31)?0xffff:0;p[slot+3]=H(second);
     put_pair(p-15,U(second>>32));put_pair(p-17,U(second));
     p[-13]=H(bp);p[-12]=H(nz(1,H(y)));p[-11]=0;
-    p[-10]=H(bp);p[-9]=H(nz(1,H(second)));p[-8]=0x25b0;
+    p[-10]=H(bp);p[-9]=H(nz(1,H(second)));p[-8]=H(entry+(second_pass?123:110));
     put_pair(p-7,U(second>>16));p[-5]=H(second>>32);p[-4]=0;p[-3]=16;
     put_pair(p-2,sum);r[0]=bp-3;r[1]=H(sum);r[2]=sum>>16;
     r[3]=H(first);r[4]=bp-1;
@@ -719,29 +813,30 @@ static U ark_length(U *r,H *mem,U &sr,U &sb,U left) {
 // Pack the live priority, angle and scale attributes of one display
 // object. The hardware flags and stack temporaries differ for negative,
 // saturated and ordinary opacity values.
-static U ark_attributes(U *r,H *mem,U &sr,U &sb) {
+U ark_attributes(U *r,H *mem,U &sr,U &sb) const {
+    const U diff=model!=DV_ARK;
     const U bp=r[5];
     if(bp>=RAM-51 || r[1]>65535)return 0;
     H *p=mem+bp;
-    const U base=p[50];
-    if(!base || p[51] || base+117>=bp)return 0;
+    const U base=p[50-diff];
+    if(!base || p[51-diff] || base+117>=bp)return 0;
     const H *m=mem+base;
     const U flags=m[2],layer=m[4];
     p[25]=H((p[25]&0xf000)|((r[1]&63)<<6)|((p[12]>>10)&63));
     U slots=142;
     for(int i=0;i<2;i++) {
         const H v=m[116+i];
-        H *q=p+33+4*i;
+        H *q=p+33-diff+4*i;
         if(v&0x8000) {q[3]=0;slots-=15;}
         else {
             q[0]=v;q[1]=256;q[2]=std::min<H>(v,256);
             q[3]=q[2]>>(2+i);slots+=v>256;
         }
     }
-    p[28]=H((p[28]&0xff00)|(p[40]<<2)|2);
+    p[28]=H((p[28]&0xff00)|(p[40-diff]<<2)|2);
     p[26]=H(((layer>>9)<<8)|(layer&255));
     const U prior=p[27];
-    p[27]=H((prior&0xf003)|(p[36]<<2)|0x200|((flags&8)<<7)|((flags&4)<<9));
+    p[27]=H((prior&0xf003)|(p[36-diff]<<2)|0x200|((flags&8)<<7)|((flags&4)<<9));
     r[2]=11;r[3]=(flags&4)<<9;r[4]=p[27];
     sr=(prior&0x200?0:UNSP_Z)|(prior&0x8000?UNSP_N:0);
     sb=((flags&3)<<2)|((flags>>1)&3);
@@ -817,29 +912,29 @@ bool ark_walk(U *r,H *mem,U &sr,U &sb,U &ip,U &at,int &cost) const {
 // runs the increment and back edge too. Leave the first free slot to the
 // original code if its reservation cannot fit this slice.
 __attribute__((noinline))
-static unsigned ark_slots(U *r,H *mem,U &sr,U &sb,const H *code,
+unsigned ark_slots(U *r,H *mem,U &sr,U &sb,const H *code,
                           U &ip,U &at,int &cost,unsigned left) {
     if(r[5]>=RAM-21)return 0;
     H *p=mem+r[5];
     const U addr=p[2],limit=p[1];
     if(!addr || addr>=r[5] || p[3] || p[0]>1 || limit>16)return 0;
     U used=0;
-    const U base=0x6ff64+16*p[0],flags=mem[addr];
+    const U base=(model==DV_D3?0x5f0d4:0x6ff64)+16*p[0],flags=mem[addr],bank=base>>16;
     for(U i=p[4];i<limit && left-used>=42;i++) {
         const U mask=code[base+i-BOOT];
         if(!(flags&mask)) {
             if(left-used<72)break;
             p[19]=H(i);p[20]=0;p[21]=H(flags);
-            r[1]=6;r[2]=addr;r[3]=sb=0;
+            r[1]=bank;r[2]=addr;r[3]=sb=0;
             mem[addr]=r[4]=flags|mask;
             sr=UNSP_Z; // Last flag-setting load was the zero high word.
             at=ip+77;ip+=78;cost=6;
             return used+72;
         }
         p[19]=H(flags);p[20]=0;p[21]=H(i);
-        r[1]=6;r[2]=H(base+i);r[3]=mask;
+        r[1]=bank;r[2]=H(base+i);r[3]=mask;
         r[4]=p[4]=H(i+1);sb=0;
-        sr=nzsc(6u<<10,i,1,i+1);
+        sr=nzsc(bank<<10,i,1,i+1);
         at=ip+0xaf;cost=5;
         used+=42;
     }
@@ -908,12 +1003,13 @@ bool ark_tile(U *r,H *mem,U &sr,U ip) {
 
 // The per-frame clear is a 32-word guest array, not the display buffer.
 // Keep both pointer words, the stack and all peripheral ranges out of it.
-static unsigned ark_clear(U *r,H *mem,U &sr,U &sb,unsigned left) {
-    if(r[5]>=RAM || r[5]<=0x1349 || mem[r[5]]>=32 || mem[0x1349])return 0;
-    U base=mem[0x1348],i=mem[r[5]],n=std::min<U>(32-i,left/19);
-    if(!n || !base || base+32>r[5] || (base<=0x1349 && base+32>0x1348))return 0;
+unsigned ark_clear(U *r,H *mem,U &sr,U &sb,unsigned left) {
+    const U src=model==DV_D3?0x1336:0x1348;
+    if(r[5]>=RAM || r[5]<=src+1 || mem[r[5]]>=32 || mem[src+1])return 0;
+    U base=mem[src],i=mem[r[5]],n=std::min<U>(32-i,left/19);
+    if(!n || !base || base+32>r[5] || (base<=src+1 && base+32>src))return 0;
     memset(mem+base+i,0,n*sizeof(H));
-    r[1]=r[3]=sb=0;r[2]=0x1348;r[4]=mem[r[5]]=H(i+n);
+    r[1]=r[3]=sb=0;r[2]=src;r[4]=mem[r[5]]=H(i+n);
     sr=nzsc(0,i+n-1,1,i+n);
     return n*19;
 }
