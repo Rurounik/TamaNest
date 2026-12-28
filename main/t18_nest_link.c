@@ -147,9 +147,11 @@ static void service_peer(int64_t now)
     air=nest_now_poll(true,true,false,now);
     if (air.failed || overflow) {
         /* Never replay a partial byte stream after a driver failure. */
-        if (!overflow && !retried && !sent_bytes && !read_bytes && !lent &&
-            t18_bt_lend_memory()) {
-            lent=retried=true;
+        /* R64. A transient init failure may precede any UART data.
+         * Retry once even if all available XJIT memory is already lent. */
+        if (!overflow && !retried && !sent_bytes && !read_bytes) {
+            if(!lent)lent=t18_bt_lend_memory();
+            retried=true;
             detach();
             (void)nest_now_poll(false,false,true,now);
             return;
@@ -219,6 +221,8 @@ void t18link_service(void)
               !nest_ir_count(air.tx) && !nest_ir_count(air.rx);
     if (((home || done) && now-last_io>=500000) || now-last_io>=30000000 ||
         (!air.paired && now-started>=30000000) || lost) {
+        ESP_LOGI(TAG,"R64 | peer end | complete %d lost %d home %d",
+                 (int)done,(int)lost,(int)home);
         completed=done;
         close_peer(now,false);
         return;

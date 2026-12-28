@@ -6,7 +6,9 @@ if "%~1"=="build" set "TN_PAINEL=AMOLED 2.16 + LCD 1.54"
 if "%~2"=="build" set "TN_PAINEL=AMOLED 2.16 + LCD 1.54"
 if "%~1"=="fast_lcd" set "TN_PAINEL=LCD 1.54"
 if "%~2"=="fast_lcd" set "TN_PAINEL=LCD 1.54"
-echo   TamaNest ^| Waveshare %TN_PAINEL% ^| ESP32-S3
+if "%~1"=="build_lcd" set "TN_PAINEL=LCD 1.54"
+if "%~2"=="build_lcd" set "TN_PAINEL=LCD 1.54"
+echo   Rurounik R64 ^| Waveshare %TN_PAINEL% ^| ESP32-S3
 echo.
 if "%~1"=="_idf" goto ativar
 if defined IDF_PYTHON_ENV_PATH if exist "%IDF_PYTHON_ENV_PATH%\Scripts\python.exe" set "PATH=%IDF_PYTHON_ENV_PATH%\Scripts;%PATH%"

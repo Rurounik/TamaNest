@@ -1,5 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include "esp_memory_utils.h"
+#include "esp_heap_caps.h"
 #include "sdmmc_cmd.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
@@ -460,12 +463,109 @@ static SemaphoreHandle_t s_io_mtx;
 static esp_err_t (*s_tx_param0)(esp_lcd_panel_io_t *, int, const void *, size_t);
 static esp_err_t (*s_tx_color0)(esp_lcd_panel_io_t *, int, const void *, size_t);
 static esp_err_t (*s_rx_param0)(esp_lcd_panel_io_t *, int, void *, size_t);
+/* the last window sent (CASET 0x2A / RASET 0x2B, encoded like the CO5300 driver: 0x02 << 24 | cmd << 8), for split bands */
+static int s_win_x0 = -1, s_win_x1, s_win_y0 = -1, s_win_y1, s_raset_cmd;
 static esp_err_t io_tx_param_l(esp_lcd_panel_io_t *io, int c, const void *p, size_t n)
-{ xSemaphoreTakeRecursive(s_io_mtx, portMAX_DELAY); esp_err_t e = s_tx_param0(io, c, p, n); xSemaphoreGiveRecursive(s_io_mtx); return e; }
+{
+    xSemaphoreTakeRecursive(s_io_mtx, portMAX_DELAY);
+    if (p && n == 4 && ((c >> 24) & 0xFF) == 0x02) {
+        const uint8_t *b = p;
+        const int cmd = (c >> 8) & 0xFF;
+        if (cmd == 0x2A) { s_win_x0 = b[0] << 8 | b[1]; s_win_x1 = b[2] << 8 | b[3]; }
+        else if (cmd == 0x2B) { s_win_y0 = b[0] << 8 | b[1]; s_win_y1 = b[2] << 8 | b[3]; s_raset_cmd = c; }
+    }
+    esp_err_t e = s_tx_param0(io, c, p, n);
+    xSemaphoreGiveRecursive(s_io_mtx);
+    return e;
+}
+/* TamaNest 2026-12-27: the screen library draws the menus into PSRAM bands, and the SPI driver copied each band into a
+ * NEW internal DMA block before sending it. Once internal RAM was broken up (Pokemon mini, Tama-Go, after Meets/On ...)
+ * that block was not there: "Failed to allocate priv TX buffer", the menu or loading screen did not draw. Now one band
+ * buffer is kept while menus draw (bsp_display_menu_band) and PSRAM bands are copied into it. Reuse is safe: the panel
+ * driver sends the window (tx_param) before every band, and tx_param waits for earlier sends to finish; the extra
+ * tx_param(-1) below only waits, it sends nothing. Without the buffer (or a bigger band) the driver works as before. */
+static uint8_t *s_band;
+static size_t s_band_n;
+static volatile int s_done_skip;            /* "sent" callbacks of the first pieces of a split band, not passed on */
 static esp_err_t io_tx_color_l(esp_lcd_panel_io_t *io, int c, const void *p, size_t n)
-{ xSemaphoreTakeRecursive(s_io_mtx, portMAX_DELAY); esp_err_t e = s_tx_color0(io, c, p, n); xSemaphoreGiveRecursive(s_io_mtx); return e; }
+{
+    xSemaphoreTakeRecursive(s_io_mtx, portMAX_DELAY);
+    esp_err_t e;
+    const int w = s_win_x1 - s_win_x0 + 1, h = s_win_y1 - s_win_y0 + 1;
+    if (s_band && p && n && n <= s_band_n && esp_ptr_external_ram(p)) {
+        s_tx_param0(io, -1, NULL, 0);
+        memcpy(s_band, p, n);
+        e = s_tx_color0(io, c, s_band, n);
+    } else if (s_band && p && n && esp_ptr_external_ram(p) && s_win_x0 >= 0 && s_win_y0 >= 0 && w > 0 && h > 0 &&
+               n == (size_t)w * h * 2 && s_band_n >= (size_t)w * 2) {
+        /* only a smaller buffer could be kept: send the band in pieces of whole rows, each with its own row window
+         * (as the panel driver itself does per band); only the last piece's "sent" reaches the screen library */
+        const int per = (int)(s_band_n / ((size_t)w * 2)), pieces = (h + per - 1) / per, y0 = s_win_y0, y1 = s_win_y1;
+        const int raset = s_raset_cmd;
+        s_tx_param0(io, -1, NULL, 0);
+        s_done_skip = pieces - 1;
+        e = ESP_OK;
+        for (int k = 0; k < pieces && e == ESP_OK; k++) {
+            const int r = k * per, rows = h - r < per ? h - r : per;
+            if (k) {
+                const int ys = y0 + r;
+                const uint8_t win[4] = { (uint8_t)(ys >> 8), (uint8_t)ys, (uint8_t)(y1 >> 8), (uint8_t)y1 };
+                e = s_tx_param0(io, raset, win, 4);    /* (also waits for the previous piece to leave the buffer) */
+                if (e != ESP_OK) break;
+            }
+            memcpy(s_band, (const uint8_t *)p + (size_t)r * w * 2, (size_t)rows * w * 2);
+            e = s_tx_color0(io, c, s_band, (size_t)rows * w * 2);
+        }
+        if (e != ESP_OK) s_done_skip = 0;
+    } else {
+        e = s_tx_color0(io, c, p, n);
+    }
+    xSemaphoreGiveRecursive(s_io_mtx);
+    return e;
+}
+/* keep = true: hold the band buffer (menus, loading screens; no-op when held; quietly stays without it if internal RAM
+ * has no such block). keep = false: give it back (a game or Wi-Fi draws the panel itself and wants the memory). */
+void bsp_display_menu_band(bool keep)
+{
+    if (!s_io_mtx || keep == (s_band != NULL)) return;
+    xSemaphoreTakeRecursive(s_io_mtx, portMAX_DELAY);
+    if (!keep) {
+        s_tx_param0(io_handle, -1, NULL, 0);             /* (the last band has left) */
+        heap_caps_free(s_band); s_band = NULL;
+    } else if (!s_band) {
+        /* a whole band (buffer_height rows of RGB565) if internal RAM has the block, else half, else a quarter
+         * (sent in pieces); none at all: the driver works as before */
+        for (int rows = 16; rows >= 4 && !s_band; rows /= 2) {
+            const size_t n = (size_t)BSP_LCD_H_RES * rows * 2;
+            s_band = heap_caps_aligned_alloc(4, n, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+            s_band_n = s_band ? n : 0;
+        }
+    }
+    xSemaphoreGiveRecursive(s_io_mtx);
+}
 static esp_err_t io_rx_param_l(esp_lcd_panel_io_t *io, int c, void *p, size_t n)
 { xSemaphoreTakeRecursive(s_io_mtx, portMAX_DELAY); esp_err_t e = s_rx_param0(io, c, p, n); xSemaphoreGiveRecursive(s_io_mtx); return e; }
+/* TamaNest 2026-12-27: the SPI panel driver calls the screen library's "band sent" callback from its interrupt but
+ * throws away the callback's "wake a task now" answer, so the waiting drawing task only ran at the next 1 ms tick -
+ * once per band (8-row menu bands: the big screenshot view took 99 ms to redraw instead of ~38). The wrapper asks
+ * for the switch itself. */
+static esp_lcd_panel_io_color_trans_done_cb_t s_done_cb;
+static esp_err_t (*s_reg_cb0)(esp_lcd_panel_io_t *, const esp_lcd_panel_io_callbacks_t *, void *);
+static bool IRAM_ATTR io_done_tramp(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *ed, void *ctx)
+{
+    if (s_done_skip > 0) { s_done_skip--; return false; }   /* (a piece of a split band, not the band's end) */
+    const esp_lcd_panel_io_color_trans_done_cb_t cb = s_done_cb;
+    const bool y = cb ? cb(io, ed, ctx) : false;
+    if (y && xPortInIsrContext()) portYIELD_FROM_ISR();
+    return y;
+}
+static esp_err_t io_register_cbs_l(esp_lcd_panel_io_t *io, const esp_lcd_panel_io_callbacks_t *cbs, void *ctx)
+{
+    esp_lcd_panel_io_callbacks_t c = {0};
+    s_done_cb = cbs ? cbs->on_color_trans_done : NULL;
+    if (s_done_cb) c.on_color_trans_done = io_done_tramp;
+    return s_reg_cb0(io, &c, ctx);
+}
 static void io_serialise(esp_lcd_panel_io_handle_t io)
 {
     if (!io || s_io_mtx) return;
@@ -473,6 +573,7 @@ static void io_serialise(esp_lcd_panel_io_handle_t io)
     if (!s_io_mtx) return;
     s_tx_param0 = io->tx_param; io->tx_param = io_tx_param_l;
     s_tx_color0 = io->tx_color; io->tx_color = io_tx_color_l;
+    if (io->register_event_callbacks) { s_reg_cb0 = io->register_event_callbacks; io->register_event_callbacks = io_register_cbs_l; }
     if (io->rx_param) { s_rx_param0 = io->rx_param; io->rx_param = io_rx_param_l; }
 }
 esp_lcd_panel_io_handle_t bsp_display_get_io(void) { return io_handle; }
@@ -571,7 +672,9 @@ static lv_display_t *bsp_display_lcd_init(const bsp_display_cfg_t *cfg)
             .rotation = cfg->rotation,
             .hor_res = BSP_LCD_H_RES,
             .ver_res = BSP_LCD_V_RES,
-            .buffer_height = 16,   /* TamaNest: was 50 (48 KB internal bounce per flush; 16 rows = 15 KB) */
+            .buffer_height = 16,   /* TamaNest: was 50 (48 KB internal bounce per flush), 16 rows = 15 KB; 2026-12-27: the 15 KB
+                                    * copy now goes into a kept buffer (bsp_display_menu_band). 8 rows were tried: menus drew
+                                    * 2.5x slower; flags.psram_dma_direct was tried: the first send hung. */
             .use_psram = true,
             .enable_ppa_accel = false,
             .require_double_buffer = true,

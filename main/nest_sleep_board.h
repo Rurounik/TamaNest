@@ -25,7 +25,7 @@ static bool nest_key_down(void)
     return false;
 }
 
-static bool nest_sleep_until(int64_t wake_us)
+static bool nest_board_sleep_mode(bool pix,int64_t wake_us,bool keep_dark)
 {
     if(!nest_on_battery() || nest_key_down() || s_power_req)return false;
     if(s_spk_dev && !s_audio_task_h)return false;
@@ -44,20 +44,32 @@ static bool nest_sleep_until(int64_t wake_us)
     }
     bool ok=false;
     const bool held=s_pm_on[2];
-    // The caller already turned off its display and owns the wake sequence.
+    // M!X already went dark through game_present. Only that display
+    // task should resume LVGL and the panel on a native LCD-on edge.
+    if(!keep_dark){
+        panel_sleep();
+        low_power(true);
+    }
     pm_hold(s_pm_ui,false);
-    // keys_init configured A/B/C as level wake sources.
+    // A/B/C already have level wake configured by keys_init. Do not
+    // change the BSP interrupt handler or reset the Pix touch controller.
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    bool armed=pix && gpio_wakeup_enable(BSP_LCD_TOUCH_INT,GPIO_INTR_LOW_LEVEL)==ESP_OK;
+    bool touch_ok=!pix || (armed && gpio_get_level(BSP_LCD_TOUCH_INT));
+#else
+    bool touch_ok=!pix;
+#endif
     int64_t remaining;
-    if(s_awake_released && nest_on_battery() && !s_power_req &&
+    if(touch_ok && s_awake_released && nest_on_battery() && !s_power_req &&
        !nest_key_down() && esp_sleep_enable_gpio_wakeup()==ESP_OK &&
-       (remaining=wake_us-esp_timer_get_time())>=NEST_MIN_SLEEP_US &&
+       (remaining=pix?NEST_NAP_US:wake_us-esp_timer_get_time())>=NEST_MIN_SLEEP_US &&
        esp_sleep_enable_timer_wakeup((uint64_t)remaining)==ESP_OK){
         int64_t start=esp_timer_get_time();
         ok=esp_light_sleep_start()==ESP_OK;
         int64_t woke=esp_timer_get_time();
         if(ok){
             // A physical key close to the alarm is still a user wake.
-            nest_timer_wake=esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
+            nest_timer_wake=!pix && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
             s_nap_n++;s_nap_ms+=(uint32_t)((woke-start)/1000);
             uint8_t raw=0;
             for(int i=0;i<3;i++)
@@ -67,7 +79,16 @@ static bool nest_sleep_until(int64_t wake_us)
         }
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     }
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    if(armed)gpio_wakeup_disable(BSP_LCD_TOUCH_INT);
+#endif
     if(held)pm_hold(s_pm_ui,true);
+    if(!keep_dark)low_power(false);
     __atomic_store_n(&s_minute_audio,0,__ATOMIC_RELEASE);
     return ok;
+}
+
+static bool nest_board_sleep(bool pix,int64_t wake_us)
+{
+    return nest_board_sleep_mode(pix,wake_us,false);
 }

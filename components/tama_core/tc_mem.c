@@ -347,25 +347,23 @@ static void prof_io(uint32_t a)
  * port and the interrupt flag/enable registers. Everything else in I/O counts as a side effect. */
 /* (2026-12-20) during an infrared link session the IR status/control reads are quiet too (the RX data read is not: it
  * clears the RX-ready bit), so a game waiting for the other device's bytes is skipped to the next byte event */
-static inline int io_read_quiet(uint32_t a) { return a == 0x300380u || (a >= 0x300260u && a < 0x3002B0u) ||
-                                                    (tc_ir_quiet && a - 0x300B10u < 8u && a != 0x300B11u); }
+/* (2026-12-25) M!X: the buttons (P02-P04 at 0x300302, P33 at 0x300306), the T16 volume/tone timer registers and the T8
+ * interrupt flags read without side effects. Sanrio's Gudetama game polls them in a flat-out loop between its frame timer
+ * ticks (~180k passes a second); counting them as side effects stopped the busy-loop skip and the game ran at ~1/10 speed. */
+static inline int mix_read_quiet(uint32_t a) { return a == 0x300302u || a == 0x300306u || a - 0x301180u < 0x20u ||
+                                                      (a - 0x301100u < 0x60u && (a & 15) == 8); }
+static inline int io_read_quiet(const Emu *e, uint32_t a) { return a == 0x300380u || (a >= 0x300260u && a < 0x3002B0u) ||
+                                                    (tc_ir_quiet && a - 0x300B10u < 8u && a != 0x300B11u) ||
+                                                    (tc_is_mix(e) && mix_read_quiet(a)); }
 #ifdef TC_DIAG
 #include "esp_cpu.h"
 #define IOT(acc, x) do { uint32_t _t0 = esp_cpu_get_cycle_count(); x; tc_prof.acc += esp_cpu_get_cycle_count() - _t0; } while (0)
 #else
 #define IOT(acc, x) do { x; } while (0)
 #endif
-/* Station runs from the low window and uses the high alias both for
- * data and for actual flash commands. Both must see the same save pages. */
-static inline uint32_t ps_bus(const DeviceProfile *d, uint32_t a)
-{
-    return d->ps_unit == TC_PS_STATION && a-0x02000000u<0x800000u ? a-0x01800000u : a;
-}
 uint8_t mem_read8(Emu *e, uint32_t a)
 {
     DEV;
-    a=ps_bus(dev,a);
-    if (a-0x100000u<TC_PS_SRAM && dev->ps_unit && tc_ps_state) return tc_ps_state->ram[a-0x100000u];
     tc_prof.mem_rd++; tc_slow_ops++;
 #ifdef LCDRD_DEBUG
     if (a == dev->lcd_cmd_addr || a == dev->lcd_data_addr) { g_lcdrd++; int k; for (k = 0; k < g_np && g_lcdrd_pc[k] != e->pc; k++); if (k == g_np && g_np < 16) g_lcdrd_pc[g_np++] = e->pc; }
@@ -376,7 +374,7 @@ uint8_t mem_read8(Emu *e, uint32_t a)
     }
     if (a - 0x8000u < 0x8000u && tc_is_mix(e)) return tc_mix_ram(e)[a - 0x8000u];
     if (a - dev->a0ram_base < dev->a0ram_size)  return e->a0ram[a - dev->a0ram_base];
-    if (a - dev->io_base < dev->io_size) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(a)) { tc_side_ops++; tc_side_last = a; } uint8_t _v; IOT(io_rd_cyc, _v = periph_read8(e, a)); return _v; }
+    if (a - dev->io_base < dev->io_size) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(e, a)) { tc_side_ops++; tc_side_last = a; } uint8_t _v; IOT(io_rd_cyc, _v = periph_read8(e, a)); return _v; }
     if (a - dev->ivram_base < dev->ivram_size)  return e->ivram[a - dev->ivram_base];
     if (a - dev->dstram_base < dev->dstram_size) return e->dstram[a - dev->dstram_base];
     return 0;
@@ -385,8 +383,6 @@ uint8_t mem_read8(Emu *e, uint32_t a)
 void mem_write8(Emu *e, uint32_t a, uint8_t v)
 {
     DEV;
-    a=ps_bus(dev,a);
-    if (a-0x100000u<TC_PS_SRAM && dev->ps_unit && tc_ps_state) { tc_ps_state->ram[a-0x100000u]=v; return; }
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - 0x8000u < 0x8000u && tc_is_mix(e)) { tc_mix_ram(e)[a - 0x8000u] = v; return; }
     if (a - dev->a0ram_base < dev->a0ram_size) { e->a0ram[a - dev->a0ram_base] = v; return; }
@@ -401,7 +397,6 @@ void mem_write8(Emu *e, uint32_t a, uint8_t v)
 uint16_t mem_read16(Emu *e, uint32_t a)
 {
     DEV;
-    a=ps_bus(dev,a);
     tc_prof.mem_rd++; tc_slow_ops++;
     if (a - dev->rom_base < dev->rom_size - 1) {
         if (e->flash_busy || e->flash_autoselect) tc_side_ops++;
@@ -421,7 +416,6 @@ uint16_t mem_read16(Emu *e, uint32_t a)
 uint32_t mem_read32(Emu *e, uint32_t a)
 {
     DEV;
-    a=ps_bus(dev,a);
     tc_prof.mem_rd++; tc_slow_ops++;
     if (a - dev->rom_base < dev->rom_size - 3) {
         if (e->flash_busy || e->flash_autoselect)
@@ -433,14 +427,13 @@ uint32_t mem_read32(Emu *e, uint32_t a)
         const uint8_t *p = e->a0ram + (a - dev->a0ram_base);
         return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
     }
-    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(a)) { tc_side_ops++; tc_side_last = a; } return periph_read32(e, a); }
+    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(e, a)) { tc_side_ops++; tc_side_last = a; } return periph_read32(e, a); }
     return (uint32_t)mem_read16(e, a) | ((uint32_t)mem_read16(e, a + 2) << 16);
 }
 
 void mem_write16(Emu *e, uint32_t a, uint16_t v)
 {
     DEV;
-    a=ps_bus(dev,a);
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - dev->a0ram_base < dev->a0ram_size - 1) {
         e->a0ram[a - dev->a0ram_base] = (uint8_t)v;
@@ -455,7 +448,6 @@ void mem_write16(Emu *e, uint32_t a, uint16_t v)
 void mem_write32(Emu *e, uint32_t a, uint32_t v)
 {
     DEV;
-    a=ps_bus(dev,a);
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - dev->a0ram_base < dev->a0ram_size - 3) {
         uint8_t *p = e->a0ram + (a - dev->a0ram_base);

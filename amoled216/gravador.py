@@ -6,7 +6,7 @@ import struct
 import time
 import zlib
 
-# Tabela de particoes do commit a14c974. Nunca e gravada pelo programador.
+# Tabela de particoes do projeto Wavie 1.18.0. Nunca e gravada pelo programador.
 TABLE_SHA = 'ca8e2b6d0207f5a82d0b60da5f226bda87d509955b0621a2030454a39d9c92d8'
 TABLE_POS = 0x8000
 SLOTS = (0x10000, 0x310000)
@@ -28,7 +28,7 @@ class Stop(RuntimeError):
 
 def check_table(table):
     if hashlib.sha256(table).hexdigest() != TABLE_SHA:
-        raise Stop('Tabela diferente da Wavie 1.16.2 (dois slots de 3 MiB). '
+        raise Stop('Tabela diferente da Wavie 1.18.0 (dois slots de 3 MiB). '
                    'Esta ferramenta nao migra particoes nem faz instalacao inicial.')
 
 

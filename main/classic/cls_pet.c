@@ -113,10 +113,20 @@ bool clp_feed(const uint8_t *dots, int W, int H, int64_t t_us, ClpCut *cut)
     bool in[MAXC + 1] = { 0 };                     /* groups inside the pet's box are part of it: eyes, mouth (2026-12-16, */
     for (int id = 1; id <= ncomp; id++)            /* the owner's Digimon came out without its eyes) */
         in[id] = id == lid || (bx0[id] >= c->x && bx1[id] < c->x + c->w && by0[id] >= c->y && by1[id] < c->y + c->hh);
-    cut->w = (uint8_t)c->w; cut->h = (uint8_t)c->hh; cut->x = (uint8_t)c->x; cut->y = (uint8_t)c->y;
-    for (int y = 0; y < c->hh; y++)
+    /* a thin group just above the pet, within its width, also belongs to it: Angel's halo floats one row over its head
+     * (2026-12-27, owner: the halo was missing) */
+    int top = c->y;
+    for (int id = 1; id <= ncomp; id++)
+        if (!in[id] && bx0[id] >= c->x && bx1[id] < c->x + c->w && by1[id] < c->y && by1[id] >= c->y - 3 &&
+            by1[id] - by0[id] < 3 && cnt[id] <= c->w + 4 && c->y + c->hh - by0[id] <= CLP_MAX) {
+            in[id] = true;
+            if (by0[id] < top) top = by0[id];
+        }
+    const int ch = c->y + c->hh - top;
+    cut->w = (uint8_t)c->w; cut->h = (uint8_t)ch; cut->x = (uint8_t)c->x; cut->y = (uint8_t)top;
+    for (int y = 0; y < ch; y++)
         for (int x = 0; x < c->w; x++) {
-            const int i = (c->y + y) * W + c->x + x;
+            const int i = (top + y) * W + c->x + x;
             cut->v[y * c->w + x] = in[lab[i]] ? dots[i] : 0;
         }
     return true;

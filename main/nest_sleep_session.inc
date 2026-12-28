@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Digimon Color and Pendulum Color. The UI owns panel, LVGL and
+// Shared by the two direct-display sessions. UI owns panel, LVGL and
 // sleep entry. Worker owns time and the ROM. No mutex held during sleep.
 #include "nest_minute.h"
 static unsigned dc_replay_active;
 static bool dc_periodic; // UI publishes before DC_REQUEST, worker reads after acquire
 static int64_t dc_retry_at,dc_wait_until;
-// The worker publishes its absolute wake deadline before DC_PARKED.
+// The DMC worker publishes its plan before DC_PARKED. Pix keeps the
+// fixed relative timer and never sets the plan.
 static NestNapPlan dc_plan;
 // UI writes the nap numbers before DC_RETURN. Worker publishes the
 // recovery numbers before clearing dc_replay_active. No SD log.
@@ -73,7 +74,7 @@ static void dc_minute_paid(NestMinute *m) {
     }
     __atomic_store_n(&dc_replay_active,0,__ATOMIC_RELEASE);
 }
-static bool dc_minute_sleep(bool busy,int64_t now) {
+static bool dc_minute_sleep(bool pix,bool busy,int64_t now) {
     if((dc_naps.count || dc_naps.rejected) && now>=dc_naps.report_at && !dc_replaying()){
         dc_naps.report_at=now+5000000;
         if(nest_usb_online()){
@@ -82,7 +83,7 @@ static bool dc_minute_sleep(bool busy,int64_t now) {
                      dc_naps.count,dc_naps.rejected,dc_naps.last_ms,
                      (unsigned long long)dc_naps.sleep_ms,dc_naps.windows,
                      dc_naps.multi,dc_naps.peak_ms);
-            ESP_LOGI(TAG,"[NEST] lead_ms=%u late=%u cost_ms_s=%u",
+            if(!pix)ESP_LOGI(TAG,"[NEST] lead_ms=%u late=%u cost_ms_s=%u",
                              dc_naps.lead_ms,dc_naps.late,dc_naps.cost);
         }
     }
@@ -105,13 +106,14 @@ static bool dc_minute_sleep(bool busy,int64_t now) {
     if(dc_state()!=DC_PARKED)return true;
     /* (TamaNest) USB may have been unplugged since the toy went dark (as mix_sleep_ui does) */
     if(s_lcd_off_shown && !s_awake_released && nest_on_battery()){ esp_pm_lock_release(s_pm_awake); s_awake_released=true; }
-    // The display stays asleep during a timer check. Count this nap alone.
-    const uint32_t nap0=s_nap_ms;
-    bool slept=nest_sleep_until(dc_plan.wake_us);
+    /* (TamaNest 2026-12-23) our Digimon session already put the panel to sleep and called low_power(true) when the
+     * toy went dark, so the nap keeps it that way (keep_dark) instead of waking the board's display state after each nap */
+    const uint32_t nap0=s_nap_ms;   // (TamaNest: keep_dark does not reset s_nap_ms through low_power - count this nap alone)
+    bool slept=pix ? nest_board_sleep(pix,dc_plan.wake_us) : nest_board_sleep_mode(false,dc_plan.wake_us,true);
     const unsigned nap_ms=(unsigned)(s_nap_ms-nap0);
     dc_wait_until=0;
     if(slept){
-        if(nest_timer_wake)
+        if(!pix && nest_timer_wake)
             dc_wait_until=dc_plan.target_us+350000;
         dc_naps.count++;
         dc_naps.lead_ms=(unsigned)((dc_plan.target_us-dc_plan.wake_us)/1000);

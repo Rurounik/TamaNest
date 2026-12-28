@@ -2,7 +2,7 @@
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.5)
 
-set(PROJECT_VER "1.16.2")   # TamaNest version (shown in SETTINGS > UPDATE; updates compare it)
+set(PROJECT_VER "1.18.0")   # TamaNest version (shown in SETTINGS > UPDATE; updates compare it)
 # Test builds without editing this file: idf.py -B build-dev -DTAMANEST_VER=0.9.9 ... (see docs/RELEASE.md)
 if(DEFINED TAMANEST_VER)
     set(PROJECT_VER "${TAMANEST_VER}")
@@ -13,8 +13,11 @@ endif()
 if(TAMANEST_BOARD STREQUAL "lcd154")
     set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;bsp/sdkconfig.defaults.lcd154")
 endif()
-# Exclude a stale R58/R59 component in an incremental working tree.
-list(APPEND EXCLUDE_COMPONENTS t18_core)
+
+# R64 uses t18_core on both boards. An in-place upgrade from R63 may
+# leave components/nest_on beside it. Keep the old sources out of the link.
+list(APPEND EXCLUDE_COMPONENTS nest_on)
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 add_compile_options(-Wno-format)

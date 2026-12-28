@@ -9,6 +9,7 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "t18_game.h"
+#include "t18soc.h"
 
 struct DlcDevice {
     uint32_t rv;

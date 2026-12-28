@@ -12,9 +12,9 @@ typedef enum {
     DMC_OK, DMC_NOMEM, DMC_BIOS, DMC_IMAGE, DMC_IO, DMC_BAD_SAVE, DMC_CORE
 } DmcResult;
 enum { DMC_WIDTH=96, DMC_HEIGHT=96, DMC_PITCH=128, DMC_LCD_TOP=18 };
-/* TamaNest 2026-12-22: the legacy Ver.1 mod starts like Ver.1; the launcher passes this fingerprint for it
- * (its 64 KiB block 0x1a hashes to DMC_MOD_BLOCK1A). */
-enum { DMC_FP_V1 = 0xc0f1c9a2u, DMC_FP_MOD = 0xd6c00006u, DMC_MOD_BLOCK1A = 0xbfbd2e71u };
+/* TamaNest 2026-12-22: the fan-made Ver.6 starts like Ver.1; the launcher passes this fingerprint for it
+ * (its 64 KiB block 0x1a hashes to DMC_V6_BLOCK1A). */
+enum { DMC_FP_V1 = 0xc0f1c9a2u, DMC_FP_V6 = 0xd6c00006u, DMC_V6_BLOCK1A = 0xbfbd2e71u };
 /* FNV-1a of the first 64 KiB provided by the launcher's ROM index. */
 const char *dmc_title(uint32_t fingerprint);
 /* True for the Pendulum Color cartridges using mask ROM 231024A. */
@@ -46,8 +46,7 @@ enum { DMC_SHAKE=8 }; // bit 3 drives the separate PenC pendulum contact
 enum { DMC_SETTINGS=16 }; // one-shot request for the cartridge's own C menu
 /* Separate discovery groups for the on-cartridge protocols. The
  * service is selected by the guest, including on PenC and Xros Wars. */
-enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J',
-       DMC_PORT_D3='3', DMC_PORT_ARK='A', DMC_PORT_25='V', DMC_PACKET=16 };
+enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J', DMC_PACKET=16 };
 typedef struct { uint8_t service; bool driving, ready; } DmcPins;
 DmcPins dmc_pins(const Dmc *d);
 bool dmc_contact_read(const Dmc *d, uint8_t service, uint8_t bytes[DMC_PACKET]);

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TamaNest AMOLED 2.16, Digimon Color and Pendulum Color adapter. 2026-12-21
 #include "dmc.h"
-#include "digi_contact.h"
-#include "dmc_bank.h"
 #include "gpce4.h"
 #include <algorithm>
 #include <cerrno>
@@ -64,10 +62,10 @@ uint32_t body_hash(uint32_t prefix) {
 }
 /* (TamaNest 2026-12-22) English patches: V3's patch also changes 8 bytes in the first block (0x8836, a table well away
  * from the ABC handlers), so its start fingerprint differs; tested on the Mac core like the other patched versions. */
-/* The legacy fan mod is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
- * (main.c rom_identify) and passes DMC_FP_MOD; it runs with Ver.1's addresses under its own name. */
+/* The fan-made Ver.6 is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
+ * (main.c rom_identify) and passes DMC_FP_V6; it runs with Ver.1's addresses under its own name. */
 struct Alias { uint32_t fp, edition; const char *title; };
-constexpr Alias aliases[] = { {0x685e8449,0x868e0002,nullptr}, {DMC_FP_MOD,0xc0f1c9a2,"DMC MOD"} };
+constexpr Alias aliases[] = { {0x685e8449,0x868e0002,nullptr}, {DMC_FP_V6,0xc0f1c9a2,"DMC VER.6"} };
 const Edition *lookup(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp) fp=a.edition;
     for(const auto &e: editions) if(e.prefix==fp) return &e;
@@ -106,8 +104,6 @@ struct Dmc {
     unsp_20_device c;
     SparseRom rom;
     const Edition *ed;
-    uint8_t bank_edition;
-    uint64_t bank_seen; // UI progress since the last checkpoint. Never serialized into Saved.
     void (*release)(void *);
     uint8_t *bios;
     Saved *save;
@@ -163,7 +159,7 @@ struct Dmc {
             }
         }
         const bool same_body=body && body==body_hash(ed->prefix);   // (TamaNest) a played cartridge: only its save area differs
-        /* (TamaNest 2026-12-22) a translation patch rewrites text and pictures (English patches: blocks 0x08-0x2c), so
+        /* (TamaNest 2026-12-22) a translation patch rewrites text and pictures (V1-V6 English patches: blocks 0x08-0x2c), so
          * neither hash matches; the version is known from the start of the file, so it runs as a modified cartridge.
          * A short or longer file is still refused. */
         modified=digest!=ed->image && (!ed->clean || digest!=ed->clean) && !same_body;
@@ -270,14 +266,38 @@ DmcPins dmc_pins(const Dmc *d) {
 }
 // The guest still constructs all records, checks the opcode and checksum,
 // and computes the outcome. Reject malformed frames before writing any RAM.
+static bool contact_valid(const uint16_t *words,uint8_t service) {
+    unsigned first, magic;
+    switch(service){
+        case DMC_PORT_COLOR:  magic=0x4c43; first=0; break;
+        case DMC_PORT_PEN:    magic=0x4470; first=0x10; break;
+        case DMC_PORT_JOGRES: magic=0x4470; first=0x14; break;
+        case DMC_PORT_XROS:   magic=0x5758; first=0x20; break;
+        default: return false;
+    }
+    if(words[0]!=0x4744 || words[1]!=magic) return false;
+    // Some pairs stop after 14/15, others require 16/17 as well.
+    // Keep the native failure/cancel records available to the guest.
+    if(unsigned(words[2])-first>=4 && words[2]!=0xf0 && words[2]!=0xf1) return false;
+    unsigned sum=0;
+    for(unsigned i=0;i<7;i++) sum+=words[i];
+    return uint16_t(sum)==words[7];
+}
 bool dmc_contact_read(const Dmc *d,uint8_t service,uint8_t *bytes) {
-    return digi_contact::encode(d->g.ram+contact_base(d)+20,service,bytes);
+    const auto *words=d->g.ram+contact_base(d)+20;
+    if(!contact_valid(words,service)) return false;
+    for(unsigned i=0;i<8;i++){
+        bytes[2*i]=uint8_t(words[i]);
+        bytes[2*i+1]=uint8_t(words[i]>>8);
+    }
+    return true;
 }
 bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
     const auto pins=dmc_pins(d);
     if(!pins.ready || !service || pins.service!=service) return false;
     uint16_t words[8];
-    if(!digi_contact::decode(bytes,service,words)) return false;
+    for(unsigned i=0;i<8;i++) words[i]=bytes[2*i] | (uint16_t(bytes[2*i+1])<<8);
+    if(!contact_valid(words,service)) return false;
     auto *rx=d->g.ram+contact_base(d);
     std::memcpy(rx+2,words,sizeof words);
     rx[0]=6; // receiver has completed a full record, not the battle result
@@ -301,8 +321,6 @@ DmcResult dmc_open(Dmc **out,const char *image,const char *mask,uint32_t fp,
     if(!mem) return DMC_NOMEM;
     auto d=new(mem) Dmc{};
     d->release=release; d->ed=ed;
-    const unsigned number=1+(ed-editions);
-    d->bank_edition=fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
     auto r=d->load(image,mask,alloc);
     if(r!=DMC_OK){dmc_close(d);return r;}
     d->boot(); *out=d;
@@ -408,9 +426,6 @@ PetLayout layout(const Edition &e) {
 void remember_pet(Dmc *d) {
     const auto m=layout(*d->ed);
     auto r=d->g.ram, p=r+0x608+9*12;
-    if(r[m.home]==4 && r[m.home+1]==4 && r[m.pet]==0x9876 && !r[m.pet+m.flag] &&
-       r[m.pet+4]<dmc_bank_count(d->bank_edition))
-        d->bank_seen |= uint64_t(1)<<r[m.pet+4];
     if(r[m.home]!=4 || r[m.home+1]!=4 || r[m.home+2] || r[m.pet]!=0x9876 ||
        r[m.pet+m.flag] || r[0x7b8]<10 || r[0x7b8]>36 ||
        p[8]!=1 || p[4]!=48 || p[5]!=48 || p[11]>1 || p[0]>=0xfffe ||
@@ -656,7 +671,6 @@ DmcResult dmc_save(Dmc *d,const char *path) {
     return DMC_OK;
 }
 
-#include "dmc_bank.inc"
 
 #ifdef DMC_TEST
 extern "C" unsigned dmc_test_xros_frame(const Dmc *d) {

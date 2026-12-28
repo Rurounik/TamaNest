@@ -84,8 +84,13 @@ esp_err_t wifi_on(void)
     if (!s_netif) return ESP_ERR_NO_MEM;
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = false;                          /* we keep the network ourselves; no extra NVS writes */
-    if (g_wifi_lean) cfg.static_tx_buf_num = 6;      /* (2026-12-20) the infrared link inside a game: internal RAM is short there.
-                                                      * Menus keep the default 16: with 6 a Wi-Fi transfer ran at 100 KB/s, not ~1 MB/s */
+    /* (2026-12-20) the infrared link inside a game: internal RAM is short there. (2026-12-27) also in the menus when
+     * internal RAM is short: with 16 buffers Wi-Fi could not start, borrowed the emulator's memory, and the locks its
+     * first start makes for good landed in that memory, which then did not come back in one piece (restart). The
+     * 100 KB/s once seen with 6 buffers turned out to be the router's distance. */
+    const bool lean = g_wifi_lean || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 70000;
+    if (lean) cfg.static_tx_buf_num = 6;
+    if (lean && !g_wifi_lean) ESP_LOGI(TAG, "Wi-Fi with 6 send buffers (internal RAM short)");
     esp_err_t e = esp_wifi_init(&cfg);
     if (e != ESP_OK) {
         ESP_LOGE(TAG,"[R03] esp_wifi_init: %s",esp_err_to_name(e));

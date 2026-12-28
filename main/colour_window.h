@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Whole-window handoff used by M!X/Colors and by the Meets/On adapter.
+/* Whole-window handoff used by M!X/Colors and by the Wonder Garden adapter.
  * The caller owns the pixels. The gate only groups completed writes. */
 typedef struct {
     uint64_t writes, quiet_ns, since_ns;
@@ -35,7 +35,7 @@ static inline bool colour_window_ready(r02_colour_gate_t *g, uint64_t ns,
     return ns-g->quiet_ns>=settle || ns-g->since_ns>=colour_deadline_ns(area,capped);
 }
 
-/* M!X and Meets/On both publish under the same ready-buffer lock.
+/* M!X and Wonder both publish under the same ready-buffer lock.
  * Only the producer owns src. Never lend it to the display task. */
 #include <string.h>
 static inline bool colour_publish(void *dst,const void *src,size_t bytes)

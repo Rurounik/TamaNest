@@ -194,18 +194,16 @@ def build(sdk, fast=False, *, full=False, target=AMOLED):
     return image, table
 
 
-def build_pair(sdk):
-    targets = (AMOLED, LCD)
+def build_targets(sdk, targets):
     for target in targets:
         target.export.unlink(missing_ok=True)
         target.merged.unlink(missing_ok=True)
-    print('[1/2] AMOLED 2.16')
-    build(sdk, full=True)
-    print('[2/2] LCD 1.54')
-    build(sdk, full=True, target=LCD)
+    for index, target in enumerate(targets, 1):
+        print(f'[{index}/{len(targets)}] {target.label}')
+        build(sdk, full=True, target=target)
 
-    # Somente publique o par depois de validar os dois builds da mesma execucao.
-    AMOLED.export.parent.mkdir(parents=True, exist_ok=True)
+    # Exporte apenas depois de validar todos os modelos selecionados.
+    targets[0].export.parent.mkdir(parents=True, exist_ok=True)
     try:
         for target in targets:
             tmp = target.export.with_suffix('.bin.tmp')
@@ -222,6 +220,10 @@ def build_pair(sdk):
     for target in targets:
         print(f'  {target.label}: {target.export}')
     print('Atencao! A instalacao completa redefine configuracoes e slots OTA.')
+
+
+def build_pair(sdk):
+    build_targets(sdk, (AMOLED, LCD))
 
 
 def last_build(target=AMOLED):
@@ -248,6 +250,9 @@ def main(action):
         return
     if action == 'build':
         build_pair(sdk)
+        return
+    if action in ('build_amoled', 'build_lcd'):
+        build_targets(sdk, (LCD if action == 'build_lcd' else AMOLED,))
         return
     target = LCD if action == 'fast_lcd' else AMOLED
     previous = None

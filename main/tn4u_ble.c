@@ -204,6 +204,26 @@ static void control(void*p){
  }else{atomic_store(&state,shutdown_host()?4:6);}
  vTaskDelete(NULL);
 }
+#if CONFIG_HEAP_TRACING_STANDALONE   /* TamaNest 2026-12-27: diagnostic builds only - what a Bluetooth session leaves in internal RAM */
+#include "esp_heap_trace.h"
+#include "esp_memory_utils.h"
+static heap_trace_record_t *s_bt_trace;
+static void bt_trace_start(void){
+ if(!s_bt_trace)s_bt_trace=heap_caps_calloc(1500,sizeof(heap_trace_record_t),MALLOC_CAP_SPIRAM);
+ if(!s_bt_trace||heap_trace_init_standalone(s_bt_trace,1500)!=ESP_OK)return;
+ heap_trace_start(HEAP_TRACE_LEAKS);
+}
+static void bt_trace_dump(void){
+ heap_trace_stop();size_t n=heap_trace_get_count();
+ for(size_t i=0;i<n;i++){heap_trace_record_t r;if(heap_trace_get(i,&r)!=ESP_OK)continue;
+  if(!esp_ptr_internal(r.address))continue;
+  char t[200];int k=0;for(int d=0;d<CONFIG_HEAP_TRACING_STACK_DEPTH&&k<(int)sizeof t-12;d++)k+=snprintf(t+k,sizeof t-k," %p",r.alloced_by[d]);
+  ESP_LOGI(TAG,"BTTRACE left %p size %u by%s",r.address,(unsigned)r.size,t);}
+}
+#else
+static void bt_trace_start(void){}
+static void bt_trace_dump(void){}
+#endif
 static void release(void){
  r45_reserve_release();
  tc_tn4u_detach();
@@ -211,9 +231,11 @@ static void release(void){
  if(mu){vSemaphoreDelete(mu);mu=NULL;}heap_caps_free(rxbuf);rxbuf=NULL;
  heap_caps_free(cardbuf);cardbuf=NULL;heap_caps_free(replybuf);replybuf=NULL;heap_caps_free(guestbuf);guestbuf=NULL;
  frame_cap=0;
+ bt_trace_dump();
  ESP_LOGI(TAG,"R04 session %u released: internal %u -> %u (largest %u -> %u), PSRAM %u -> %u (largest %u -> %u)",session_count,(unsigned)base_i,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)base_li,(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)base_p,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)base_lp,(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
 }
 static bool start(void){
+ bt_trace_start();
  link_mode=mode;
  if(r44_normal_4u()&&link_mode==1)r44_reset_app_protocol();
  base_i=heap_caps_get_free_size(MALLOC_CAP_INTERNAL);base_li=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);

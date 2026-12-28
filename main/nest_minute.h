@@ -43,7 +43,8 @@ typedef struct {
 
 static inline void nest_minute_begin(NestMinute *m, int64_t elapsed_us,
                                      int64_t now, unsigned scale) {
-    // Digimon counts microseconds (1), M!X counts nanoseconds (1000).
+    // DMC uses microseconds. Pix uses microseconds times 75, preserving
+    // the fractional part of every 1/75-second interval.
     *m=(NestMinute){.left=elapsed_us>0 ? elapsed_us*scale : 0,.started=now,
                     .events=0,.showing=false};
 }

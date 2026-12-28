@@ -11,7 +11,7 @@ HOME = Path.home()
 DEFAULT_SDK = HOME / 'esp' / 'esp-idf-v6.1'
 RELEASE = 'fff9895c82d744c7237be8847347bdd1b07c6643'
 IDF_URL = 'https://github.com/espressif/esp-idf.git'
-ACTIONS = ('setup', 'build', 'flash', 'both', 'fast', 'fast_lcd')
+ACTIONS = ('setup', 'build', 'flash', 'both', 'fast', 'fast_lcd', 'build_amoled', 'build_lcd')
 
 
 def is_idf61(folder):
@@ -72,9 +72,9 @@ def main(action):
     if action not in ACTIONS:
         raise RuntimeError('Acao desconhecida.')
     required = ['CMakeLists.txt', 'main/main.c', 'partitions.csv', 'sdkconfig.defaults']
-    if action != 'fast_lcd':
+    if action not in ('fast_lcd', 'build_lcd'):
         required.append('bsp/esp32_s3_touch_amoled_2_16/CMakeLists.txt')
-    if action in ('build', 'fast_lcd'):
+    if action in ('build', 'fast_lcd', 'build_lcd'):
         required.extend(('bsp/esp32_s3_touch_lcd_1_54/CMakeLists.txt', 'bsp/sdkconfig.defaults.lcd154'))
     for rel in required:
         if not (ROOT / rel).is_file():
