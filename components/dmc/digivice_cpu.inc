@@ -21,7 +21,7 @@ unsigned upload_pairs(U budget) {
     if(!count || count>0xffff || budget<22 || audio_sp || !src || src>=RAM ||
        reg(0x7b41)!=0x12 || addr<PINNED || addr>=DV_BYTES-1 ||
        memcmp(ram+0x1ef,boot+2*(draw.upload-BOOT),56))return 0;
-    U n=std::min({count,budget/22,RAM-src,(BLOCK-addr%BLOCK)/2});
+    U n=std::min<U>({count,budget/22,RAM-src,(BLOCK-addr%BLOCK)/2});
     if(!n)return 0;
     U status=read16(0x7b40);
     if(!(status&0x8000))return 0;
@@ -743,7 +743,7 @@ unsigned local_run(unsigned budget) {
         }
         if(!trace && op==0x4640 && ip==draw.settle && r[3] && r[3]<=0xffff && budget>=60) {
             // Eleven iterations of an instruction-only settling loop.
-            U n=std::min(r[3],budget/60);
+            U n=std::min<U>(r[3],budget/60);
             r[3]-=n;r[2]=0;sr=nzsc(sr,0,65535,65536);
             budget-=60*n;at=ip+9;cost=4;continue;
         }
