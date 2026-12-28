@@ -803,7 +803,7 @@ static void rom_idx_save(void)
     s_ridx_dirty = false;
     FILE *f = fopen(ROM_IDX_PATH ".tmp", "wb");
     if (!f) return;
-    const uint32_t hd[2] = { 0x32584952u, (uint32_t)s_ridx_n };   /* "RIX2" */
+    const uint32_t hd[2] = { 0x32584952u, (uint32_t)s_ridx_n };   /* RIX2 stores T18 code identities too. */
     bool ok = fwrite(hd, 4, 2, f) == 2 && fwrite(s_ridx, sizeof s_ridx[0], (size_t)s_ridx_n, f) == (size_t)s_ridx_n;
     if (fclose(f) != 0) ok = false;
     if (ok) { remove(ROM_IDX_PATH); rename(ROM_IDX_PATH ".tmp", ROM_IDX_PATH); } else remove(ROM_IDX_PATH ".tmp");
@@ -835,8 +835,7 @@ static const char *t18_sd_edition(uint32_t fp, RomModel *model)
     default: return NULL;
     }
 }
-static bool s_rf_index_hit;
-static void rom_identify_at(const char *file, const char *path, RomInfo *ri, bool fresh)
+static bool rom_identify_at(const char *file, const char *path, RomInfo *ri, bool fresh)
 {
     memset(ri, 0, sizeof *ri);
     rom_idx_load();
@@ -861,7 +860,6 @@ static void rom_identify_at(const char *file, const char *path, RomInfo *ri, boo
      * list opening: one more 64 KB read, only for such files) */
     if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && s_ridx[hit].fp == DMC_FP_V1) hit = -1;
     if (fresh) hit = -1;
-    s_rf_index_hit = hit >= 0;
     FILE *f = have && hit < 0 ? fopen(path, "rb") : NULL;
     if (f || hit >= 0) {
         long size; uint32_t v0 = 0, v4 = 0;
@@ -965,9 +963,10 @@ static void rom_identify_at(const char *file, const char *path, RomInfo *ri, boo
         ri->m = model_from_name(file, ri->family);
         if (ri->family == 0) ri->family = (ri->m == M_PLUS || ri->m == M_HEXA) ? 1 : 2;   /* no file: as before */
     }
-    if (ri->family == 3) { ESP_LOGI(TAG, "ROM %s: %s (TG18 firmware)", file, MODEL_INFO[ri->m].name); return; }
+    if (ri->family == 3) { ESP_LOGI(TAG, "ROM %s: %s (TG18 firmware)", file, MODEL_INFO[ri->m].name); return hit>=0; }
     ESP_LOGI(TAG, "ROM %s: %s (%s layout, start %08lx, fingerprint %08lx%s)", file, MODEL_INFO[ri->m].name[0] ? MODEL_INFO[ri->m].name : "unknown model",
              ri->family == 6 ? "32 MB" : ri->family == 1 || ri->family == 5 ? "4 MB" : "8 MB", (unsigned long)ri->rv, (unsigned long)ri->fp, ri->known ? ", known" : ", not in the table");
+    return hit>=0;
 }
 #define MAX_ROMS_ID MAX_ROMS
 static EXT_RAM_BSS_ATTR char s_ri_file[MAX_ROMS_ID][64];
@@ -18377,7 +18376,12 @@ static void ui_task(void *arg)
                 }
             }
             want[0] = 0;
-            if (!n) { home_dirty = true; break; }
+            if (!n) {
+                if (!s_rom_count && !s_cls_cache_n)
+                    tool_msg(IC_FOLDER " ROMS","NO SUPPORTED GAMES. CHECK SETTINGS > ROMS > RESCAN SD.",NULL);
+                home_dirty = true;
+                break;
+            }
             if (rom_sel >= n) rom_sel = 0;
             s_list_right = years; s_list_pics = lpic; s_list_rows = 5; s_list_three = true;
             int r = run_list(cdigi == 2 ? IC_VPETS " COLOUR VPETS" : cdigi ? IC_CDIGI " COLOUR DIGIMON" : "\x02 COLOUR TMGC", items, n, rom_sel);

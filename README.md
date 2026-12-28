@@ -1,9 +1,72 @@
-## R70 · Test branch for AMOLED 2.16″ and LCD 1.54″
+# Rurounik R70 · Test firmware for AMOLED 2.16″ and LCD 1.54″
 
-This branch restores the additional R63 devices and tools on top of R69. It is under test.
-The downloads below are the separate, published **R69** release.
-Build this branch using `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd` or `01_BUILD_INCREMENTAL.cmd`.
-Use your own ROMs. No ROMs or saves are included.
+Based on WavieGotchi's TamaNest 1.18.0 and the [R69 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69).
+R70 brings the R63 devices and tools back to the R69 codebase. ON / Meets keeps
+the R69 T18 core, frame handoff, M!X audio timing, item saves, DLC handling, Bluetooth
+and ESP-NOW. The link can buffer up to 8 KiB while waiting for the peer to join.
+
+The [R70 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
+builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
+or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
+because the generated configuration now limits routine logs to warnings and errors.
+The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
+
+## Guia rápido da R70
+
+Extraia o incremental sobre a pasta do projeto R69, com o projeto fechado. Use o CMD
+da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
+aplicativo em uma placa já configurada com a R69, use `FAST_UPDATE.cmd` no AMOLED
+ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
+`0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
+antes do primeiro teste, em especial de `saves/` e do Bank.
+
+Em **Settings → ROMs → ROM Folders**, o padrão é **AUTO**. Se você já usava
+**OFF**, essa escolha continua valendo. AUTO procura as ROMs reconhecidas na raiz do
+microSD e em subpastas, inclusive dentro de `roms/`. A busca acontece ao montar o cartão,
+ao voltar de File Transfer e pelo comando **Rescan SD**. Ele força uma nova identificação
+e informa as contagens de jogos, mudanças, conflitos e erros. OFF só lista jogos
+dentro de `roms/` e mantém as ROMs onde estão.
+
+| Aparelhos | Pasta de destino no microSD |
+| --- | --- |
+| Digivice 25th, D-3 e D-Ark | `roms/COLOUR DIGIMON/DIGIVICE/` |
+| Tamagezi EN | `roms/COLOUR VPETS/` |
+| Digimon Color e Pendulum Color, com Bank e Digidex | `roms/COLOUR DIGIMON/DMC/` e `roms/COLOUR DIGIMON/PENC/` |
+| Nano Blue Lock | `roms/COLOUR TMGC/NANO/` |
+| P’s, Station e Pocket Designer | `roms/COLOUR TMGC/PS/` |
+| ON, Meets e Some | `roms/COLOUR TMGC/ON/` |
+| M!X | `roms/COLOUR TMGC/MIX/` |
+| Plus Color e Hexagontchi | `roms/COLOUR TMGC/COLOR/` |
+| iD, iD L, 4U e 4U+ | Subpastas `ID/`, `IDL/`, `4U/` e `4UPLUS/` de `roms/COLOUR TMGC/` |
+| Tamagotchi clássicos | `roms/CLASSIC TMGC/` |
+| Digimon clássicos, D-Power e D-Tector | `roms/CLASSIC DIGIMON/` |
+| Pocket Pikachu 1 e 2, Pokémon Breeder mini | `roms/CLASSIC OTHER/` |
+
+A identificação usa o conteúdo do arquivo. A mudança de pasta preserva o nome
+e os bytes originais. Os saves continuam associados ao nome base. Evite trocar esse
+nome depois de começar a jogar. Para nomes acima de 63 bytes, o firmware cria uma
+chave curta estável para os saves e mantém o nome completo no cartão. Dois arquivos
+com o mesmo nome base podem compartilhar a mesma chave. Nessa situação o segundo
+fica no lugar e o aparelho informa o conflito no Rescan SD. Uma falha de gravação
+mantém a origem disponível para leitura.
+
+O scanner aceita imagens descompactadas. Arquivos desconhecidos ficam onde estão.
+Pastas de dados como `saves/`, `bios/`, `dlc/`, `skins/`, `backup/`, `backups/`,
+`exports/`, `update/` e entradas ocultas que começam com ponto ficam de fora.
+Uma pasta com sublinhado inicial entra na busca. O limite do catálogo é de 256 jogos
+coloridos e 64 clássicos. Os caminhos completos devem ter menos de 512 bytes.
+O nome ainda pode ajudar a mostrar idioma ou edição em variantes sem assinatura
+cadastrada. A edição do ON/Meets também pode ser aprendida ao iniciar o jogo.
+
+O Digivice e o Tamagezi usam o arquivo do cartucho. Digimon Color e Pendulum Color
+continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhes de
+conexão e gerenciamento do Bank, veja o [guia dos aparelhos](docs/R70_DEVICES.md).
+Use apenas ROMs dos seus próprios aparelhos.
+
+Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R70 está
+em teste nesta branch.
+
+---
 
 <p align="center">
   <img src="docs/tamanest.png" width="100%" alt="TAMANEST · Pochitchi and Kuchipatchi on Waveshare ESP32-S3 handhelds">

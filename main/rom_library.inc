@@ -54,7 +54,20 @@ static bool rf_candidate(const char *name, bool inside)
         strcasecmp(ext, ".tmp") && strcasecmp(ext, ".part") &&
         strcasecmp(ext, ".pet") && strcasecmp(ext, ".zip") && strcasecmp(ext, ".log");
 }
-static void rf_collect(RfQueue *files)
+/* Resolve duplicate save keys deterministically in favour of the library.
+ * A misplaced copy must never shadow the version in an established folder. */
+static unsigned rf_priority(const char *path)
+{
+    if (!rf_inside(path)) return 2;
+    const char *dir = path + sizeof RF_ROMS;
+    static const char *const groups[] = {RF_CLASSIC,RF_DIGI,RF_OTHER,RF_VPETS,RF_COLOUR,RF_CDIGI};
+    for (size_t i=0; i<sizeof groups/sizeof *groups; ++i) {
+        size_t n=strlen(groups[i]);
+        if (!strncasecmp(dir,groups[i],n) && dir[n]=='/') return 0;
+    }
+    return 1;
+}
+static void rf_collect(RfQueue files[3])
 {
     static EXT_RAM_BSS_ATTR char path[RF_PATH_MAX];
     RfQueue dirs = {0};
@@ -82,7 +95,7 @@ static void rf_collect(RfQueue *files)
                 if (st.st_size == PMM_BIOS_SIZE || cls_known_size((uint32_t)st.st_size) ||
                     st.st_size == 0x400000 || (st.st_size >= 0x7f0000 && st.st_size <= 0x800000) ||
                     st.st_size == DV_BYTES || (rf_inside(path) && ends_with_ci(name, ".bin") && st.st_size >= 0x100000))
-                    rf_push(files, path);
+                    rf_push(&files[rf_priority(path)], path);
             }
         }
         closedir(dir);
@@ -166,11 +179,11 @@ static void rf_colour(const char *path, const char *file, const char *key, const
 {
     if (ends_with_ci(file,".sav") && !rom_image_file(path)) return;
     RomInfo ri;
-    rom_identify_at(key, path, &ri, false);
+    bool cached = rom_identify_at(key, path, &ri, false);
     const char *fd = ri.known ? rf_folder(ri.m) : NULL;
     /* A cache hit by size and timestamp is fine for listing. Require a
      * current content check for every move, including a reused path. */
-    if (fd && s_rom_sort==1 && !rf_target(path,fd) && s_rf_index_hit) {
+    if (fd && s_rom_sort==1 && !rf_target(path,fd) && cached) {
         rom_identify_at(key, path, &ri, true);
         fd = ri.known ? rf_folder(ri.m) : NULL;
     }
@@ -260,11 +273,11 @@ static void rf_scan(void)
     cls_idx_load();
     rf_complete=true;
     rf_moved=rf_conflicts=rf_errors=0;
-    RfQueue files={0};
-    rf_collect(&files);
+    RfQueue files[3]={0};
+    rf_collect(files);
     int reads=0;
-    while (files.head) {
-        RfPath *p=rf_pop(&files);
+    for (int group=0;group<3;group++) while (files[group].head) {
+        RfPath *p=rf_pop(&files[group]);
         const char *path=p->path;
         const char *file=strrchr(path,'/')+1;
         struct stat st;

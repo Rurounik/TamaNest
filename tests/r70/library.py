@@ -145,6 +145,11 @@ def synthetic(tmp):
     assert (roms/'also/duplicate.bin').exists() and (roms/'locked/locked.bin').exists()
     for k in ['fake/4uplus.bin','bad/damage.bin','old/unknown.bin','old/saved.sav']:
         assert (roms/k).exists()
+    sd=fresh(tmp)
+    write(sd/'other/id.BIN',0x02112D94)
+    write(sd/'roms/COLOUR TMGC/ID/ID.bin',0x00C907FA,0x400000)
+    assert run(tmp)==[1,0,0,1,0,1]
+    assert (sd/'other/id.BIN').exists() and (sd/'roms/COLOUR TMGC/ID/ID.bin').exists()
     print('Nested folders, arbitrary names, incorrect destinations, collisions, read-only, OFF, repeat scans OK')
 def owned(tmp,args):
     sd=fresh(tmp)

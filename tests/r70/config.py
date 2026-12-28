@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Upgrade the two generated R69 configs in a temporary directory."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
+from tamanest import migrate_log_default
+with TemporaryDirectory() as temp:
+    for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
+        p=Path(temp)/'sdkconfig'
+        p.unlink(missing_ok=True)
+        migrate_log_default(p)
+        assert not p.exists()
+        data=nl.join([board,'CONFIG_LOG_DEFAULT_LEVEL_INFO=y',
+                      '# CONFIG_LOG_DEFAULT_LEVEL_WARN is not set','CONFIG_LOG_DEFAULT_LEVEL=3',
+                      'CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y','CONFIG_LOG_MAXIMUM_LEVEL=3',
+                      'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y',''])
+        p.write_bytes(data.encode())
+        migrate_log_default(p)
+        x=p.read_bytes()
+        assert x==nl.join([board,'CONFIG_LOG_DEFAULT_LEVEL_WARN=y','CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y',
+                            'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y','']).encode()
+        migrate_log_default(p)
+        assert p.read_bytes()==x
+        other=(board+nl+'CONFIG_LOG_DEFAULT_LEVEL_ERROR=y'+nl).encode()
+        p.write_bytes(other)
+        migrate_log_default(p)
+        assert p.read_bytes()==other
+print('AMOLED/LCD sdkconfig upgrade and repeat builds OK')
