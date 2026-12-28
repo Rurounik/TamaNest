@@ -417,6 +417,9 @@ void nest_execute(tg18_t *m,u64 until){
         u32 p=a->r[15];
         if(__builtin_expect((p==m->v.fill||p==m->v.rawStore) && p && (a->cpsr&T),0) && nest_draw(m))continue;
 #ifndef NEST_SERIAL_REFERENCE
+#ifndef NEST_PAGE_REFERENCE
+        if(__builtin_expect(p==NR+0x4764,0)&&page_edge(m,until<m->d.event?until:m->d.event))continue;
+#endif
         if(__builtin_expect(p==NR+0x47e8,0)&&program_words(m,until<m->d.event?until:m->d.event))continue;
 #endif
 #ifndef NEST_REFERENCE

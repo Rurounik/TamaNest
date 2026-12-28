@@ -17,7 +17,10 @@ A full flash resets device preferences and OTA slots.
   interpreter still handles pending interrupts, mismatches and exits.
 - The recognized SRAM driver programs consecutive halfwords into the
   writable NOR overlay. The guest executes the first and last writes and
-  its read-back check. Native transfer timing is a model of 16 CPU cycles
+  its read-back check. For repeated aligned 256-byte pages, the core can
+  replay the two edge transactions through the serial controller at the
+  original cycle cost after checking driver code, registers and stack.
+  Native transfer timing is a model of 16 CPU cycles
   per intervening word. This changes the duration of save operations,
   including the long one during hatching. Original ROM files stay read-only.
 - A complete 128 × 128 window can be presented on the next LCD scan.
