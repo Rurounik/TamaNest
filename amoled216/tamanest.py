@@ -158,12 +158,34 @@ def export_espconnect(target, image, table):
         tmp.unlink(missing_ok=True)
 
 
+def migrate_log_default(config):
+    # Existing R69 build directories have an already generated sdkconfig.
+    # Apply the new default only to the old INFO choice. Let Kconfig
+    # regenerate the numeric values. Keep every other board setting.
+    if not config.is_file():
+        return
+    original = config.read_bytes()
+    if b'CONFIG_LOG_DEFAULT_LEVEL_INFO=y' not in original.splitlines():
+        return
+    lines = []
+    for line in original.splitlines(keepends=True):
+        if line.startswith((b'CONFIG_LOG_DEFAULT_LEVEL=', b'CONFIG_LOG_MAXIMUM_LEVEL=')):
+            continue
+        if line.strip() == b'# CONFIG_LOG_DEFAULT_LEVEL_WARN is not set':
+            continue
+        lines.append(line.replace(b'CONFIG_LOG_DEFAULT_LEVEL_INFO=y', b'CONFIG_LOG_DEFAULT_LEVEL_WARN=y'))
+    temp = config.with_name(config.name + '.r70.tmp')
+    temp.write_bytes(b''.join(lines))
+    temp.replace(config)
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
+    migrate_log_default(target.config)
     args = [sys.executable, str(sdk / 'tools/idf.py'), '-B', str(target.build), '-G', 'Ninja',
             '-DIDF_TARGET=esp32s3', '-DTAMANEST_BOARD=' + target.board,
             '-DSDKCONFIG=' + target.config.as_posix()]

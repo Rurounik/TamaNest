@@ -667,6 +667,8 @@ static volatile uint32_t s_tone_hz = 0;
 /* ROM names and device types                                                                       */
 /* ------------------------------------------------------------------------------------------------ */
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void str_lower(char *dst, const char *src, size_t n)
 {
     size_t i = 0;
@@ -791,7 +793,7 @@ static void rom_idx_load(void)
     FILE *f = fopen(ROM_IDX_PATH, "rb");
     if (!f) return;
     uint32_t hd[2];
-    if (fread(hd, 4, 2, f) == 2 && hd[0] == 0x31584952u && hd[1] <= ROM_IDX_MAX && fread(s_ridx, sizeof s_ridx[0], hd[1], f) == hd[1])
+    if (fread(hd, 4, 2, f) == 2 && hd[0] == 0x32584952u && hd[1] <= ROM_IDX_MAX && fread(s_ridx, sizeof s_ridx[0], hd[1], f) == hd[1])
         s_ridx_n = (int)hd[1];
     fclose(f);
 }
@@ -801,7 +803,7 @@ static void rom_idx_save(void)
     s_ridx_dirty = false;
     FILE *f = fopen(ROM_IDX_PATH ".tmp", "wb");
     if (!f) return;
-    const uint32_t hd[2] = { 0x31584952u, (uint32_t)s_ridx_n };   /* "RIX1" */
+    const uint32_t hd[2] = { 0x32584952u, (uint32_t)s_ridx_n };   /* "RIX2" */
     bool ok = fwrite(hd, 4, 2, f) == 2 && fwrite(s_ridx, sizeof s_ridx[0], (size_t)s_ridx_n, f) == (size_t)s_ridx_n;
     if (fclose(f) != 0) ok = false;
     if (ok) { remove(ROM_IDX_PATH); rename(ROM_IDX_PATH ".tmp", ROM_IDX_PATH); } else remove(ROM_IDX_PATH ".tmp");
@@ -819,6 +821,19 @@ static bool buf_dmc_mod_check(FILE *f)
     }
     free(b);
     return ok && h == DMC_MOD_BLOCK1A;
+}
+/* 4 KiB code signatures distinguish common T18 layouts before the first
+ * boot. Both tested English Fantasy builds retain the same first block.
+ * An unfamiliar edition still uses the core's existing pet-data detector. */
+static const char *t18_sd_edition(uint32_t fp, RomModel *model)
+{
+    switch (fp) {
+    case 0xf1529cffu: *model=M_ON; return "WONDERGARDEN";
+    case 0xe99f3d64u: *model=M_ON; return "FAIRY";
+    case 0x7c7ec4b6u: *model=M_MEETS; return "FANTASY";
+    case 0xb2d9efddu: *model=M_MEETS; return "SANRIO";
+    default: return NULL;
+    }
 }
 static bool s_rf_index_hit;
 static void rom_identify_at(const char *file, const char *path, RomInfo *ri, bool fresh)
@@ -867,7 +882,7 @@ static void rom_identify_at(const char *file, const char *path, RomInfo *ri, boo
             code = 0;     /* claim this 4 MiB layout only after checking its fingerprint */
         } else if (dmc_header(v0, size)) {             /* (Rurounik R26) Digimon Color / Pendulum Color cartridge */
             ri->family = 4; ri->m = M_DMC; code = 0;
-        } else if (v0 == 0x49495053u && size8) {      /* "SPII": a TG18 image (Meets / On); the name tells which */
+        } else if (v0 == 0x49495053u && size8) {      /* SPII: all T18 editions share the same destination */
             ri->family = 3; ri->known = true;
             ri->m = name_has(file, "some") || name_has(file, "_ko") ? M_SOME : name_has(file, "meets") || name_has(file, "_jp") ? M_MEETS : M_ON;
             {   /* (2026-12-21) the file name can be anything (owner's "pastel_player" was listed as an On): once the game has
@@ -876,6 +891,13 @@ static void rom_identify_at(const char *file, const char *path, RomInfo *ri, boo
                 nvs_handle_t h; int32_t v = 0;
                 if (nvs_open("settings", NVS_READONLY, &h) == ESP_OK) { if (nvs_get_i32(h, k, &v) == ESP_OK && (v == M_ON || v == M_MEETS || v == M_SOME)) ri->m = (RomModel)v; nvs_close(h); }
             }
+            if (hit>=0) ri->fp=s_ridx[hit].fp;
+            else {
+                static EXT_RAM_BSS_ATTR uint8_t header[4096];
+                if (!fseek(f,0,SEEK_SET) && fread(header,1,sizeof header,f)==sizeof header)
+                    ri->fp=rs_fnv(header,sizeof header);
+            }
+            (void)t18_sd_edition(ri->fp,&ri->m);
         } else if (size8 && mix_edition(v0)) {  /* (Rurounik R26) Tamagotchi M!X: its reset vector names the edition */
             ri->family = 2; ri->known = true; ri->m = M_MIX; ri->rv = v0;
         } else if ((v0 & 0xFFC00000u) == 0x00C00000u) { ri->family = 1; code = 0; }
@@ -967,6 +989,7 @@ static bool rom_unsupported_msg(const char *file);
 static bool rom_is_idc(const char *file) { RomModel m = rom_info(file)->m; return m == M_ID || m == M_IDM; }
 static bool rom_is_plus(const char *file) { return rom_info(file)->family == 1 && !rom_is_idc(file); }
 static bool rom_is_4u(const char *file) { RomModel m = rom_info(file)->m; return m == M_4U || m == M_4UP; }
+#pragma GCC pop_options
 static void rom_profile(const char *file, DeviceProfile *d)   /* the device profile for a ROM */
 {
     /* (2026-12-11, issue #1) Plus Color and its editions: 2 clock cycles per instruction word. Measured against a real
@@ -1013,8 +1036,9 @@ static void rom_display_name(const char *file, char *out, size_t n)
     else if (ri->m == M_MIX) snprintf(out, n, "M!X %s", mix_edition(ri->rv));
     else if (ri->m == M_ON || ri->m == M_MEETS || ri->m == M_SOME) {   /* the edition from the file name: ON MAGIC, MEETS SWEETS, SOME FAIRY ... */
         static const char *const ED[] = { "magic", "fairy", "wondergarden", "sanrio", "pastel", "sweets", "fantasy" };
-        const char *ed = NULL;
-        for (size_t i = 0; i < sizeof ED / sizeof ED[0]; i++) if (name_has(file, ED[i])) ed = ED[i];
+        RomModel detected=ri->m;
+        const char *ed = t18_sd_edition(ri->fp,&detected);
+        for (size_t i = 0; !ed && i < sizeof ED / sizeof ED[0]; i++) if (name_has(file, ED[i])) ed = ED[i];
         if (ed) { snprintf(out, n, "%s %s", ri->m == M_ON ? "ON" : ri->m == M_SOME ? "SOME" : "MEETS", ed); for (char *q = out; *q; q++) *q = (char)toupper((unsigned char)*q); }
         else snprintf(out, n, "%s", MODEL_INFO[ri->m].name);
     }
@@ -4457,6 +4481,8 @@ static char s_loading_name[24];
  * feet alternate and the body bobs. '#' = dark pixel. */
 /* Rolling egg (owner's idea, 2026-11-22) at the end of a loading bar whose top is at y `by`: the frame follows the
  * distance travelled, so it really rolls (one 1/8 turn per 5 px; the egg's outline is ~40 px round). */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void egg_draw(int which, int fill, int xc, int by)
 {
     int frame = (fill / 5) & 7;
@@ -5068,6 +5094,7 @@ static uint32_t played_at(const char *file)
     save_path(path, sizeof path, file, ".sav");
     return stat(path, &st) == 0 && st.st_mtime > 0 ? (uint32_t)st.st_mtime : 0;
 }
+#pragma GCC pop_options
 static void play_add(const char *file, uint32_t secs)
 {
     if (!file[0] || !secs) return;
@@ -6202,7 +6229,9 @@ static void sd_organise(void)
     DIR *d = opendir("/sdcard/roms");
     struct dirent *e;
     while (d && (e = readdir(d)) != NULL) {
-        if (e->d_name[0] == '.' || !strstr(e->d_name, ".sav")) continue;   /* .sav, .sav.prev, .sav.bak */
+        if (e->d_type != DT_REG || e->d_name[0] == '.' ||
+            !(ends_with_ci(e->d_name,".sav") || ends_with_ci(e->d_name,".sav.prev") ||
+              ends_with_ci(e->d_name,".sav.bak"))) continue;   /* .sav, .sav.prev, .sav.bak */
         char from[300], to[300];
         snprintf(from, sizeof from, "/sdcard/roms/%s", e->d_name);
         if (ends_with_ci(e->d_name, ".sav") && rom_image_file(from)) continue;   /* a TamaEmu/Paramix export: a game */
@@ -10319,6 +10348,9 @@ static void game_loop_run(void)
 /* Launcher menu                                                                                     */
 /* ------------------------------------------------------------------------------------------------ */
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+/* Size-optimize picker, settings and non-game tools only. Pop before all device loops. */
 static EXT_RAM_BSS_ATTR char s_rom_file[MAX_ROMS][64];
 static EXT_RAM_BSS_ATTR char s_rom_name[MAX_ROMS][24];
 static EXT_RAM_BSS_ATTR char *s_rom_abs[MAX_ROMS];
@@ -12423,10 +12455,7 @@ static int cls_group(const ClsInfo *ci)
  * menu's count reads it again after FILE TRANSFER or a card put in) */
 static EXT_RAM_BSS_ATTR ClsRom s_cls_cache[RF_CLASSIC_MAX];
 static int s_cls_cache_n = -1;
-#pragma GCC push_options
-#pragma GCC optimize ("Os")
 #include "rom_library.inc"
-#pragma GCC pop_options
 static int cls_scan_cached(bool fresh)
 {
     if (fresh || s_cls_cache_n < 0) scan_roms();
@@ -18072,6 +18101,7 @@ static void settings_menu(void)
     }
 }
 
+#pragma GCC pop_options
 #include "dmc_session.inc"
 #include "tamagezi_session.inc"
 #include "digivice_session.inc"

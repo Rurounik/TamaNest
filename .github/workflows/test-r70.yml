@@ -31,6 +31,7 @@ jobs:
           cd work
           test -f components/t18_core/r64_window.inc
           grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
+          python3 -B tests/r70/library.py
           bash tests/r64/build.sh "$RUNNER_TEMP/host"
           bash tests/r64/radio/compile.sh "$RUNNER_TEMP/host"
       - name: Build firmware with ESP-IDF 6.1
@@ -71,6 +72,8 @@ jobs:
           for target in (tn.AMOLED if "${{ matrix.board }}" == "amoled" else tn.LCD,):
               linked = (target.build / (target.project + '.map')).read_bytes()
               assert b'libt18_core.a' in linked and b'libnest_on.a' not in linked
+              for obj in (b'digivice.cpp.obj', b'nano.cpp.obj', b'dmc.cpp.obj', b'tamagezi.c.obj', b'classic_game.c.obj'):
+                  assert obj in linked, obj
               image = target.export.read_bytes()
               app = target.app.read_bytes()
               table = target.table.read_bytes()

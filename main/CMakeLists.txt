@@ -41,7 +41,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
 # Save OTA space in setup and file tools. Keep gameplay, audio, display
 # and radio timing on the existing optimisation settings.
 set_source_files_properties(file_server.c wifi_update.c dlc.c png_out.c
-    skin_img.c jpg_thumb.c food_rom.c PROPERTIES COMPILE_OPTIONS "-Os")
+    skin_img.c jpg_thumb.c food_rom.c gif_in.c gif_out.c rtc_pcf85063.c
+    battery_axp2101.c battery_lcd154.c motion.c PROPERTIES COMPILE_OPTIONS "-Os")
 idf_component_get_property(LVGL_LIB lvgl__lvgl COMPONENT_LIB)
 target_compile_options(
     ${LVGL_LIB}
