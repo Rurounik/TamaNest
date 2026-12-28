@@ -53,9 +53,41 @@ struct DrawOps {
         B tag=bp_site[bucket(pc)];
         return tag && (tag==B(pc>>6) || tag==0xff);
     }
+    // Upper bits plus the bucket recover the full PC. A collision
+    // disables one shortcut, never a check. Zero is outside the boot map.
+    H hot[256]={};
+    static U hot_index(U pc) {return (pc^(pc>>10))&255;}
+    void register_hot(U pc) {hot[hot_index(pc)]=H(pc>>8);}
+    bool fast_site(U pc) const {return hot[hot_index(pc)]==(pc>>8);}
     template<class Match>
     void setup(DvModel model,Match match) {
         if(model==DV_ARK) {
+            // Validated CPU spans.
+            if(match(0x123fc,18,0x67e66588))register_hot(0x123fc);
+            if(match(0x124af,147,0x98ed7f8d))register_hot(0x124af);
+            if(match(0x25a2f,96,0x1417b9c5))
+                for(U pc:{0x25a2f,0x25a3d,0x25a51,0x25a73})register_hot(pc);
+            if(match(0x25b3c,301,0x93de49fd) && match(0x261fd,3,0x80610e8d))register_hot(0x25b3c);
+            if(match(0x285b1,135,0x7f6569df))register_hot(0x285b1);
+            if(match(0x114f0,69,0xc95814b6))register_hot(0x114f0);
+            if(match(0x11574,216,0x10999d3e))register_hot(0x11574);
+            if(match(0x12236,254,0x0061f57a))
+                for(U pc:{0x12236,0x1228d,0x122ee})register_hot(pc);
+            if(match(0x12413,156,0xce4b4172))
+                for(U pc:{0x12413,0x12422,0x12431})register_hot(pc);
+            if(match(0x490f3,56,0x49d296fd))
+                for(U pc:{0x490f3,0x4910f})register_hot(pc);
+            if(match(0x4914b,25,0x48708960))register_hot(0x4914b);
+            if(match(0x39653,94,0x98d17af2))
+                for(U pc:{0x39653,0x3965f,0x39698,0x3969f})register_hot(pc);
+            if(match(0x125bb,120,0xf81cf1de))
+                for(U pc:{0x125bb,0x125cc,0x125f6})register_hot(pc);
+            if(match(0x5fe21,182,0xa1adf69e))
+                for(U pc:{0x5fe21,0x5fe42,0x5fe4a,0x5fecc})register_hot(pc);
+            if(match(0x5fb5a,25,0xa7663252))
+                for(U pc:{0x5fb5a,0x5fb68})register_hot(pc);
+            if(match(0x60a2f,94,0x0a6716e9))
+                for(U pc:{0x60a2f,0x60a86})register_hot(pc);
             selector=match(0x1d7de,277,0x2cebaa0f) && match(0x289ea,96,0x65cb8adf) &&
                 match(0x280f0,18,0xfee368c1) && match(0x28291,61,0x09bd7017) &&
                 match(0x4b8f8,36,0x8d401f0e) && match(0x3158f,71,0xb35af9c5) &&
@@ -330,14 +362,14 @@ struct DrawOps {
         }
         return Path::None;
     }
+    __attribute__((noinline)) void add(Path path,U pc) {
+        if(pc-BOOT>=PINNED/2)return;
+        add_bp(pc);
+        U i=bucket(pc);
+        while(handlers[i] && (handlers[i]&0xffffff)!=pc)i=(i+1)&255;
+        handlers[i]=pc|(U(path)<<24);
+    }
     void select_bp(U order,U div64) {
-        auto add=[this](Path path,U pc) {
-            if(pc-BOOT>=PINNED/2)return;
-            add_bp(pc);
-            U i=bucket(pc);
-            while(handlers[i] && (handlers[i]&0xffffff)!=pc)i=(i+1)&255;
-            handlers[i]=pc|(U(path)<<24);
-        };
         add(Path::RootStep,root_step);
         add(Path::Actor,actor);
         for(U ip:{walk[0],walk[1],walk[2]})add(Path::Walk,ip);

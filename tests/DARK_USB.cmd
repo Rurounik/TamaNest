@@ -130,6 +130,8 @@ ANSI=re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 OPEN=re.compile(r"(R\d{1,3}) open (D-ARK (?:RED|BLUE|COLOR)|D-3 [A-Z0-9]+|DIGIVICE(?: 25TH)?), (LCD154|AMOLED216)")
 PAUSE=re.compile(r"ROM \d+\.\d+ fps, panel \d+\.\d+ updates/s \(\d+ extra\), \d+ motion IRQs in \d+s, max gap \d+ms, panel busy \d+, PCM underruns \d+, dropped samples \d+")
 METRICS=[
+    r"blocks age \d+ us count \d+",
+    r"blocks \d+ us(?: \d+){6}",
     r"model (?:D-ARK (?:RED|BLUE|COLOR)|D-3 (?:DAISUKE|KEN|PAILDRAMON|COLOR)|DIGIVICE(?: 25TH)?), (?:LCD154|AMOLED216)",
     r"CPU0 compose \d+ frames avg \d+ us peak \d+ us, CPU1 assists \d+, waits \d+ total \d+ us",
     r"CPU0 queue to ready avg \d+ us peak \d+ us",
@@ -176,13 +178,46 @@ def filter_line(b):
         return v
     return None
 
-def key_stop():
+def key_stop(markers, save):
     if os.name!="nt":
         return False
     import msvcrt
-    if msvcrt.kbhit():
-        return msvcrt.getwch() in ("\r","\x1b","q","Q")
-    return False
+    if not msvcrt.kbhit():
+        return False
+    key=msvcrt.getwch()
+    if key in ("d","D"):
+        markers.append(time.monotonic())
+        phase="inicio" if len(markers)%2 else "fim"
+        save(f"Digievolucao {(len(markers)+1)//2} {phase} no PC")
+    return key in ("\r","\x1b","q","Q")
+
+
+def evolution_summary(markers, series, save):
+    # Align the last complete block with the pause report. Keep only
+    # whole windows safely inside the key presses. USB is asynchronous.
+    if len(markers)<2:
+        return
+    if not series:
+        save("Sem blocos R74 para cruzar com as marcas.")
+        return
+    end, count, values=series
+    if not 1<=count<=96 or any(not 0<values.get(i,0)<4294967295 for i in range(count)):
+        save("Serie incompleta. Sem estimativa por digievolucao.")
+        return
+    windows=[]
+    for i in range(count):
+        start=end-values[i]/1e6
+        windows.append((start,end,values[i]))
+        end=start
+    for j,(a,b) in enumerate(zip(markers[::2],markers[1::2]),1):
+        full=[dt for start,end,dt in windows if a+.25<=start and end<=b-.25]
+        if not full:
+            save(f"Digievolucao {j} sem bloco completo entre as marcas")
+            continue
+        fps=len(full)*20000000/sum(full)
+        hits=sum(x<=1000000 for x in full)
+        save(f"Digievolucao {j} estimada em {fps:.3f} FPS, {hits}/{len(full)} blocos de 20 intervalos em ate 1 s")
+
 
 def connect_monitor(p):
     import serial
@@ -206,12 +241,16 @@ def monitor(stream,save,seconds=240):
     print("\n[USB] ESCUTANDO. Abra o Digivice do jeito que costuma jogar.")
     print("Jogue ate a cena com defeito. Segure C por 2 segundos para abrir o menu do Nest.")
     print("O TXT fecha apos o resumo do menu. Enter encerra antes. Limite de 4 minutos.")
+    print("Opcional na R74. Aperte D no PC no inicio e no fim de cada digievolucao.")
+    print("Abra o menu do Nest logo depois. O resumo usa os ultimos 96 blocos.")
+    markers=[]
+    series=None
     end=time.monotonic()+seconds
     pending=bytearray()
     finish=0
     count=0
     while time.monotonic()<end and count<160:
-        if (finish and time.monotonic()>=finish) or key_stop():
+        if (finish and time.monotonic()>=finish) or key_stop(markers,save):
             break
         b=stream.read(min(max(stream.in_waiting,1),4096))
         if not b:
@@ -222,12 +261,20 @@ def monitor(stream,save,seconds=240):
             value=filter_line(line)
             if not value:
                 continue
+            if value.startswith("R74 blocks age "):
+                parts=value.split()
+                series=(time.monotonic()-int(parts[3])/1e6,int(parts[6]),{})
+            elif series and value.startswith("R74 blocks "):
+                parts=value.split()
+                for i,dt in enumerate(parts[4:],int(parts[2])):
+                    series[2][i]=int(dt)
             save(value)
             count+=1
             if "SPI strips single" in value or PAUSE.fullmatch(value):
                 finish=time.monotonic()+1.3
         if len(pending)>2048:
             pending.clear()
+    evolution_summary(markers,series,save)
 
 
 def main():

@@ -49,6 +49,31 @@ bool read_file(B *dst,U bytes) {
     }
     return true;
 }
+#if defined(ESP_PLATFORM) || defined(DV_DIRECT_IO)
+int page_fd=-1;
+U next_page=~U(0);
+#endif
+bool read_page(U base,B *dst) {
+#if defined(ESP_PLATFORM) || defined(DV_DIRECT_IO)
+    if(page_fd>=0) {
+        // Keep sequential reads at the current FAT cursor. Pass the
+        // aligned internal DMA buffer directly to the VFS on each read.
+        if(base!=next_page && ::lseek(page_fd,base,SEEK_SET)!=off_t(base))return false;
+        next_page=~U(0);
+        U left=PAGE;
+        while(left) {
+            U take=std::min<U>(left,staging?staging_bytes:PAGE);
+            auto n=::read(page_fd,staging?staging:dst,take);
+            if(n<=0 || n>int(take))return false;
+            if(staging)memcpy(dst,staging,n);
+            dst+=n;left-=U(n);
+        }
+        next_page=base+PAGE;
+        return true;
+    }
+#endif
+    return file && !fseek(file,base,SEEK_SET) && read_file(dst,PAGE);
+}
 bool grow_cache() {
     if(capacity==groups*group)return false;
 #ifdef ESP_PLATFORM
@@ -97,7 +122,7 @@ const B *page(U a) {
 #ifdef ESP_PLATFORM
     const int64_t start=esp_timer_get_time();
 #endif
-    if(fseek(file,base,SEEK_SET) || !read_file(dst,PAGE)) {
+    if(!read_page(base,dst)) {
         io_error=true;return boot;
     }
 #ifdef ESP_PLATFORM

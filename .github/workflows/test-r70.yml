@@ -1,4 +1,4 @@
-name: R73 Digivice and D-Ark test firmware
+name: R74 Digivice and D-Ark test firmware
 on:
   push:
     branches: [test-r70-restore]
@@ -33,6 +33,7 @@ jobs:
           grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
           python3 -B tests/r70/config.py
           python3 -B tests/r70/library.py
+          python3 -B tests/digivice_r74_usb.py
           for panel in 0 1; do
             cc -std=gnu17 -O2 -DCONFIG_TAMANEST_BOARD_LCD154=$panel -Imain -Icomponents/dmc tests/digivice_panel.c -o "$RUNNER_TEMP/panel"
             "$RUNNER_TEMP/panel"
@@ -56,9 +57,9 @@ jobs:
               export TN_FRAMEWORK="$IDF_PATH"
               idf.py --version
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
-              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r73.first
+              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r74.first
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
-              sha256sum -c /tmp/r73.first
+              sha256sum -c /tmp/r74.first
             ' >>"$log" 2>&1
           else
             echo "Using the official v6.1 Git tag for ESP32-S3"
@@ -70,7 +71,7 @@ jobs:
             set -u
             export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
             idf.py --version
-            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r73.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r73.first") >>"$log" 2>&1
+            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r74.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r74.first") >>"$log" 2>&1
           fi
           grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
       - name: Check the ESPConnect files against the board builds
@@ -93,7 +94,7 @@ jobs:
               table = target.table.read_bytes()
               tn.check_table(table)
               version = check_image(app, project=target.project)
-              assert b'RUROUNIK R73' in app and b'TEST-R70-RESTORE' in app
+              assert b'RUROUNIK R74' in app and b'TEST-R70-RESTORE' in app
               assert 0 < len(app) <= 0x300000
               assert version == '1.18.0', version
               assert image[0] == 0xe9 and len(image) == 0x612000
@@ -103,7 +104,7 @@ jobs:
               digest = hashlib.sha256(image).hexdigest()
               files.add(digest)
               print(target.label, version, len(app), 'bytes, full image', len(image), digest)
-              pathlib.Path('dist', 'R73_' + target.export.name).write_bytes(image)
+              pathlib.Path('dist', 'R74_' + target.export.name).write_bytes(image)
           assert len(files) == 1
           PY
           cd dist
@@ -112,7 +113,7 @@ jobs:
       - name: Store ESPConnect image
         uses: actions/upload-artifact@v4
         with:
-          name: Rurounik_R73_ESPConnect_${{ matrix.board }}
+          name: Rurounik_R74_ESPConnect_${{ matrix.board }}
           path: dist/
           if-no-files-found: error
           retention-days: 7

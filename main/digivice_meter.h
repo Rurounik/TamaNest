@@ -81,6 +81,9 @@ typedef struct {
     unsigned within_1010,over_1250,late_run,longest_run;
     unsigned within_frame;
     uint64_t span_us,worst_us,gap_total;
+    // Last 96 disjoint blocks of 20 ROM intervals, newest at block_pos-1.
+    // The sliding sum above remains the source of the aggregate counters.
+    uint32_t blocks[96],block_pos,block_count;
 } DvCadence;
 
 static inline void dv_interval(DvCadence *c,unsigned gap,unsigned pages,unsigned io_ms,
@@ -96,6 +99,11 @@ static inline void dv_interval(DvCadence *c,unsigned gap,unsigned pages,unsigned
         c->recent[c->head]=gap;
         if(++c->head==20)c->head=0;
         c->span_us+=gap;
+        if(!c->head) {
+            c->blocks[c->block_pos]=c->span_us>UINT32_MAX?UINT32_MAX:(uint32_t)c->span_us;
+            if(++c->block_pos==96)c->block_pos=0;
+            if(c->block_count<96)++c->block_count;
+        }
         if(c->count==20) {
             ++c->spans;
             if(c->span_us<=1000000)++c->on_time;
@@ -124,6 +132,18 @@ static inline void dv_interval(DvCadence *c,unsigned gap,unsigned pages,unsigned
         }
     }
     c->pages=pages;c->io_ms=io_ms;
+}
+
+static inline unsigned dv_block(const DvCadence *c,unsigned back)
+{
+    return back<c->block_count?c->blocks[(c->block_pos+95-back)%96]:0;
+}
+
+static inline uint64_t dv_tail(const DvCadence *c)
+{
+    uint64_t tail=0;
+    for(unsigned j=0;j<c->head;j++)tail+=c->recent[j];
+    return tail;
 }
 
 // Count only complete intervals. A launch, menu dwell or the last partial

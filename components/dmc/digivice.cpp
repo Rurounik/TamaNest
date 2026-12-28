@@ -10,6 +10,10 @@
 #include <cstring>
 #include <new>
 #include <cmath>
+#if defined(ESP_PLATFORM) || defined(DV_DIRECT_IO)
+#include <unistd.h>
+#include <fcntl.h>
+#endif
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -169,6 +173,9 @@ struct Digivice final : UnspBus {
     U last_render_us=0;
     bool awaiting_palette=false,frame=false, wait=false, irq=false, off=false, io_error=false;
     ~Digivice() override {
+#if defined(ESP_PLATFORM) || defined(DV_DIRECT_IO)
+        if(page_fd>=0)::close(page_fd);
+#endif
         if(file) fclose(file);
         if(!fast)free(staging);
         free(mix_tail);
@@ -581,7 +588,7 @@ Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,si
         if(fnv(d->boot+2*(addr-BOOT),54)!=0x0ce7acfeu) d->hw.divide=0;
     }
     // Match the complete helpers, including the target of the loop.
-    auto match=[&](U ip,U words,U fingerprint) {
+    auto match=[&](U ip,U words,U fingerprint) __attribute__((noinline)) {
         return ip>=BOOT && ip-BOOT<=PINNED/2-words &&
                fnv(d->boot+2*(ip-BOOT),2*words)==fingerprint;
     };
@@ -642,6 +649,20 @@ Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,si
                 d->menu_view=static_cast<H *>(memory(DV_SIDE*DV_SIDE*2));
         }
     }
+#if defined(ESP_PLATFORM) || defined(DV_DIRECT_IO)
+    // All identification and cold probes are done. Try a single
+    // unbuffered page reader. Retain the validated stdio fallback if
+    // the mount cannot provide another descriptor during the handoff.
+    if(d->model==DV_ARK && d->staging) {
+        int fd=::open(path,O_RDONLY);
+        if(fd>=0) {
+            if(::lseek(fd,0,SEEK_END)==DV_BYTES) {
+                d->page_fd=fd;
+                fclose(d->file);d->file=nullptr;
+            } else ::close(fd);
+        }
+    }
+#endif
     // Optional, private to the open cartridge. Allocation failure only disables reuse.
     d->memo=static_cast<Digivice::Memo *>(memory(sizeof(Digivice::Memo)));
 #ifdef ESP_PLATFORM

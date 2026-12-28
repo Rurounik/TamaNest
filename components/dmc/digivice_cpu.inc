@@ -634,6 +634,8 @@ unsigned imu_transfer(U ip,U *r,unsigned left) {
     return used;
 }
 
+#include "digivice_hot.inc"
+
 // Enter only with no serviceable interrupt. All possible exits to the
 // bus occur before modifying the guest, including post-increment modes.
 template<bool trace=false>
@@ -659,6 +661,11 @@ unsigned local_run(unsigned budget) {
     int cost=0;
     while(budget && ip-BOOT<PINNED/2-1) {
         const H op=code[ip-BOOT];
+        if(!trace && __builtin_expect(draw.fast_site(ip),0) && !audio_sp &&
+           (!realtime || budget>=512)) {
+            U used=ark_hot(r,sr,s.m_sb,ip,at,cost,budget);
+            if(used){budget-=used;continue;}
+        }
         const U a=(op>>9)&7, f=op>>12, mode=(op>>6)&7, n=(op>>3)&7, b=op&7, k=op&63;
         U next=ip+1,executed=ip;
         if((op&0xb1c0)==0x9000 && a<6) {

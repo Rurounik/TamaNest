@@ -100,5 +100,15 @@ int main(void) {
     assert(!c.within_frame && dv_cadence_milli(&c,1000)==20000);
     dv_interval(&c,100000,0,0,0,false);
     assert(dv_cadence_milli(&c,1001)==19980);
+    c=(DvCadence){0};
+    for(unsigned i=0;i<100;i++)for(unsigned j=0;j<20;j++)
+        dv_interval(&c,50000+i,0,0,0,false);
+    assert(c.block_count==96 && dv_block(&c,0)==1001980 && dv_block(&c,95)==1000080);
+    assert(!dv_block(&c,96) && !dv_tail(&c));
+    for(unsigned j=0;j<7;j++)dv_interval(&c,40000,0,0,0,false);
+    assert(dv_tail(&c)==280000 && dv_block(&c,0)==1001980);
+    c=(DvCadence){0};
+    for(unsigned j=0;j<20;j++)dv_interval(&c,UINT32_MAX,0,0,0,false);
+    assert(dv_block(&c,0)==UINT32_MAX && dv_tail(&c)==0);
     return 0;
 }
