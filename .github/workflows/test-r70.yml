@@ -1,0 +1,101 @@
+name: R70 ROM library and restored cores test firmware
+on:
+  push:
+    branches: [test-r70-restore]
+permissions:
+  contents: read
+concurrency:
+  group: tamanest-test-r70-restore
+  cancel-in-progress: true
+jobs:
+  boards:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [amoled, lcd]
+    env:
+      BOARD: ${{ matrix.board }}
+    steps:
+      - name: Verify the test commit and run the host checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/test-r70-restore
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          mkdir work dist
+          git -C src archive --format=tar "$GITHUB_SHA" | tar -xf - -C work
+          cd work
+          test -f components/t18_core/r64_window.inc
+          grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
+          bash tests/r64/build.sh "$RUNNER_TEMP/host"
+          bash tests/r64/radio/compile.sh "$RUNNER_TEMP/host"
+      - name: Build firmware with ESP-IDF 6.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/build.log"
+          trap 'grep -Ei "(error:|warning:|overflowed|will not fit|app partition|too large)|error:|FAILED:|^ERROR|\[ERRO\]" "$log" | head -80 || true; tail -70 "$log"' ERR
+          if docker pull espressif/idf:v6.1 >"$log" 2>&1; then
+            docker run --rm -v "$PWD/work:/work" -w /work -e IDF_TARGET=esp32s3 espressif/idf:v6.1 bash -ec '
+              export TN_FRAMEWORK="$IDF_PATH"
+              idf.py --version
+              python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
+            ' >>"$log" 2>&1
+          else
+            echo "Using the official v6.1 Git tag for ESP32-S3"
+            git clone --depth 1 --branch v6.1 --recursive --shallow-submodules -j 6 \
+              https://github.com/espressif/esp-idf.git "$RUNNER_TEMP/idf" >>"$log" 2>&1
+            "$RUNNER_TEMP/idf/install.sh" esp32s3 >>"$log" 2>&1
+            set +u
+            . "$RUNNER_TEMP/idf/export.sh" >>"$log" 2>&1
+            set -u
+            export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
+            idf.py --version
+            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}) >>"$log" 2>&1
+          fi
+          grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
+      - name: Check the ESPConnect files against the board builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, pathlib, sys
+          sys.path.insert(0, 'work/amoled216')
+          import tamanest as tn
+          from gravador import check_image
+          files = set()
+          for target in (tn.AMOLED if "${{ matrix.board }}" == "amoled" else tn.LCD,):
+              linked = (target.build / (target.project + '.map')).read_bytes()
+              assert b'libt18_core.a' in linked and b'libnest_on.a' not in linked
+              image = target.export.read_bytes()
+              app = target.app.read_bytes()
+              table = target.table.read_bytes()
+              tn.check_table(table)
+              version = check_image(app, project=target.project)
+              assert b'RUROUNIK R70' in app and b'TEST-R70-RESTORE' in app
+              assert 0 < len(app) <= 0x300000
+              assert version == '1.18.0', version
+              assert image[0] == 0xe9 and len(image) == 0x612000
+              assert image[0x8000:0x8000+len(table)] == table
+              assert image[0x10000:0x10000+len(app)] == app
+              assert image[0x610000:] == bytes([255])*8192
+              digest = hashlib.sha256(image).hexdigest()
+              files.add(digest)
+              print(target.label, version, len(app), 'bytes, full image', len(image), digest)
+              pathlib.Path('dist', 'R70_' + target.export.name).write_bytes(image)
+          assert len(files) == 1
+          PY
+          cd dist
+          sha256sum *.bin | tee SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Store ESPConnect image
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rurounik_R70_ESPConnect_${{ matrix.board }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

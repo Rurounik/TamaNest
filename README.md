@@ -1,3 +1,10 @@
+## R70 · Test branch for AMOLED 2.16″ and LCD 1.54″
+
+This branch restores the additional R63 devices and tools on top of R69. It is under test.
+The downloads below are the separate, published **R69** release.
+Build this branch using `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd` or `01_BUILD_INCREMENTAL.cmd`.
+Use your own ROMs. No ROMs or saves are included.
+
 <p align="center">
   <img src="docs/tamanest.png" width="100%" alt="TAMANEST · Pochitchi and Kuchipatchi on Waveshare ESP32-S3 handhelds">
 </p>

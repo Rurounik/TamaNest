@@ -21,6 +21,19 @@ TC_INIT void tc_profile_idl(DeviceProfile *d)
     d->osc3_hz = 18432000u;
 }
 
+TcPsState *tc_ps_state;
+TC_INIT void tc_profile_ps_unit(DeviceProfile *d, unsigned unit)
+{
+    tc_profile_idl(d);
+    d->ps_unit = unit;
+    d->sleep_flag = 0;
+    d->has_sleep_flag = false;
+    if (unit == TC_PS_STATION) {
+        d->rom_base = 0x00800000u;
+        d->ttbr_reset = 0x00C00000u;
+    }
+}
+
 TC_INIT void tc_profile_mix(DeviceProfile *d)
 {
     tc_profile_idl(d);
@@ -88,6 +101,13 @@ TC_INIT void tc_init(Emu *e, const uint8_t *rom_xip, uint16_t (*gram)[GRAM_W], u
     for (int i = 0; i < slots && i < OVL_SLOTS; i++) e->ovl.mem[i] = ovl_pool + (uint32_t)i * OVL_SIZE;
     e->ovl.n = 0;
     e->lcd.xe = 131; e->lcd.ye = 161;
+    if (d.ps_unit) {
+        if (!tc_ps_state) { e->stopped=true; return; }
+        pd_clear();
+        memset(tc_ps_state,0,sizeof *tc_ps_state);
+        e->lcd.xe=TC_PS_H-1; e->lcd.ye=TC_PS_W-1;
+        e->lcd.colmod=0x28;
+    }
     e->lcd.dx0 = 0; e->lcd.dy0 = 0; e->lcd.dx1 = 127; e->lcd.dy1 = 127;
     e->fw_len = 0; e->fw_lo = 0xFFFFFFFFu;
     periph_init(e);

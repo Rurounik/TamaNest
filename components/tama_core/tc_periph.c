@@ -421,10 +421,17 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
     if (a == 0x3002A9) { if (v&0x10) tn4u_irq_owned=false; e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
     if (a == 0x301900) { if (v & 1) e->ioram[a - e->dev.io_base] &= (uint8_t)~1u; return; }
     if (a >= 0x301910 && a <= 0x30192B) g_tc_rtc_wr++;   /* 1.6.8: the game sets its clock (main.c puts the Paradise's time back) */
+    if (e->dev.ps_unit==TC_PS_STATION && a==0x301104 && (v&0x80)) {
+        IOB(a)=v;
+        tc_ps_dma(e);
+        IOB(a)=v&0x7f;
+        return;
+    }
     if (a == 0x300544 && (v & 0x06)) {     /* battery measurement: immediate (value from g_tc_bat_adc) */
         e->ioram[a - e->dev.io_base] = v;
         IOB(0x300540) = (uint8_t)g_tc_bat_adc; IOB(0x300541) = (uint8_t)(g_tc_bat_adc >> 8);
         IOB(0x300548) = (uint8_t)g_tc_bat_adc; IOB(0x300549) = (uint8_t)(g_tc_bat_adc >> 8);
+        if (e->dev.ps_unit) IOB(0x300546) |= 1; /* AD conversion complete, polled by Designer */
         g_tc_bat_reads++;
         if (tn4u_enabled && tn4u_exact && tn4u_bump_active && e->dev.nfc_pn512) {
             tn4u_adc_due=e->cycles+2048;
@@ -461,7 +468,14 @@ uint8_t periph_read8(Emu *e, uint32_t a)
 #ifdef IOLOG
     if (g_iolog && (a & ~0xFFu) == 0x300300u) printf("IOR %.7f %06x pc=%08x\n", (double)e->cycles / e->dev.osc3_hz, a, e->pc);
 #endif
+    if (a == 0x300390 && e->dev.ps_unit==TC_PS_DESIGNER) {
+        /* The three active-high scan lines each select four active-low keys. */
+        unsigned k=(unsigned)e->btn_mask-1u;
+        uint8_t row=IOB(0x300393)&7;
+        return (IOB(a)|0x0f) ^ (k<12 && row==(4u>>(k/4)) ? 1u<<(k%4) : 0);
+    }
     if (a == 0x300380) {
+        if (e->dev.ps_unit==TC_PS_DESIGNER) return e->btn_mask==13 ? 0x46 : 0x47;
         uint8_t p06 = e->dev.debug_strap_high ? 0x00 : 0x40;   /* charger, no debug */
         uint8_t v = (uint8_t)((0x07u | p06) & ~(e->btn_mask & 7));
         if (e->dev.ir_gpio) v |= (uint8_t)(1u << e->dev.ir_gpio_rx_bit);  /* IR idles high */
@@ -481,6 +495,11 @@ uint8_t periph_read8(Emu *e, uint32_t a)
 
 void periph_buttons(Emu *e, uint8_t mask)
 {
+    if (e->dev.ps_unit==TC_PS_DESIGNER) {
+        if (mask==13 && e->btn_mask!=13) { IOB(0x300280)|=1; itc_scan(e); }
+        e->btn_mask=mask<=13 ? mask : 0;
+        return;
+    }
     uint8_t newly = mask & (uint8_t)~e->btn_mask & 7;
     e->btn_mask = mask & 7;
     if (newly) { IOB(tc_is_mix(e) ? 0x30034A : 0x300280) |= newly; itc_scan(e); }

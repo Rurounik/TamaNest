@@ -24,6 +24,16 @@ static const DmcResponse dc_penc_curve[]={
     {5271,{151,13}}, {5583,{190,3}}, {5915,{151,3}}, {6268,{120,5}},
     {6641,{135,9}}, {7034,{95,1}}, {7454,{215,3}}, {7895,{54}}
 };
+// GPCE200A Nano. The two isolated prompts in the recording are
+// fundamental-dominant, with the third partial about 23 and 27 dB down.
+// The shoulders are interpolated estimates. No recorded audio is stored.
+enum { DC_NANO_PROFILE=1u<<18 };
+static const DmcResponse dc_nano_curve[]={
+    {500,{44,1,20,0,28,0,16}}, {1046,{92,2,33,0,8,0,4}},
+    {1320,{112,1,20,0,7,0,3}}, {2100,{130,1,16,0,6}},
+    {2650,{156,1,14,0,3}}, {2970,{176,0,12}}, {3150,{216,0,9}},
+    {3950,{139,0,6}}, {5300,{94}}, {8000,{54}}
+};
 typedef struct {
     uint32_t voice, phase, step;
     int env, fade, last, anchor;
@@ -31,10 +41,14 @@ typedef struct {
 } DmcPiezo;
 
 static inline void dc_piezo_prepare(DmcPiezo *s,uint32_t voice,unsigned rate){
-    const unsigned hz=voice & 65535u;
+    const unsigned nominal=voice & 65535u;
     const bool pend=(voice & DMC_TONE_PENC)!=0;
-    const DmcResponse *p=pend ? dc_penc_curve : dc_color_curve;
-    const unsigned count=(pend ? sizeof dc_penc_curve : sizeof dc_color_curve)/sizeof(*p);
+    const bool nano=(voice & DC_NANO_PROFILE)!=0;
+    // Measured Nano unit runs about 0.4% above the nominal PWM pitch.
+    // Trim the oscillator once per tone, never the game or envelope clock.
+    const unsigned hz=nano ? nominal+(nominal+125)/250 : nominal;
+    const DmcResponse *p=nano ? dc_nano_curve : pend ? dc_penc_curve : dc_color_curve;
+    const unsigned count=(nano ? sizeof dc_nano_curve : pend ? sizeof dc_penc_curve : sizeof dc_color_curve)/sizeof(*p);
     unsigned hi=0;
     while(hi+1<count && p[hi].hz<hz)hi++;
     const unsigned lo=hi && p[hi].hz>hz ? hi-1 : hi;

@@ -18,8 +18,8 @@
 /* Selected before task creation. Cleared only after the driver stops.
  * All guest sessions are mutually exclusive at the launcher. */
 static bool t18_owner;
-static uint8_t digimon_service;
-#define TAG (digimon_service ? "DigiNOW" : t18_owner ? "NestNOW" : "MixNOW")
+static uint8_t wire_service;
+#define TAG (wire_service >= TGZ_NOW_BASE ? "TgzNOW" : wire_service ? "DigiNOW" : t18_owner ? "NestNOW" : "MixNOW")
 enum { CHANNEL=6, INBOX=16, DRAIN_MS=180, CLOSE_MS=550 };
 _Static_assert(MIX_MTU<=ESP_NOW_MAX_DATA_LEN,"ESP-NOW packet too large");
 typedef struct { uint8_t src[6],data[MIX_MTU]; unsigned n; } RxFrame;
@@ -275,7 +275,7 @@ void mix_now_service(bool uart,bool memory_ready,int64_t now_us)
     if (storage) {
         publish(&peer_seen,0);publish(&peer_up,0);
         mix_air_init(&link_state,storage,esp_random());
-        if (digimon_service) link_state.service=digimon_service;
+        if (wire_service) link_state.service=wire_service;
         if (early_n) nest_ir_push(&link_state.tx,early,early_n);
         publish(&stopping,0);publish(&abort_now,0);publish(&live,1);
         if (xTaskCreatePinnedToCore(radio_worker,"mix_now",5120,NULL,5,NULL,0)==pdPASS) {
@@ -293,7 +293,7 @@ void mix_now_shutdown(void)
     while (read_flag(&live)) vTaskDelay(1);
     mix_now_service(false,false,0);
     release_storage();
-    t18_owner=false; digimon_service=0;
+    t18_owner=false; wire_service=0;
 }
 
 /* T18 uses the same worker and ACKs, but owns its virtual 16-byte FIFO
@@ -302,8 +302,8 @@ void mix_now_shutdown(void)
 static NestNowView poll_stream(uint8_t service,bool open,bool memory_ready,bool preempt,int64_t now_us)
 {
     NestNowView view={0};
-    if (open && !mix_now_busy()) {t18_owner=true;digimon_service=service;}
-    if (!t18_owner || digimon_service!=service) return view;
+    if (open && !mix_now_busy()) {t18_owner=true;wire_service=service;}
+    if (!t18_owner || wire_service!=service) return view;
     if (preempt) publish(&abort_now,1);
     mix_now_service(open,memory_ready,now_us);
     if (!open) {
@@ -311,7 +311,7 @@ static NestNowView poll_stream(uint8_t service,bool open,bool memory_ready,bool 
          * Reclaim the rings only after its final release store. */
         if (!read_flag(&live)) {
             release_storage();
-            t18_owner=false; digimon_service=0;
+            t18_owner=false; wire_service=0;
         }
         view.closing=t18_owner;
         return view;
@@ -335,5 +335,11 @@ NestNowView nest_now_poll(bool open,bool memory_ready,bool preempt,int64_t now_u
 
 NestNowView digimon_now_poll(uint8_t service,bool open,bool memory_ready,bool preempt,int64_t now_us)
 {
+    return poll_stream(service,open,memory_ready,preempt,now_us);
+}
+
+NestNowView tamagezi_now_poll(uint8_t service,bool open,bool memory_ready,bool preempt,int64_t now_us)
+{
+    if (service<TGZ_NOW_BASE || service>TGZ_NOW_MARRY) return (NestNowView){0};
     return poll_stream(service,open,memory_ready,preempt,now_us);
 }

@@ -58,8 +58,18 @@ static void win_done(Emu *e)
 }
 uint16_t g_lcd_lastw[8][2]; uint32_t g_lcd_lastw_n;
 
+#include "tc_ps_lcd.inc"
+
 void lcd_cmd(Emu *e, uint8_t c)
 {
+    if (e->dev.ps_unit) {
+        e->lcd.cmd=c; e->lcd.pix_n=0; e->lcd.argc=0;
+        if (c==0x22 && e->dev.ps_unit==TC_PS_DESIGNER && (e->ioram[0x112c]&1)) {
+            tc_ps_dma(e);
+            e->ioram[0x112c]&=~1u;
+        }
+        return;
+    }
     Lcd *l = &e->lcd;
 #ifdef LCDCMD_DEBUG
     if(c==1||c==0x10||c==0x11||c==0x28||c==0x29) printf("LCDCMD %02x at %.3f\n", c, (double)e->cycles/e->dev.osc3_hz);
@@ -133,6 +143,7 @@ static inline void r15_lcd_565(Emu *e, uint8_t hi, uint8_t lo)
 
 void lcd_data(Emu *e, uint8_t d)
 {
+    if (e->dev.ps_unit) { ps_lcd_write(e,d); return; }
     Lcd *l = &e->lcd;
     if (l->cmd == 0x2C) {
         int bpp = ((l->colmod & 0x0F) == 0x05) ? 2 : 3;

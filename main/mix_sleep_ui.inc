@@ -42,7 +42,7 @@ static bool mix_sleep_ui(int64_t now)
     }
     uint32_t before=s_nap_ms;
     bool slept=s_pet_asleep && s_lcd_off_shown && !s_presenting &&
-               nest_board_sleep_mode(false,mix_nap.plan.wake_us,true);
+               nest_sleep_until(mix_nap.plan.wake_us);
     mix_nap.wait_until=0;
     mix_nap.wake=0;
     if(slept){
