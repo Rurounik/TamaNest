@@ -73,7 +73,7 @@ U texture_version=0;
 U mask_base=0;
 // Optional presentation surface. Never scale the persistent scene in place.
 H *menu_view=nullptr;
-bool menu_visible=false,menu_verified=false;
+bool menu_visible=false,menu_verified=false,selector_frame=false;
 bool boot_visible=false,boot_verified=false,battle_pad=false;
 bool crimson_verified=false,curtain_verified=false;
 static constexpr U crimson_base=0x120bc70,curtain_base=0x1160c70;
@@ -937,6 +937,7 @@ bool render(DvTween *out=nullptr,bool split=false) {
         transformed|=objects[i].w && objects[i].transformed();
     }
     const bool selector=menu_verified && flat_scene(objects,menu_base);
+    selector_frame=selector; // completed guest scene, independent of zoom and panel work
     const bool menu=selector && square && menu_view;
     bool logo=boot_verified && square && menu_view && flat_scene(objects,boot_base);
     if(logo)for(unsigned i=4;i<128;i++)if(objects[i].w) {logo=false;break;}

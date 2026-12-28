@@ -18,22 +18,30 @@ struct StreamTransform {
         }
         for(int i=0;i<320;i++)window[i]=sinf(unit*.5f*(i+.5f));
     }
-    // DCT-IV via five interleaved 32-point inverse FFTs and a radix-5 merge.
-    void transform() {
-        for(unsigned t=0;t<5;t++) {
-            Complex *z=work+32*t;
-            for(unsigned j=0;j<32;j++) {
-                unsigned i=5*j+t,k=((j&1)<<4)|((j&2)<<2)|(j&4)|((j&8)>>2)|(j>>4);
-                z[k]=rot[i].mul({coeff[2*i],-coeff[319-2*i]});
-            }
-            for(int span=1;span<=16;span*=2) {
-                for(int k=0;k<32;k+=span*2)for(int j=0;j<span;j++) {
-                    Complex a=z[k+j],b=z[k+j+span].mul(twiddle[j*(80/span)]);
-                    z[k+j]={a.re+b.re,a.im+b.im};
-                    z[k+j+span]={a.re-b.re,a.im-b.im};
-                }
+    // Fixed strides for the 32-point stages. Put the bit-reversed
+    // permutation into the five input streams, then reuse each phase
+    // for all butterflies in the group. No changes to PCM rounding.
+    template<unsigned span>
+    void stage() {
+        for(unsigned j=0;j<span;j++) {
+            const Complex phase=twiddle[j*(80/span)];
+            for(unsigned k=j;k<160;k+=2*span) {
+                Complex a=work[k],b=work[k+span].mul(phase);
+                work[k]={a.re+b.re,a.im+b.im};
+                work[k+span]={a.re-b.re,a.im-b.im};
             }
         }
+    }
+    // DCT-IV via five interleaved 32-point inverse FFTs and a radix-5 merge.
+    void transform() {
+        for(unsigned j=0;j<32;j++) {
+            unsigned k=((j&1)<<4)|((j&2)<<2)|(j&4)|((j&8)>>2)|(j>>4);
+            for(unsigned t=0;t<5;t++) {
+                unsigned i=5*j+t;
+                work[k+32*t]=rot[i].mul({coeff[2*i],-coeff[319-2*i]});
+            }
+        }
+        stage<1>();stage<2>();stage<4>();stage<8>();stage<16>();
         for(int r=0;r<160;r++) {
             Complex a=work[r%32];
             // Walk the same phase sequence without a remainder per tap.
@@ -117,7 +125,14 @@ struct StreamTransform {
         std::fill_n(coeff,320,0.f);
         for(int i=0;i<14;i++) {
             int c=hi[i];
-            float scale=ldexpf((power[i]&1)?1.41421356f:1.f,power[i]>>1);
+            // All legal powers are in [-24,39]. Scaling a normal
+            // binary32 by a power of two changes only its exponent.
+            static_assert(sizeof(float)==sizeof(U));
+            float scale=(power[i]&1)?1.41421356f:1.f;
+            U bits32;
+            memcpy(&bits32,&scale,sizeof bits32);
+            bits32+=U(power[i]>>1)<<23;
+            memcpy(&scale,&bits32,sizeof scale);
             float *dst=coeff+20*i;
             if(c<7) {
                 constexpr int radix[]={14,10,7,5,4,3,2};

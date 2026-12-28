@@ -150,6 +150,7 @@ METRICS=[
     r"total DAC samples recovered \d+",
     r"waits already due \d+",
     r"internal workspace [01]",
+    r"selector \d+ gaps avg \d+ us peak \d+ us late50 \d+ late55 \d+ work \d+ us over50 \d+",
     r"periods \d+ late \d+ recovered ticks \d+ turns \d+ capped \d+",
     r"core work avg \d+ us peak \d+ us over50 \d+ of \d+",
     r"PCM joins \d+, restored silence \d+ samples",

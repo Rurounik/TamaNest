@@ -193,173 +193,266 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
         unsigned used=reuse(ip,sr,budget);
         if(used)return used;
     }
-    do {
+    // Only visit the matching span. The inner checks still verify the
+    // complete word PC, opcode, slice and data, including hash collisions.
+    switch(draw.route(ip)) {
+    case DrawOps::Path::RootStep:
         if(ip==draw.root_step && !audio_sp && budget>=94) {
             U used=ark_root_step(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;at=ip+26;ip+=27;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Actor:
         if(ip==draw.actor && budget>=72 && !audio_sp && ark_actor(r,mem,sr,ip,at,cost)) {
             budget-=72;break;
         }
+        return 0;
+    case DrawOps::Path::Walk:
         if(word==0x9630 && budget>=75 &&
            (ip==draw.walk[0] || ip==draw.walk[1] || ip==draw.walk[2]) &&
            ark_walk(r,mem,sr,s.m_sb,ip,at,cost)) {
             budget-=75;break;
         }
+        return 0;
+    case DrawOps::Path::TransformArgs:
         if((ip==draw.transform_args[0] || ip==draw.transform_args[1] ||
             ip==draw.transform_args[2]) && budget>=24 && !audio_sp) {
             U used=ark_transform_args(r,mem,sr,s.m_sb,ip,at,budget);
             if(used){budget-=used;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::InitArgs:
         if(ip==draw.init_args && budget>=4 && !audio_sp) {
             U used=ark_init_args(r,mem,sr,ip,at,cost,budget);
             if(used){budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::InitFlags:
         if(ip==draw.init_flags && budget>=68 && ark_init_flags(r,mem,sr)) {
             ip+=75;at=ip-1;cost=6;budget-=68;break;
         }
+        return 0;
+    case DrawOps::Path::Dimensions:
         if(ip==draw.dimensions && budget>=54) {
             U used=ark_dimensions(r,mem,sr,s.m_sb,code);
             if(used){ip+=59;at=ip-1;cost=6;budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::Child:
         if(ip==draw.child && budget>=27 && !audio_sp) {
             U used=ark_child(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
             if(used){budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::Parent:
         if(ip==draw.parent && budget>=49 && !audio_sp) {
             U used=ark_parent(r,mem,sr,ip,at,budget);
             if(used){budget-=used;cost=9;break;}
         }
+        return 0;
+    case DrawOps::Path::Append:
         if(ip==draw.append && budget>=15) {
             U used=ark_append(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;at=ip+69;ip+=70;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Factors:
         if(ip==draw.factors && budget>=34 && !audio_sp && ark_factors(r,mem,sr,s.m_sb,ip)) {
             budget-=34;at=ip+38;ip=draw.mul;cost=9;break;
         }
+        return 0;
+    case DrawOps::Path::Coord:
         if(ip==draw.coord && budget>=24 && !audio_sp && ark_coord(r,mem,sr,s.m_sb)) {
             budget-=24;at=0x123fa;ip=0x60eeb;cost=9;break;
         }
+        return 0;
+    case DrawOps::Path::Indices:
         if((ip==draw.indices[0] || ip==draw.indices[1]) && budget>=23) {
             U used=ark_indices(r,mem,sr,ip,at,budget);
             if(used){budget-=used;cost=4;break;}
         }
+        return 0;
+    case DrawOps::Path::Origin:
         if(ip==draw.origin && budget>=39 && !audio_sp && ark_origin(r,mem,sr,ip,at)) {
             budget-=39;cost=9;break;
         }
+        return 0;
+    case DrawOps::Path::Angle:
         if(ip==draw.angle && budget>=95 && !audio_sp && ark_angle(r,mem,sr,s.m_sb,ip,at)) {
             budget-=95;cost=9;break;
         }
+        return 0;
+    case DrawOps::Path::AngleResult:
         if(ip==draw.angle_result && budget>=35 && !audio_sp && ark_angle_result(r,mem,sr,ip,at)) {
             budget-=35;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::SkipFade:
         if(ip==draw.skip_fade && budget>=16) {
             U used=ark_skip_fade(r,mem,sr,s.m_sb,ip,at);
             if(used){budget-=used;cost=5;break;}
         }
+        return 0;
+    case DrawOps::Path::Bright:
         if(word==0x980a && (ip==draw.bright[0] || ip==draw.bright[1]) && budget>=8) {
             U used=ark_bright(r,mem,sr,s.m_sb,ip,at,budget);
             if(used){budget-=used;cost=5;break;}
         }
+        return 0;
+    case DrawOps::Path::EffectCell:
         if(ip==draw.effect_cell && budget>=41 && !audio_sp) {
             U used=ark_effect_cell(r,mem,sr,s.m_sb,ip,at,budget);
             if(used){budget-=used;cost=9;break;}
         }
+        return 0;
+    case DrawOps::Path::Shade:
         if(ip==draw.shade && budget>=8) {
             U used=ark_shade(r,mem,sr,s.m_sb,ip,at,budget);
             if(used){budget-=used;cost=5;break;}
         }
+        return 0;
+    case DrawOps::Path::ArkFill:
         if(ip==draw.ark_fill && budget>=69 && ark_ram_fill(r,sr,ip,at,cost)) {
             budget-=69;break;
         }
+        return 0;
+    case DrawOps::Path::ArkSearch:
         if(ip==draw.ark_search && budget>=21) {
             U used=ark_lookup(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
             if(used){budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::Window:
         if(ip==draw.window && budget>=70 && !audio_sp) {
             U used=ark_window(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;ip+=162;at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Axes:
         if(ip==draw.axes && budget>=867) {
             U used=ark_axes(r,mem,sr,s.m_sb,ip,budget);
             if(used){budget-=used;at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Bank:
         if((ip==draw.bank[0] || ip==draw.bank[1] || ip==draw.bank[2]) &&
            budget>=37 && !audio_sp) {
             U used=ark_bank(r,mem,sr,s.m_sb,ip,budget,ip==draw.bank[0]?0:ip==draw.bank[1]?1:2);
             if(used){budget-=used;ip+=used==39?26:22;at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::PaletteRow:
         if(ip==draw.palette_row && budget>=49 && ark_palette_row(r,mem,sr,s.m_sb)) {
             budget-=49;ip+=51;at=ip-1;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::Div16:
         if(ip==draw.div16 && budget>=49 && !audio_sp) {
             U used=ark_divide(r,mem,sr,s.m_sb,ip,at,budget);
             if(used){budget-=used;cost=8;break;}
         }
+        return 0;
+    case DrawOps::Path::Magnitude:
         if(ip==draw.magnitude && budget>=87 && !audio_sp && ark_magnitude(r,mem,sr,ip)) {
             budget-=87;ip+=40;at=ip-1;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::History:
         if(ip==draw.history && budget>=1124 && !audio_sp) {
             U used=ark_history(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;ip+=197;at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Length:
         if(ip==draw.length && hw.mul64 && hw.shift64 && budget>=237 && !audio_sp) {
             U used=ark_length(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;ip+=119;at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Attributes:
         if(ip==draw.attributes && budget>=144) {
             U used=ark_attributes(r,mem,sr,s.m_sb);
             if(used){budget-=used;ip+=168;at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Channels:
         if((ip==draw.channels[0] || ip==draw.channels[1]) && budget>=157) {
             U used=ark_channels(r,mem,sr,s.m_sb,code,ip,at,budget);
             if(used){budget-=used;cost=10;break;}
         }
+        return 0;
+    case DrawOps::Path::ArkScale:
         if(ip==draw.ark_scale && budget>=119 && !audio_sp) {
             U used=ark_scale64(r,mem,sr,ip,at,cost);
             if(used){budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::ArkAlloc:
         if(ip==draw.ark_alloc && budget>=42) {
             U used=ark_slots(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
             if(used){budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::ArkDesc:
         if((ip==draw.ark_desc || ip==draw.ark_map || ip==draw.ark_xy ||
             ip==draw.ark_pose || ip==draw.copy12[0] || ip==draw.copy12[1]) &&
            budget>=33) {
             U used=ark_copy(r,mem,sr,ip,at,cost,budget);
             if(used){budget-=used;break;}
         }
+        if(word==0x9800 && (ip==draw.copy12[0] || ip==draw.copy12[1]) &&
+           budget>=396 && copy_matrix(r,mem,sr)) {
+            budget-=396;at=ip+32;ip+=33;cost=2;break;
+        }
+        return 0;
+    case DrawOps::Path::ArkObj:
         if(ip==draw.ark_obj && budget>=38 && ark_tile(r,mem,sr,ip)) {
             budget-=38;at=ip+21;ip+=22;cost=2;break;
         }
+        return 0;
+    case DrawOps::Path::ArkZero:
         if(ip==draw.ark_zero && budget>=19) {
             U used=ark_clear(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;at=ip+19;cost=4;break;}
         }
+        return 0;
+    case DrawOps::Path::Rotate:
         if(ip==draw.rotate && budget>=140 && !audio_sp &&
            rotate_center(r,mem,sr,s.m_sb,ip)) {
             budget-=140;at=ip+75;ip+=76;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::Text:
         if(ip==draw.text && budget>=56) {
             U used=text_advance(r,mem,sr,s.m_sb);
             if(used) {budget-=used;at=ip+(model==DV_25?63:69);ip-=(model==DV_25?31:35);cost=5;break;}
         }
+        return 0;
+    case DrawOps::Path::Center:
         if((ip==draw.center[0] || ip==draw.center[1] || ip==draw.center[2]) && budget>=61) {
             U used=text_center(r,mem,sr,s.m_sb,code+(ip-BOOT));
             if(used) {budget-=used;ip+=(ip==draw.center[0]?81:83);at=ip-1;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::Record:
         if(word==0x9409 && ip==draw.record && budget>=148 &&
            menu_record(r,mem,sr,s.m_sb,ip,code[ip-BOOT+8])) {
             budget-=148;at=ip+135;ip+=136;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::Children:
         if(word==0x9800 && ip==draw.children && budget>=98) {
             U used=menu_children(r,mem,sr,ip,at,cost,budget);
             if(used) {budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::Find:
         if(word==0x9802 && ip==draw.find && budget>=61) {
             U used=menu_find(r,mem,sr,code+(ip-BOOT),ip,at,cost,budget);
             if(used) {budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::High:
         if(word==0x9802 && (ip==draw.high || ip==draw.low) && budget>=26 &&
            r[5]<RAM-21 && mem[r[5]+2]<12 && !mem[r[5]+21]) {
             // Min/max over the sensor's rolling sample window. The
@@ -391,18 +484,26 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
             } while(budget>=26 && bp[2]<12);
             break;
         }
+        return 0;
+    case DrawOps::Path::Scan:
         if(word==0x9600 && ip==draw.scan && budget>=20) {
             U used=scan_resources(r,mem,sr,code,budget);
             if(used) {budget-=used;at=ip+24;cost=4;break;}
         }
+        return 0;
+    case DrawOps::Path::Cells:
         if(word==0x9804 && ip==draw.cells && budget>=99) {
             U used=menu_cells(r,mem,sr,code+(ip-BOOT),ip,at,cost,budget);
             if(used) {budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::Slots:
         if(word==0x9803 && ip==draw.slots && budget>=43) {
             U used=menu_slots(r,mem,sr,s.m_sb,ip,at,cost,budget);
             if(used) {budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::Stack:
         if(word==0x9800) {
             if(ip==draw.particles && budget>=92 && move_particles(r,mem,sr)) {
                 budget-=92;at=ip+91;ip+=92;cost=6;break;
@@ -416,10 +517,6 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
                 sr=nzsc(sr,count+n-1,1,count+n);
                 budget-=8*n;at=ip+7;cost=4;break;
             }
-            if((ip==draw.copy12[0] || ip==draw.copy12[1]) &&
-               budget>=396 && copy_matrix(r,mem,sr)) {
-                budget-=396;at=ip+32;ip+=33;cost=2;break;
-            }
             if(ip==order_loop && budget>=130) {
                 unsigned slots=order_pair(r,mem,sr,s.m_sb);
                 if(slots) {budget-=slots;at=ip+147;cost=5;break;}
@@ -432,6 +529,8 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
                 break;
             }
         }
+        return 0;
+    case DrawOps::Path::Stage:
         if((word==0x980d || word==0x9815) && budget>=37 &&
            ip==draw.stage[word==0x9815]) {
             unsigned slots=stage_matrix(r,mem,sr,word&63,code[ip-BOOT+9],budget);
@@ -442,42 +541,61 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
                 break;
             }
         }
+        return 0;
+    case DrawOps::Path::Place:
         if(word==0x9600 && ip==draw.place && budget>=43 &&
            place_object(r,mem,sr,code[ip-BOOT+28])) {
             budget-=43;at=ip+45;ip+=46;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::Emit:
         if(word==0x961c && ip==draw.emit && budget>=216) {
             unsigned slots=emit_object(r,mem,sr,s.m_sb);
             if(slots) {budget-=slots;at=ip+231;ip+=232;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::TurnEmit:
         if(ip==draw.turn_emit && budget>=216) {
             U slots=emit_object<true>(r,mem,sr,s.m_sb);
             if(slots) {budget-=slots;at=ip+231;ip+=232;cost=6;break;}
         }
+        return 0;
+    case DrawOps::Path::TurnTile:
         if(ip==draw.turn_tile && budget>=38 && ark_tile<true>(r,mem,sr,ip)) {
             budget-=38;at=ip+21;ip+=22;cost=2;break;
         }
+        return 0;
+    case DrawOps::Path::TurnBegin:
         if(ip==draw.turn_begin && budget>=32) {
             U used=turn_begin(r,mem,sr,ip,at,cost);
             if(used){budget-=used;break;}
         }
+        return 0;
+    case DrawOps::Path::TurnXy:
         if(ip==draw.turn_xy && budget>=24 && turn_xy(r,mem,sr)) {
             budget-=24;at=ip+26;ip+=27;cost=6;break;
         }
+        return 0;
+    case DrawOps::Path::Lookup:
         if(ip==draw.lookup && budget>=123 && !audio_sp) {
             U used=lookup_rows(r,mem,sr,s.m_sb,budget);
             if(used){budget-=used;at=ip+121;cost=5;break;}
         }
+        return 0;
+    case DrawOps::Path::Copy:
         if(word==0x980a && ip==draw.copy && budget>=24) {
             unsigned slots=palette_run(r,mem,sr,budget);
             if(slots) {budget-=slots;at=ip+25;cost=4;break;}
         }
+        return 0;
+    case DrawOps::Path::Fade:
         if(word==0x980a && ip==draw.fade && budget>=68) {
             unsigned slots=fade_run(r,mem,sr,s.m_sb,budget);
             if(slots) {budget-=slots;at=ip+71;cost=5;break;}
         }
         return 0;
-    } while(false);
+    default:return 0;
+    }
     r[6]=(sr&0xffc0)|(ip>>16);r[7]=H(ip);
     pc=at;s.m_icount=100-cost;
     return initial-budget;
@@ -547,6 +665,12 @@ unsigned local_run(unsigned budget) {
             // The compiler emits long runs of stack copies. Decode only
             // BP accesses here. A branch, hardware hook, out-of-range
             // operand or end of the slice always leaves this path.
+            if(!trace && __builtin_expect(ip-0x1d629<=0x236 || (op==0x9621 && ip-0x1204a<=0x42),0) &&
+               draw.selector && !audio_sp && (!realtime || budget>=384)) {
+                U used=ip<0x1d629?next_channel(r,sr,s.m_sb,ip,at,cost,budget)
+                                 :selector_fields(r,sr,s.m_sb,ip,at,cost,budget);
+                if(used){budget-=used;continue;}
+            }
             H word=op;
             for(;;) {
                 U dest=(word>>9)&7;
@@ -762,6 +886,14 @@ unsigned local_run(unsigned budget) {
             if(jump) next=(next+(mode?-k:k))&0x3fffff;
             cost=jump?4:2;
         } else if((op&0xf1c0)==0x0040 && a<6) {
+            if(!trace && !audio_sp && draw.selector && (!realtime || budget>=384)) {
+                U used=0;
+                if(ip==0x315af)used=keyframe(r,sr,s.m_sb,ip,at,cost,budget);
+                else if(ip==0x31d6f || ip==0xff49)used=finish_channel(r,sr,s.m_sb,ip,at,cost,budget);
+                else if(ip==0x1d812)used=selector_fields(r,sr,s.m_sb,ip,at,cost,budget);
+                else if(ip==0x1145b)used=next_channel(r,sr,s.m_sb,ip,at,cost,budget);
+                if(used){budget-=used;continue;}
+            }
             if(!trace && op==0x0043 && ip==draw.group && budget>=159) {
                 unsigned slots=setup_group(r,mem,sr,s.m_sb,code+(ip-BOOT));
                 if(slots) {
@@ -870,6 +1002,12 @@ unsigned local_run(unsigned budget) {
                     unspent=budget;goto done;
                 }
             }
+            if(!trace && draw.selector && !audio_sp && (!realtime || budget>=384) &&
+               (ip==0x280f0 || ip==0x28291 || ip==0x289ea || ip==0x4b8f8 || ip==0x3158f || ip==0x11395)) {
+                U used=ip==0x3158f?keyframe(r,sr,s.m_sb,ip,at,cost,budget)
+                                    :selector_entry(r,sr,s.m_sb,ip,at,cost,budget);
+                if(used){budget-=used;continue;}
+            }
             if(draw.special_entry(ip)) {
                 if(!trace && ip-0x3951e<=0xb4 && budget>=39 && !audio_sp &&
                    (ip==draw.begin[0] || ip==draw.begin[1] || ip==draw.begin[2])) {
@@ -948,6 +1086,10 @@ unsigned local_run(unsigned budget) {
                         ip=((sr&63)<<16)|bp[2];r[0]+=2;
                         cost=10;budget-=slots;continue;
                     }
+                    if(draw.selector && !audio_sp && (!realtime || budget>=384)) {
+                        U used=start_channel(r,sr,s.m_sb,ip,at,cost,budget);
+                        if(used){budget-=used;continue;}
+                    }
                 }
                 if((ip==hw.shift64 || ip==hw.mul64) && budget>=71 && r[0]>=5 && r[0]<RAM-10) {
                     if constexpr(trace) {
@@ -998,6 +1140,12 @@ unsigned local_run(unsigned budget) {
                 executed=ip+1+sub;next=executed+2;cost=4;budget-=1+sub;
             } else {store(r[0]--,H(r[5]));cost=6;}
         } else if(f<=13 && mode!=2 && a<6 && f!=5 && f!=7) {
+            if(!trace && ((op==0x0b0d && ip-0x113f4<=0x52) || ip==0x1d82e) &&
+               draw.selector && !audio_sp && (!realtime || budget>=384)) {
+                U used=ip==0x1d82e?selector_fields(r,sr,s.m_sb,ip,at,cost,budget)
+                                  :next_channel(r,sr,s.m_sb,ip,at,cost,budget);
+                if(used){budget-=used;continue;}
+            }
             U x=H(r[a]),y,addr=0;
             if(!trace && budget>=2 && ip-BOOT<PINNED/2-4) {
                 const H *q=code+(ip-BOOT);

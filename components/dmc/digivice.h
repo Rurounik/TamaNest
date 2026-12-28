@@ -25,6 +25,8 @@ Digivice *dv_open(const char *file, uint32_t fingerprint, const char **why);
 // the caller until dv_close. An absent or small buffer uses normal allocation.
 Digivice *dv_open_fast(const char *file,uint32_t fingerprint,const char **why,void *scratch,size_t bytes);
 bool dv_fast_memory(const Digivice *d);
+// Worker only. Read at a DV_FRAME / DV_STAGED boundary.
+bool dv_selector_frame(const Digivice *d);
 typedef struct { unsigned periods,overruns,repaid_ticks,turns,limited; } DvTiming;
 DvTiming dv_timing(const Digivice *d);
 void dv_resync(Digivice *d);

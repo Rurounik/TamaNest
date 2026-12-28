@@ -13,7 +13,7 @@ struct DrawOps {
     U window=0,axes=0,bank[3]={},palette_row=0,div16=0;
     U magnitude=0,history=0,length=0,attributes=0;
     U channels[2]={},actor=0,root_step=0;
-    bool imu=false;
+    bool imu=false,selector=false;
     U sensor=0;
     U ark_alloc=0,ark_desc=0,ark_zero=0,ark_map=0;
     U ark_xy=0,ark_pose=0,ark_obj=0,ark_scale=0,walk[3]={};
@@ -56,6 +56,13 @@ struct DrawOps {
     template<class Match>
     void setup(DvModel model,Match match) {
         if(model==DV_ARK) {
+            selector=match(0x1d7de,277,0x2cebaa0f) && match(0x289ea,96,0x65cb8adf) &&
+                match(0x280f0,18,0xfee368c1) && match(0x28291,61,0x09bd7017) &&
+                match(0x4b8f8,36,0x8d401f0e) && match(0x3158f,71,0xb35af9c5) &&
+                match(0x31d04,139,0x53a8b488) && match(0xfedf,140,0x58cfcc88) &&
+                match(0x1d629,42,0x7f9f6d4b) && match(0x11395,77,0xe0ca374f) &&
+                match(0x113e2,121,0xd1533f2e) && match(0x1203a,99,0xfc5c8a4a) &&
+                match(0x1145b,57,0x816fe3f0);
             if(match(0x4be00,86,0xce025444))ark_fill=0x4be00;
             if(match(0x4bba1,95,0xd3eeba28))ark_search=0x4bba4;
             if(match(0x1ffed,18,0x4c7b4394)) {
@@ -297,17 +304,98 @@ struct DrawOps {
             if(match(0x1203a,99,0xfc5c8a4a))channels[1]=0x1203a;
         }
     }
+    // Resolve the native handler once at cartridge open. The separate
+    // tag filter is deliberately unchanged, as it also bounds CPU turns.
+    enum class Path : B {
+        None,
+        RootStep,Actor,Walk,TransformArgs,InitArgs,InitFlags,
+        Dimensions,Child,Parent,Append,Factors,Coord,
+        Indices,Origin,Angle,AngleResult,SkipFade,Bright,
+        EffectCell,Shade,ArkFill,ArkSearch,Window,Axes,
+        Bank,PaletteRow,Div16,Magnitude,History,Length,
+        Attributes,Channels,ArkScale,ArkAlloc,ArkDesc,ArkObj,
+        ArkZero,Rotate,Text,Center,Record,Children,
+        Find,High,Scan,Cells,Slots,Stack,
+        Stage,Place,Emit,TurnEmit,TurnTile,TurnBegin,
+        TurnXy,Lookup,Copy,Fade,
+    };
+    // Compact key includes the entire pinned PC. Linear probing also
+    // covers D-3 and 25th sites that share a D-Ark bucket.
+    U handlers[256]={};
+    Path route(U ip) const {
+        U i=bucket(ip);
+        while(handlers[i]) {
+            if((handlers[i]&0xffffff)==ip)return Path(handlers[i]>>24);
+            i=(i+1)&255;
+        }
+        return Path::None;
+    }
     void select_bp(U order,U div64) {
-        for(U pc:{turn_emit,turn_tile,turn_begin,turn_xy,lookup,actor,root_step,parent,append,factors,coord,indices[0],indices[1],
-                  bright[0],bright[1],effect_cell,transform_args[0],transform_args[1],transform_args[2],
-                  init_args,init_flags,dimensions,child,origin,angle,angle_result,skip_fade,shade,
-                  walk[0],walk[1],walk[2],ark_scale,ark_fill,ark_search,ark_alloc,ark_desc,ark_zero,
-                  window,axes,bank[0],bank[1],bank[2],palette_row,div16,
-                  magnitude,history,length,attributes,channels[0],channels[1],
-                  ark_map,ark_xy,ark_pose,ark_obj,high,low,text,
-                  center[0],center[1],center[2],record,children,find,scan,
-                  cells,slots,emit,place,copy,copy12[0],copy12[1],stage[0],stage[1],
-                  spin,order,div64,div64-0x17e,fade,particles,rotate})add_bp(pc);
+        auto add=[this](Path path,U pc) {
+            if(pc-BOOT>=PINNED/2)return;
+            add_bp(pc);
+            U i=bucket(pc);
+            while(handlers[i] && (handlers[i]&0xffffff)!=pc)i=(i+1)&255;
+            handlers[i]=pc|(U(path)<<24);
+        };
+        add(Path::RootStep,root_step);
+        add(Path::Actor,actor);
+        for(U ip:{walk[0],walk[1],walk[2]})add(Path::Walk,ip);
+        for(U ip:{transform_args[0],transform_args[1],transform_args[2]})add(Path::TransformArgs,ip);
+        add(Path::InitArgs,init_args);
+        add(Path::InitFlags,init_flags);
+        add(Path::Dimensions,dimensions);
+        add(Path::Child,child);
+        add(Path::Parent,parent);
+        add(Path::Append,append);
+        add(Path::Factors,factors);
+        add(Path::Coord,coord);
+        for(U ip:{indices[0],indices[1]})add(Path::Indices,ip);
+        add(Path::Origin,origin);
+        add(Path::Angle,angle);
+        add(Path::AngleResult,angle_result);
+        add(Path::SkipFade,skip_fade);
+        for(U ip:{bright[0],bright[1]})add(Path::Bright,ip);
+        add(Path::EffectCell,effect_cell);
+        add(Path::Shade,shade);
+        add(Path::ArkFill,ark_fill);
+        add(Path::ArkSearch,ark_search);
+        add(Path::Window,window);
+        add(Path::Axes,axes);
+        for(U ip:{bank[0],bank[1],bank[2]})add(Path::Bank,ip);
+        add(Path::PaletteRow,palette_row);
+        add(Path::Div16,div16);
+        add(Path::Magnitude,magnitude);
+        add(Path::History,history);
+        add(Path::Length,length);
+        add(Path::Attributes,attributes);
+        for(U ip:{channels[0],channels[1]})add(Path::Channels,ip);
+        add(Path::ArkScale,ark_scale);
+        add(Path::ArkAlloc,ark_alloc);
+        for(U ip:{ark_desc,ark_map,ark_xy,ark_pose,copy12[0],copy12[1]})add(Path::ArkDesc,ip);
+        add(Path::ArkObj,ark_obj);
+        add(Path::ArkZero,ark_zero);
+        add(Path::Rotate,rotate);
+        add(Path::Text,text);
+        for(U ip:{center[0],center[1],center[2]})add(Path::Center,ip);
+        add(Path::Record,record);
+        add(Path::Children,children);
+        add(Path::Find,find);
+        for(U ip:{high,low})add(Path::High,ip);
+        add(Path::Scan,scan);
+        add(Path::Cells,cells);
+        add(Path::Slots,slots);
+        for(U ip:{particles,spin,order,div64,div64-0x17e})add(Path::Stack,ip);
+        for(U ip:{stage[0],stage[1]})add(Path::Stage,ip);
+        add(Path::Place,place);
+        add(Path::Emit,emit);
+        add(Path::TurnEmit,turn_emit);
+        add(Path::TurnTile,turn_tile);
+        add(Path::TurnBegin,turn_begin);
+        add(Path::TurnXy,turn_xy);
+        add(Path::Lookup,lookup);
+        add(Path::Copy,copy);
+        add(Path::Fade,fade);
     }
 } draw;
 
@@ -1568,3 +1656,4 @@ unsigned stage_matrix(U *r,H *mem,U &sr,U start,U scratch,unsigned budget) {
 }
 
 #include "digivice_ark.inc"
+#include "digivice_selector.inc"

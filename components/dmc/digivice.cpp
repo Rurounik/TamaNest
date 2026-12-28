@@ -351,7 +351,7 @@ struct Digivice final : UnspBus {
     #include "digivice_video.inc"
     void init() {
         repaint=true;
-        has_picture=false;menu_visible=boot_visible=battle_pad=false;
+        has_picture=false;selector_frame=menu_visible=boot_visible=battle_pad=false;
         pace.clear();burst=0;
         memo_init();
         if(!reg(0x7810))reg(0x7810)=1;
@@ -661,6 +661,7 @@ DvTiming dv_timing(const Digivice *d) {
 }
 void dv_resync(Digivice *d) {d->pace.clear();}
 bool dv_fast_memory(const Digivice *d) {return d && d->fast;}
+bool dv_selector_frame(const Digivice *d) {return d && d->selector_frame;}
 void dv_close(Digivice *d) { if(d) {d->join_video();d->~Digivice();free(d);} }
 bool dv_save(Digivice *d,const char *path) { d->join_video();return d->save(path); }
 bool dv_load(Digivice *d,const char *path) { d->join_video();return d->load(path); }
