@@ -320,7 +320,8 @@ static int s_loader = 1;                           /* loading animation: 0 ROLL 
 static int s_menu_bar = 2;                         /* launcher top bar: 0 plain, 1 light band, 2 dark band (default), 3 light band + line,
                                                     * 4 mid band with light text, 5 a line only */
 static int s_rom_order;                            /* ROM list: 0 oldest first (default), 1 newest first, 2 A-Z, 3 most played, 4 recent */
-static int s_rom_sort;                             /* ROM FOLDERS: 0 not asked yet, 1 AUTO (sort loose ROMs into folders), 2 OFF */
+static int s_rom_sort = 1; /* AUTO by default, OFF is a persistent opt-out. */
+static bool s_rf_refresh, s_rf_manual;
 static const bool s_heart_out = false;             /* status bars: heart inside the 4-bowl height (IN, owner's pick 2026-11-22) */
 static bool s_bars_on = true;                     /* STATUS BARS: hunger bowls left, happiness gauge right (Plus Color) */
 static volatile bool s_bars_redraw;
@@ -778,7 +779,8 @@ static uint32_t rs_fnv(const uint8_t *p, size_t n);
 #define ROM_IDX_PATH "/sdcard/saves/rom_index.bin"
 #define MAX_ROMS 256
 #define ROM_IDX_MAX MAX_ROMS
-#define ROM_DIRS_PER_LEVEL 64
+#define RF_PATH_MAX 512
+#define RF_CLASSIC_MAX 64
 typedef struct { uint32_t key, size, mtime, v0, v4, fp; } RomIdx;
 static EXT_RAM_BSS_ATTR RomIdx s_ridx[ROM_IDX_MAX];
 static int s_ridx_n = -1; static bool s_ridx_dirty; static int s_ridx_reads;
@@ -818,10 +820,10 @@ static bool buf_dmc_mod_check(FILE *f)
     free(b);
     return ok && h == DMC_MOD_BLOCK1A;
 }
-static void rom_identify(const char *file, RomInfo *ri)
+static bool s_rf_index_hit;
+static void rom_identify_at(const char *file, const char *path, RomInfo *ri, bool fresh)
 {
     memset(ri, 0, sizeof *ri);
-    char path[160]; rom_path(path, sizeof path, file);
     rom_idx_load();
     struct stat st; const bool have = stat(path, &st) == 0;
     const uint32_t key = rs_fnv((const uint8_t *)path, strlen(path));
@@ -843,6 +845,8 @@ static void rom_identify(const char *file, RomInfo *ri)
     /* (2026-12-22) a Digimon Color file that starts like Ver.1 may be the legacy Ver.1 mod: look at it again (once per
      * list opening: one more 64 KB read, only for such files) */
     if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && s_ridx[hit].fp == DMC_FP_V1) hit = -1;
+    if (fresh) hit = -1;
+    s_rf_index_hit = hit >= 0;
     FILE *f = have && hit < 0 ? fopen(path, "rb") : NULL;
     if (f || hit >= 0) {
         long size; uint32_t v0 = 0, v4 = 0;
@@ -952,7 +956,8 @@ static const RomInfo *rom_info(const char *file)          /* cached per file nam
     for (int i = 0; i < s_ri_n; i++) if (!strcmp(s_ri_file[i], file)) return &s_ri[i];
     int k = s_ri_n < MAX_ROMS_ID ? s_ri_n++ : MAX_ROMS_ID - 1;
     snprintf(s_ri_file[k], sizeof s_ri_file[k], "%s", file);
-    rom_identify(file, &s_ri[k]);
+    char path[RF_PATH_MAX]; rom_path(path,sizeof path,file);
+    rom_identify_at(file,path,&s_ri[k],false);
     return &s_ri[k];
 }
 /* (2026-12-21) choosing a file TamaNest cannot run: say so instead of starting it (true = not started) */
@@ -8353,7 +8358,7 @@ static void game_flag_save(const char *code, int v);
 static void game_flags_load(const char *filename);
 static bool t18_start(const char *filename)
 {
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path, sizeof path, filename);
     rom_display_name(filename, s_loading_name, sizeof s_loading_name);
     load_pet_prepare(filename);                    /* the pet on the loading screen */
@@ -8663,7 +8668,7 @@ static void fig_restore(const char *romfile)       /* (emulator stopped) the rem
 #define CLS_NAP_MS 500
 #define DM_CRC_V1ES 0xbd56e590u
 #define DM_CACHE "/sdcard/saves/digimon_opponents.bin"
-static EXT_RAM_BSS_ATTR char s_dm_path[4][160]; static EXT_RAM_BSS_ATTR uint32_t s_dm_crc[4], s_dm_size[4];   /* (filled by cls_scan) */
+static EXT_RAM_BSS_ATTR char s_dm_path[4][RF_PATH_MAX]; static EXT_RAM_BSS_ATTR uint32_t s_dm_crc[4], s_dm_size[4];   /* (filled by cls_scan) */
 static uint8_t *s_dm_rom[4]; static uint8_t *s_dm_opp;          /* PSRAM: the opponents' ROMs, 8 states */
 static volatile bool s_dm_stop, s_dm_task_alive, s_dm_ready;
 typedef struct { char magic[4]; uint32_t ver, state_size, crc[4]; } DmCacheHdr;
@@ -8733,7 +8738,7 @@ static void dm_end(void)                       /* (game stop, emulator stopped) 
     for (int i = 0; i < 4; i++) { heap_caps_free(s_dm_rom[i]); s_dm_rom[i] = NULL; }
     heap_caps_free(s_dm_opp); s_dm_opp = NULL;
 }
-static char s_pm_bios_path[160];               /* the Pokemon mini BIOS on the SD card (cls_scan; "" = none: PokeMini's free one) */
+static EXT_RAM_BSS_ATTR char s_pm_bios_path[RF_PATH_MAX];               /* the Pokemon mini BIOS on the SD card (cls_scan; "" = none: PokeMini's free one) */
 static uint8_t *s_pm_bios_buf;
 static uint32_t cls_task_stack(void)          /* (PokeMini needs more stack than the other classic cores) */
 {
@@ -9057,7 +9062,7 @@ static bool game_start(const char *filename)
     /* The GPCE4 session owns its entire task and display lifecycle. */
     if (rom_info(filename)->family == 4) { play_add(filename, 1); dmc_session(filename); return false; }   /* (MOST PLAYED counts it here: no game_loop) */
     if (rom_info(filename)->family == 3) return t18_start(filename);   /* Meets / On */
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path, sizeof path, filename);
     rom_display_name(filename, s_loading_name, sizeof s_loading_name);
     load_pet_prepare(filename);                    /* the pet on the loading screen */
@@ -9260,7 +9265,7 @@ static bool game_start(const char *filename)
     tc_flash_hook = flash_hook; s_fs.state = 0;
     tc_lcd_row_hook = lcd_row_hook;
 
-    if (s_emu->dev.nfc_pn512) { char tp[160]; rom_path(tp, sizeof tp, filename); tn4u_ble_begin(s_emu, tp); }
+    if (s_emu->dev.nfc_pn512) { char tp[RF_PATH_MAX]; rom_path(tp, sizeof tp, filename); tn4u_ble_begin(s_emu, tp); }
     irl_set_gpio(s_emu->dev.ir_gpio && !s_emu->dev.nfc_pn512);   /* Plus Color / Hexagontchi: LED marks, not UART bytes */
     if (!s_emu->dev.nfc_pn512 && !tc_is_mix(s_emu)) {   /* (2026-12-20) infrared to another board: iD, iD L, P's (UART IR), Plus Color (GPIO);
                                                      * not the M!X: its own link (mix_now.c, Rurounik R26) owns the radio */
@@ -10316,7 +10321,7 @@ static void game_loop_run(void)
 
 static EXT_RAM_BSS_ATTR char s_rom_file[MAX_ROMS][64];
 static EXT_RAM_BSS_ATTR char s_rom_name[MAX_ROMS][24];
-static EXT_RAM_BSS_ATTR char s_rom_dir[MAX_ROMS][48];   /* its folder inside roms/ ("" = roms/ itself; up to 2 levels: "COLOUR TMGC/PS") */
+static EXT_RAM_BSS_ATTR char *s_rom_abs[MAX_ROMS];
 static int s_rom_count;
 
 /* (2026-12-22, owner) the standard folders follow the home menu: roms/COLOUR TMGC/<toy>/, roms/CLASSIC TMGC/,
@@ -10327,15 +10332,12 @@ static int s_rom_count;
 #define RF_OTHER "CLASSIC OTHER"                 /* (owner 2026-12-22) Pokemon mini games, Pocket Pikachu */
 #define RF_CDIGI "COLOUR DIGIMON"                /* (owner 2026-12-22) Digimon Color / Pendulum Color: roms/COLOUR DIGIMON/DMC, PENC */
 static const char *const RF_TOYS[] = { "COLOR", "ID", "IDL", "PS", "4U", "4UPLUS", "MIX", "ON", "DMC", "PENC", "DIGIVICE", "NANO" };   /* (the DLC folders' names; MIX, DMC, PENC: Rurounik R26) */
-/* ROM FOLDERS (2026-12-06, owner): roms/ may hold folders (two levels since 2026-12-22), named as the player likes. Everything that
- * remembers a game (saves, ROM store, pins, shell colour, notices) uses the file NAME only, so moving a file between
- * folders changes nothing; the same name in two folders: the first one found is used. */
+/* The absolute path and the persistent save key are independent. */
 static void rom_path(char *out, size_t n, const char *file)
 {
     for (int i = 0; i < s_rom_count; i++)
         if (!strcmp(s_rom_file[i], file)) {
-            if (s_rom_dir[i][0]) snprintf(out, n, "/sdcard/roms/%s/%s", s_rom_dir[i], file);
-            else snprintf(out, n, "/sdcard/roms/%s", file);
+            snprintf(out,n,"%s",s_rom_abs[i]);
             return;
         }
     struct stat st;                                /* not listed (yet): roms/, then the usual folders */
@@ -10353,62 +10355,26 @@ static void rom_path(char *out, size_t n, const char *file)
     }
     snprintf(out, n, "/sdcard/roms/%s", file);
 }
-static bool rom_listed(const char *file)
-{
-    for (int i = 0; i < s_rom_count; i++) if (!strcasecmp(s_rom_file[i], file)) return true;
-    return false;
-}
-static void scan_dir(const char *sub, int depth)   /* "" = roms/ itself; its folders are read after its files */
-{
-    char dp[96];
-    if (sub[0]) snprintf(dp, sizeof dp, "/sdcard/roms/%s", sub); else snprintf(dp, sizeof dp, "/sdcard/roms");
-    DIR *dir = opendir(dp);
-    if (!dir) return;
-    static EXT_RAM_BSS_ATTR char subs_[2][ROM_DIRS_PER_LEVEL][48];   /* (one list per level: the function calls itself) */
-    char (*subs)[48] = subs_[depth < 2 ? depth : 1];
-    int nsub = 0;
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL && s_rom_count < MAX_ROMS) {
-        if (ent->d_name[0] == '.') continue;
-        size_t len = strlen(ent->d_name);
-        if (ent->d_type == DT_DIR) {
-            if (ent->d_name[0] == '_') continue;     /* (folders starting with _ are the player's own, e.g. _old) */
-            if (depth < 2 && nsub < ROM_DIRS_PER_LEVEL && strlen(sub) + 1 + len < sizeof subs[0])
-                snprintf(subs[nsub++], sizeof subs[0], "%s%s%s", sub, sub[0] ? "/" : "", ent->d_name);
-            continue;
-        }
-        if (len < 5 || len >= sizeof s_rom_file[0]) continue;
-        if (strcasecmp(ent->d_name + len - 4, ".bin") == 0) {   /* (2026-12-06: small files are classics - CLASSIC TMGC) */
-            char p[300]; struct stat st;
-            snprintf(p, sizeof p, "%s/%s", dp, ent->d_name);
-            if (stat(p, &st) == 0 && st.st_size < 1024 * 1024) continue;
-        } else {
-            if (strcasecmp(ent->d_name + len - 4, ".sav") != 0) continue;
-            char p[300];                            /* .sav: only a ROM image exported by TamaEmu / Paramix */
-            snprintf(p, sizeof p, "%s/%s", dp, ent->d_name);
-            if (!rom_image_file(p)) continue;
-        }
-        if (rom_listed(ent->d_name)) { ESP_LOGW(TAG, "ROM %s/%s: a file with this name is already listed - skipped", dp, ent->d_name); continue; }
-        snprintf(s_rom_file[s_rom_count], sizeof s_rom_file[0], "%s", ent->d_name);
-        snprintf(s_rom_dir[s_rom_count], sizeof s_rom_dir[0], "%s", sub);
-        s_rom_count++;
-    }
-    closedir(dir);
-    for (int i = 0; i < nsub; i++) scan_dir(subs[i], depth + 1);
-}
+static void rf_scan(void);
+static bool rf_complete;
+static void rom_reorder(void);
 static void scan_roms(void)
 {
     const int64_t scan_t0 = esp_timer_get_time(); const int reads0 = s_ridx_reads;
-    s_rom_count = 0;
-    s_ri_n = 0;    /* validate each file against the persistent size/date index on rescan */
-    scan_dir("", 0);
+    rf_scan();
     if (s_rom_count >= MAX_ROMS) ESP_LOGW(TAG, "Game list full: only the first %d ROMs found are listed", MAX_ROMS);
-    for (int i = 0; i < s_rom_count; i++) rom_display_name(s_rom_file[i], s_rom_name[i], sizeof s_rom_name[0]);
     {   /* stored ROMs whose files are gone free their space (2026-11-22) */
         static EXT_RAM_BSS_ATTR uint32_t ids[MAX_ROMS];
         for (int i = 0; i < s_rom_count; i++) ids[i] = rs_fnv((const uint8_t *)s_rom_file[i], strlen(s_rom_file[i]));
-        if (s_rom_count < MAX_ROMS) rs_prune(ids, s_rom_count);   /* (a full list may have missed some files) */
+        if (rf_complete && s_rom_count < MAX_ROMS) rs_prune(ids, s_rom_count);   /* (a full list may have missed some files) */
     }
+    rom_idx_save();
+    ESP_LOGI(TAG, "Found %d ROM(s) in /sdcard/roms in %lld ms (%d file(s) read)", s_rom_count, (esp_timer_get_time() - scan_t0) / 1000, s_ridx_reads - reads0);
+    rom_reorder();
+}
+static void rom_reorder(void)
+{
+    for (int i=0;i<s_rom_count;i++) rom_display_name(s_rom_file[i],s_rom_name[i],sizeof s_rom_name[0]);
     /* Order (2026-11-21): by release year, oldest first, then by name; unknown years last. Alternatives the
      * owner may choose later: newest first, by popularity (a fixed ranking), alphabetical. */
     static EXT_RAM_BSS_ATTR uint32_t pt[MAX_ROMS];
@@ -10433,8 +10399,7 @@ static void scan_roms(void)
             char tf[sizeof s_rom_file[0]], tn[sizeof s_rom_name[0]];
             memcpy(tf, s_rom_file[j], sizeof tf); memcpy(s_rom_file[j], s_rom_file[j - 1], sizeof tf); memcpy(s_rom_file[j - 1], tf, sizeof tf);
             memcpy(tn, s_rom_name[j], sizeof tn); memcpy(s_rom_name[j], s_rom_name[j - 1], sizeof tn); memcpy(s_rom_name[j - 1], tn, sizeof tn);
-            char td[sizeof s_rom_dir[0]];
-            memcpy(td, s_rom_dir[j], sizeof td); memcpy(s_rom_dir[j], s_rom_dir[j - 1], sizeof td); memcpy(s_rom_dir[j - 1], td, sizeof td);
+            char *td=s_rom_abs[j]; s_rom_abs[j]=s_rom_abs[j-1]; s_rom_abs[j-1]=td;
         }
     /* Same model more than once (e.g. an English and a Japanese dump - their code fingerprints are identical,
      * only text and pictures differ): add the language from the file name, so the rows can be told apart
@@ -10457,8 +10422,7 @@ static void scan_roms(void)
             else if (!strcmp(t, "ko") || !strcmp(t, "kor") || !strcmp(t, "korea") || !strcmp(t, "korean")) lang = "KO";
         if (lang && strlen(s_rom_name[i]) + 3 < sizeof s_rom_name[0]) { strcat(s_rom_name[i], " "); strcat(s_rom_name[i], lang); }
     }
-    rom_idx_save();
-    ESP_LOGI(TAG, "Found %d ROM(s) in /sdcard/roms in %lld ms (%d file(s) read)", s_rom_count, (esp_timer_get_time() - scan_t0) / 1000, s_ridx_reads - reads0);
+
 }
 
 #define TITLE_Y    22    /* menu title, just below the clock/battery row (was 40, owner 2026-11-22) */
@@ -11149,7 +11113,7 @@ static void brightness_load_apply(void)
         if (nvs_get_i32(nvs, "bat_sk", &v) == ESP_OK) s_bat_sk = v != 0;
         if (nvs_get_i32(nvs, "bars", &v) == ESP_OK) s_bars_on = v != 0;
         if (nvs_get_i32(nvs, "romorder", &v) == ESP_OK && v >= 0 && v <= 4) s_rom_order = (int)v;
-        if (nvs_get_i32(nvs, "romsort", &v) == ESP_OK && v >= 0 && v <= 2) s_rom_sort = (int)v;
+        if (nvs_get_i32(nvs, "romsort", &v) == ESP_OK && v >= 1 && v <= 2) s_rom_sort = (int)v;
         if (nvs_get_i32(nvs, "menubar", &v) == ESP_OK && v >= 0 && v <= 5) s_menu_bar = (int)v;
         if (nvs_get_i32(nvs, "loader", &v) == ESP_OK && v >= 0 && v <= 2) s_loader = (int)v;
         if (nvs_get_i32(nvs, "size", &v) != ESP_OK) v = 0;
@@ -12309,15 +12273,13 @@ static void battery_toggle(void)                   /* OFF -> ICON -> ICON+% -> %
     s_bat_redraw = true;
 }
 static void bars_toggle(void) { s_bars_on = !s_bars_on; s_bars_redraw = true; game_flag_save("ba", s_bars_on); }
-/* ROM FOLDERS (2026-12-06, owner): known ROMs lying loose in roms/ can be moved into one folder per toy (the same
- * names as the DLC folders). Asked once; AUTO keeps sorting new ROMs, OFF never moves anything. A move only renames
- * the directory entry (no data copied); a file already in the target folder is never overwritten; unknown files stay. */
-static const char *rom_folder_of(const char *file)   /* its standard folder inside roms/ */
+static const char *rf_folder(RomModel model)
 {
-    switch (rom_base(file)) {
+    switch (model) {
+    case M_HEXA:
     case M_PLUS: return RF_COLOUR "/COLOR";
-    case M_ID:   return RF_COLOUR "/ID";
-    case M_IDL:  return RF_COLOUR "/IDL";
+    case M_IDM: case M_ID: return RF_COLOUR "/ID";
+    case M_IDL15: case M_IDLSP: case M_IDL: return RF_COLOUR "/IDL";
     case M_PS_STATION: case M_PS_DESIGNER: case M_PS: return RF_COLOUR "/PS";
     case M_4U:   return RF_COLOUR "/4U";
     case M_4UP:  return RF_COLOUR "/4UPLUS";
@@ -12331,6 +12293,7 @@ static const char *rom_folder_of(const char *file)   /* its standard folder insi
     default:     return NULL;
     }
 }
+static const char *rom_folder_of(const char *file) { return rf_folder(rom_info(file)->m); }
 /* an old folder left with only the Mac's hidden files (._name, .DS_Store: copying over USB makes them): those go,
  * then the folder (never anything else) */
 static bool rmdir_mac_junk(const char *dp)
@@ -12348,84 +12311,15 @@ static bool rmdir_mac_junk(const char *dp)
     closedir(d);
     return !other && rmdir(dp) == 0;
 }
-static void rf_tidy_old(void)                      /* the standard folders before 2026-12-22, once they are empty: gone */
+static void rom_sort_toggle(void)
 {
-    for (size_t i = 0; i < sizeof RF_TOYS / sizeof RF_TOYS[0]; i++) {
-        char d[48]; snprintf(d, sizeof d, "/sdcard/roms/%s", RF_TOYS[i]);
-        if (rmdir_mac_junk(d)) ESP_LOGI(TAG, "ROM folders: empty roms/%s/ removed", RF_TOYS[i]);
-    }
-    if (rmdir_mac_junk("/sdcard/roms/" RF_COLOUR "/DMC")) ESP_LOGI(TAG, "ROM folders: empty roms/" RF_COLOUR "/DMC/ removed");
-    if (rmdir_mac_junk("/sdcard/roms/" RF_COLOUR "/PENC")) ESP_LOGI(TAG, "ROM folders: empty roms/" RF_COLOUR "/PENC/ removed");
+    s_rom_sort = s_rom_sort==1 ? 2 : 1;
+    save_flag("romsort",s_rom_sort);
+    s_rf_manual=false; s_rf_refresh=true;
 }
-static bool rf_old_toy_dir(const char *d)          /* roms/PS etc. (the standard folders before 2026-12-22) */
-{
-    for (size_t i = 0; i < sizeof RF_TOYS / sizeof RF_TOYS[0]; i++) if (!strcasecmp(d, RF_TOYS[i])) return true;
-    /* (Rurounik's R26 test builds kept Digimon Color in roms/COLOUR TMGC/DMC, PENC) */
-    return !strcasecmp(d, RF_COLOUR "/DMC") || !strcasecmp(d, RF_COLOUR "/PENC");
-}
-static int rom_loose_count(void)
-{
-    int n = 0;
-    for (int i = 0; i < s_rom_count; i++) if ((!s_rom_dir[i][0] || rf_old_toy_dir(s_rom_dir[i])) && rom_folder_of(s_rom_file[i])) n++;
-    return n;
-}
-static int rom_sort_loose(void)                    /* returns the number of files moved (the list is read again) */
-{
-    int moved = 0;
-    for (int i = 0; i < s_rom_count; i++) {
-        const char *fd = rom_folder_of(s_rom_file[i]);
-        if ((s_rom_dir[i][0] && !rf_old_toy_dir(s_rom_dir[i])) || !fd) continue;
-        char from[160], to[160], dir[64];
-        snprintf(dir, sizeof dir, "/sdcard/roms/%s", fd);
-        { char *sl = strrchr(dir, '/'); *sl = 0; mkdir(dir, 0777); *sl = '/'; }   /* roms/COLOUR TMGC (or COLOUR DIGIMON) first */
-        snprintf(from, sizeof from, "/sdcard/roms/%s%s%s", s_rom_dir[i], s_rom_dir[i][0] ? "/" : "", s_rom_file[i]);
-        snprintf(to, sizeof to, "%s/%s", dir, s_rom_file[i]);
-        mkdir(dir, 0777);
-        struct stat st;
-        if (stat(to, &st) == 0) { ESP_LOGW(TAG, "ROM folders: %s already exists - %s left where it is", to, s_rom_file[i]); continue; }
-        if (rename(from, to) == 0) { moved++; ESP_LOGI(TAG, "ROM folders: %s -> roms/%s/", s_rom_file[i], fd); }
-        else ESP_LOGW(TAG, "ROM folders: could not move %s", s_rom_file[i]);
-    }
-    if (moved) { rf_tidy_old(); scan_roms(); }
-    return moved;
-}
-static bool rom_sort_ask(int n)
-{
-    vlcd_clear(0);
-    vlcd_title(IC_FOLDER " ROM FOLDERS");
-    char l0[32]; snprintf(l0, sizeof l0, "SORT %d ROM%s INTO", n, n == 1 ? "" : "S");
-    const char *const L[] = { l0, "ONE FOLDER PER TOY?", "(ROMS/COLOUR TMGC/PS ...)", "",
-                              "NEW ROMS WILL BE SORTED", "TOO. SAVES ARE NOT", "AFFECTED. CHANGE IT IN", "SETTINGS > ROMS." };
-    const int nl = sizeof L / sizeof L[0];
-    vlcd_rect(6, 42, VL - 12, 8 + nl * 9, 1);
-    for (int i = 0; i < nl; i++) vlcd_text_small_center(46 + i * 9, L[i], 2);
-    vlcd_text_center(134, "B:YES  C:NO", 1);
-    vlcd_clock(); vlcd_battery(); vlcd_present();
-    while (keys_poll()) vTaskDelay(pdMS_TO_TICKS(10));
-    int k;
-    while (!((k = keys_poll()) & 6)) vTaskDelay(pdMS_TO_TICKS(10));
-    while (keys_poll()) vTaskDelay(pdMS_TO_TICKS(10));
-    return (k & 2) != 0;
-}
-static void rom_sort_check(void)                   /* when the ROM list opens */
-{
-    if (s_rom_sort == 2) return;
-    int n = rom_loose_count();
-    if (!n) { if (s_rom_sort == 1) rf_tidy_old(); return; }
-    if (s_rom_sort == 0) { s_rom_sort = rom_sort_ask(n) ? 1 : 2; save_flag("romsort", s_rom_sort); }
-    if (s_rom_sort == 1) { int m = rom_sort_loose(); ESP_LOGI(TAG, "ROM folders: %d of %d loose ROM(s) sorted", m, n); }
-}
-static void rom_sort_toggle(void)                  /* SETTINGS > ROM FOLDERS: AUTO <-> OFF; AUTO sorts at once */
-{
-    s_rom_sort = s_rom_sort == 1 ? 2 : 1;
-    save_flag("romsort", s_rom_sort);
-    if (s_rom_sort == 1 && s_sd_ok) { scan_roms(); rom_sort_loose(); }
-}
-static void rom_order_step(void) { s_rom_order = (s_rom_order + 1) % 5; save_flag("romorder", s_rom_order); }
+static void rom_order_step(void) { s_rf_manual=false; s_rf_refresh = true; s_rom_order = (s_rom_order + 1) % 5; save_flag("romorder", s_rom_order); }
 
-/* CLASSIC TMGC list (2026-12-06): every exact classic dump anywhere in roms/ (roms/ and its folders), found by
- * size and CRC-32. With ROM FOLDERS on AUTO, loose ones are moved into roms/CLASSIC/. */
-typedef struct { char file[64], dir[48]; const ClsInfo *ci; int order; uint32_t fnv, secs; } ClsRom;
+typedef struct { char file[64]; char *path; const ClsInfo *ci; int order; uint32_t fnv, secs; } ClsRom;
 static int cls_group(const ClsInfo *ci);
 static const char *const RF_CLS_DIR[3] = { RF_CLASSIC, RF_DIGI, RF_OTHER };
 /* (2026-12-15) the classics' checksums are remembered per file (path, size, date) in SD:/saves/classic_index.bin, so
@@ -12475,109 +12369,8 @@ static void cls_idx_save(void)
     if (ok) { remove(CLS_IDX_PATH); rename(CLS_IDX_PATH ".tmp", CLS_IDX_PATH); } else remove(CLS_IDX_PATH ".tmp");
 }
 static void cls_sort(ClsRom *out, int n);
-static int cls_scan(ClsRom *out, int max)
+static void cls_finish(ClsRom *out, int n)
 {
-    const int64_t scan_t0 = esp_timer_get_time(); int scan_read = 0;
-    cls_idx_load();
-    s_pm_bios_path[0] = 0;
-    static EXT_RAM_BSS_ATTR char subs[40][48];      /* (two folder levels since 2026-12-22) */
-    static EXT_RAM_BSS_ATTR uint8_t sdep[40];
-    bool bios_old = false;
-    int nsub = 1, n = 0; subs[0][0] = 0; sdep[0] = 0;
-    cls_mod_reset();
-    static EXT_RAM_BSS_ATTR uint8_t buf[16384];   /* (PSRAM: in internal RAM it cost Bluetooth its room, 1.3.0) */
-    for (int d = 0; d < nsub && n < max; d++) {
-        char dp[96];
-        if (subs[d][0]) snprintf(dp, sizeof dp, "/sdcard/roms/%s", subs[d]); else snprintf(dp, sizeof dp, "/sdcard/roms");
-        DIR *dir = opendir(dp);
-        if (!dir) continue;
-        struct dirent *ent;
-        while ((ent = readdir(dir)) != NULL && n < max) {
-            if (ent->d_name[0] == '.' || ent->d_name[0] == '_') continue;
-            size_t len = strlen(ent->d_name);
-            if (ent->d_type == DT_DIR) {
-                if (sdep[d] < 2 && nsub < 40 && strlen(subs[d]) + 1 + len < sizeof subs[0]) {
-                    snprintf(subs[nsub], sizeof subs[0], "%s%s%s", subs[d], subs[d][0] ? "/" : "", ent->d_name);
-                    sdep[nsub++] = (uint8_t)(sdep[d] + 1);
-                }
-                continue;
-            }
-            if (len < 5 || len >= sizeof out[0].file || (strcasecmp(ent->d_name + len - 4, ".bin") != 0 && strcasecmp(ent->d_name + len - 4, ".min") != 0 && strcasecmp(ent->d_name + len - 4, ".tnx") != 0)) continue;
-            char p[180]; struct stat st;
-            snprintf(p, sizeof p, "%s/%s", dp, ent->d_name);
-            if (stat(p, &st) == 0 && st.st_size == PMM_BIOS_SIZE) {   /* (the Pokemon mini BIOS: remembered, not listed) */
-                FILE *bf = fopen(p, "rb");
-                const bool bok = bf && fread(buf, 1, PMM_BIOS_SIZE, bf) == PMM_BIOS_SIZE && cls_crc32(buf, PMM_BIOS_SIZE) == PMM_BIOS_CRC;
-                if (bf) fclose(bf);
-                if (bok && !s_pm_bios_path[0]) {
-                    snprintf(s_pm_bios_path, sizeof s_pm_bios_path, "%s", p);
-                    if (s_rom_sort == 1 && (!subs[d][0] || !strcasecmp(subs[d], "CLASSIC") || !strcasecmp(subs[d], RF_CLASSIC))) {   /* (2026-12-22) with Pokemon Breeder */
-                        char to[180]; struct stat ts;
-                        mkdir("/sdcard/roms/" RF_OTHER, 0777);
-                        snprintf(to, sizeof to, "/sdcard/roms/" RF_OTHER "/%s", ent->d_name);
-                        if (stat(to, &ts) != 0 && rename(p, to) == 0) {
-                            snprintf(s_pm_bios_path, sizeof s_pm_bios_path, "%s", to);
-                            ESP_LOGI(TAG, "ROM folders: %s -> roms/" RF_OTHER "/", ent->d_name);
-                            if (subs[d][0]) bios_old = true;   /* (roms/CLASSIC/ is removed after the scan, if empty) */
-                        }
-                    }
-                }
-                continue;
-            }
-            if (stat(p, &st) != 0 || !cls_known_size((uint32_t)st.st_size)) continue;
-            const uint32_t key = cls_fnv_add(0x811c9dc5u, p, (uint32_t)strlen(p));
-            size_t got = 0; uint32_t crc = 0, fnv = 0x811c9dc5u; int like = -1;
-            if (cls_idx_get(key, &st, &crc, &fnv, &like)) got = (size_t)st.st_size;
-            else {
-                FILE *f = fopen(p, "rb");
-                if (!f) continue;
-                size_t k;                                 /* (GPL191X dumps are 256 KB: in 16 KB pieces) */
-                while ((k = fread(buf, 1, sizeof buf, f)) > 0) { crc = cls_crc32_add(crc, buf, (uint32_t)k); fnv = cls_fnv_add(fnv, buf, (uint32_t)k); got += k; }
-                fclose(f);
-                scan_read++;
-                /* (a 12/16 KB file is still whole in buf: which original a patched copy is, by content) */
-                if (got == (size_t)st.st_size && got <= sizeof buf && !cls_identify(crc, (uint32_t)got)) like = cls_like_known(buf, (uint32_t)got);
-                if (got == (size_t)st.st_size) cls_idx_put(key, &st, crc, fnv, like);
-            }
-            /* (2026-12-13: also patched copies - English patches, Digimon MODs - listed as "... MOD") */
-            const ClsInfo *ci = got == (size_t)st.st_size ? cls_identify_file(ent->d_name, crc, fnv, (uint32_t)got, like) : NULL;
-            if (!ci) { ESP_LOGI(TAG, "Classic: %s is not a known dump - skipped", p); continue; }
-            bool dup = false;
-            for (int i = 0; i < n; i++) if ((out[i].ci->crc == crc && out[i].fnv == fnv) || !strcasecmp(out[i].file, ent->d_name)) dup = true;
-            if (dup) { ESP_LOGW(TAG, "Classic: %s is the same game as a file found earlier - skipped", p); continue; }
-            snprintf(out[n].file, sizeof out[n].file, "%s", ent->d_name);
-            snprintf(out[n].dir, sizeof out[n].dir, "%s", subs[d]);
-            out[n].ci = ci; out[n].fnv = fnv;
-            out[n].order = 0;                         /* (a MOD sorts next to its original) */
-            if (like >= 0) out[n].order = like;
-            for (int k = cls_known_count() - 1; k >= 0; k--)
-                if (cls_known(k)->crc == ci->crc || (cls_is_mod(ci) && cls_dm_version(ci) >= 0 && cls_dm_version(cls_known(k)) == cls_dm_version(ci))) out[n].order = k;
-            if (cls_is_mod(ci)) ESP_LOGI(TAG, "Classic: %s is %s %s", p, ci->year[0] ? "a patched" : "homebrew, listed as", ci->name);
-            n++;
-        }
-        closedir(dir);
-    }
-    if (s_rom_sort == 1) {                            /* ROM FOLDERS AUTO: loose classics (and roms/CLASSIC/, the folder before
-                                                     * 2026-12-22) into roms/CLASSIC TMGC/ or roms/CLASSIC DIGIMON/ */
-        bool from_old = bios_old;
-        for (int i = 0; i < n; i++) {
-            const char *fd = RF_CLS_DIR[cls_group(out[i].ci)];
-            /* loose ones, roms/CLASSIC/, or a standard classic folder of another group (2026-12-22: Pokemon games
-             * left CLASSIC TMGC for CLASSIC OTHER); the player's own folders are never touched */
-            const bool std = !strcasecmp(out[i].dir, RF_CLASSIC) || !strcasecmp(out[i].dir, RF_DIGI) || !strcasecmp(out[i].dir, RF_OTHER);   /* (folder names: any case, as FAT) */
-            if (out[i].dir[0] && strcasecmp(out[i].dir, "CLASSIC") && !(std && strcasecmp(out[i].dir, fd))) continue;
-            char from[180], to[180], dir[48];
-            snprintf(from, sizeof from, "/sdcard/roms/%s%s%s", out[i].dir, out[i].dir[0] ? "/" : "", out[i].file);
-            snprintf(dir, sizeof dir, "/sdcard/roms/%s", fd);
-            snprintf(to, sizeof to, "%s/%s", dir, out[i].file);
-            mkdir(dir, 0777);
-            struct stat st;
-            if (stat(to, &st) == 0) continue;
-            if (out[i].dir[0]) from_old = true;
-            if (rename(from, to) == 0) { snprintf(out[i].dir, sizeof out[i].dir, "%s", fd); ESP_LOGI(TAG, "ROM folders: %s -> roms/%s/", out[i].file, fd); }
-        }
-        if (from_old && rmdir_mac_junk("/sdcard/roms/CLASSIC")) ESP_LOGI(TAG, "ROM folders: empty roms/CLASSIC/ removed");
-    }
     /* Digimon battle opponents, one ROM per version: an exact dump first (V1: the Japanese one before V1 ES), else a
      * patched one (MOD) */
     memset(s_dm_path, 0, sizeof s_dm_path); memset(s_dm_crc, 0, sizeof s_dm_crc);
@@ -12589,13 +12382,11 @@ static int cls_scan(ClsRom *out, int max)
         const int rank = cls_is_mod(out[i].ci) ? 2 : (v == 0 && c == DM_CRC_V1ES) ? 1 : 0;
         if (rank >= dm_rank[v]) continue;
         dm_rank[v] = rank;
-        snprintf(s_dm_path[v], sizeof s_dm_path[v], "/sdcard/roms/%s%s%s", out[i].dir, out[i].dir[0] ? "/" : "", out[i].file);
+        snprintf(s_dm_path[v],sizeof s_dm_path[v],"%s",out[i].path);
         s_dm_crc[v] = c; s_dm_size[v] = out[i].ci->size;
     }
     cls_sort(out, n);
     cls_idx_save();
-    ESP_LOGI(TAG, "Classic list: %d game(s) in %lld ms (%d file(s) read)", n, (esp_timer_get_time() - scan_t0) / 1000, scan_read);
-    return n;
 }
 /* SETTINGS > MENUS > SORT, as in COLOUR TMGC: oldest first / newest first (same year: the table's order) / A-Z / most
  * played / recent (2026-12-25: also after each game, so a game just played moves up at once) */
@@ -12630,11 +12421,15 @@ static int cls_group(const ClsInfo *ci)
 }
 /* (2026-12-22, owner: classic lists slow to open) the classic ROM scan is kept until files may have changed (the home
  * menu's count reads it again after FILE TRANSFER or a card put in) */
-static EXT_RAM_BSS_ATTR ClsRom s_cls_cache[64];
+static EXT_RAM_BSS_ATTR ClsRom s_cls_cache[RF_CLASSIC_MAX];
 static int s_cls_cache_n = -1;
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#include "rom_library.inc"
+#pragma GCC pop_options
 static int cls_scan_cached(bool fresh)
 {
-    if (fresh || s_cls_cache_n < 0) s_cls_cache_n = cls_scan(s_cls_cache, 64);
+    if (fresh || s_cls_cache_n < 0) scan_roms();
     return s_cls_cache_n;
 }
 /* (owner 2026-12-22) how many games each home menu item has: COLOUR TMGC, CLASSIC TMGC, COLOUR DIGIMON, CLASSIC DIGIMON,
@@ -12646,12 +12441,13 @@ static void home_counts(int n[HOME_SETTINGS])
     memset(n, 0, HOME_SETTINGS * sizeof n[0]);
     if (!s_sd_ok) return;
     const int64_t t0 = esp_timer_get_time();
-    scan_roms();
+    if (!s_rf_manual) scan_roms();
+    s_rf_manual=false;
     for (int i = 0; i < s_rom_count; i++) {
         const RomModel b = rom_base(s_rom_file[i]);
         n[colour_list(b) * 2]++;
     }
-    const int c = cls_scan_cached(true);
+    const int c = cls_scan_cached(false);
     const ClsRom *roms = s_cls_cache;
     for (int i = 0; i < c; i++) { const int g = cls_group(roms[i].ci); n[g == 0 ? 1 : g == 1 ? 3 : HOME_OTHER]++; }
     skin_shells_migrate();
@@ -12678,7 +12474,7 @@ static void skin_shells_migrate(void)
         if (i < s_rom_count) {
             file = s_rom_file[i];
             const RomModel b = rom_base(file);
-            grp = (b == M_DMC || b == M_PENC) ? 1 : 0;
+            grp = colour_list(b)==1 ? 1 : 0;
             rom_display_name(file, s_loading_name, sizeof s_loading_name);
         } else {
             const ClsRom *c = &s_cls_cache[i - s_rom_count];
@@ -12847,9 +12643,7 @@ static void classic_menu(int grp)
             if (q < 0) continue;                       /* C: back to the top list */
             sub_sel = q; g = sk[q]; *famp = f;
         }
-        char path[160];
-        if (roms[g].dir[0]) snprintf(path, sizeof path, "/sdcard/roms/%s/%s", roms[g].dir, roms[g].file);
-        else snprintf(path, sizeof path, "/sdcard/roms/%s", roms[g].file);
+        const char *path=roms[g].path;
         if (cls_start(path, roms[g].file, roms[g].ci)) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
         game_orient_end();
         pet_cache_forget(roms[g].file);           /* (its picture and age may have changed) */
@@ -13580,7 +13374,7 @@ static void game_restart(void)
     else s_ready_new = false;
     xSemaphoreGive(s_ready_mtx);
     ESP_LOGW(TAG, "RESTART ROM (flash kept)");
-    if (e->dev.nfc_pn512) { char tp[160]; rom_path(tp, sizeof tp, s_game_file); tn4u_ble_begin(e, tp); }
+    if (e->dev.nfc_pn512) { char tp[RF_PATH_MAX]; rom_path(tp, sizeof tp, s_game_file); tn4u_ble_begin(e, tp); }
     s_emu_running = true;
     s_emu_task_alive = true;
     emu_task_create(emu_task, "paramix_task", 16384);
@@ -18141,7 +17935,7 @@ static int rs_rom_need(const char *file)
     uint8_t emp[16]; size_t l = 16; nvs_handle_t nvs; bool have = false;
     if (nvs_open("romstore", NVS_READONLY, &nvs) == ESP_OK) { have = nvs_get_blob(nvs, key, emp, &l) == ESP_OK && l == 16; nvs_close(nvs); }
     if (!have) {                                   /* read the file once: which 64 KB blocks are empty */
-        char path[160]; rom_path(path, sizeof path, file);
+        char path[RF_PATH_MAX]; rom_path(path, sizeof path, file);
         FILE *f = fopen(path, "rb");
         uint8_t *buf = heap_caps_malloc(RS_BLK, MALLOC_CAP_SPIRAM);
         if (!f || !buf) { if (f) fclose(f); free(buf); return -1; }
@@ -18228,11 +18022,22 @@ static void game_list_menu(void)
         char fl[24], rf[24];
         list_item(rf, sizeof rf, IC_FOLDER " ROM FOLDERS", s_rom_sort == 1 ? "AUTO" : "OFF");
         list_item(fl, sizeof fl, IC_FAST " FAST LOAD", ">");
-        const char *const items[2] = { rf, fl };
-        int r = run_list(IC_FOLDER " ROMS", items, 2, sel);
+        const char *const items[3] = { rf, fl, IC_FOLDER " RESCAN SD" };
+        int r = run_list(IC_FOLDER " ROMS", items, 3, sel);
         if (r < 0) return;
         sel = r;
         if (r == 0) rom_sort_toggle();
+        else if (r == 2) {
+            if (!s_sd_ok) { show_error("NO SD CARD", "INSERT AND RETRY"); continue; }
+            s_ridx_n = s_cidx_n = 0;
+            s_ridx_dirty = s_cidx_dirty = true;
+            scan_roms();
+            s_rf_refresh = s_rf_manual = true;
+            char result[148];
+            snprintf(result, sizeof result, "%d COLOUR, %d CLASSIC. MOVED %u. CONFLICTS %u. ERRORS %u.%s",
+                s_rom_count,s_cls_cache_n,rf_moved,rf_conflicts,rf_errors,rf_complete?"":" SCAN INCOMPLETE.");
+            tool_msg(IC_FOLDER " ROMS",result,NULL);
+        }
         else { if (!s_rom_count) scan_roms(); fast_load_menu(); }
     }
 }
@@ -18378,9 +18183,7 @@ static void ui_task(void *arg)
         const int n = cls_scan_cached(true);
         for (int i = 0; i < n; i++) {
             const ClsRom *r = &s_cls_cache[i];
-            char path[160];
-            if (r->dir[0]) snprintf(path, sizeof path, "/sdcard/roms/%s/%s", r->dir, r->file);
-            else snprintf(path, sizeof path, "/sdcard/roms/%s", r->file);
+            const char *path=r->path;
             ESP_LOGW(TAG, "BARTEST %d/%d %s (%s)", i + 1, n, r->ci->name, r->file);
             s_autotest = true;
             s_bar_hunger = s_bar_happy = -9;
@@ -18429,7 +18232,7 @@ static void ui_task(void *arg)
          * again after FILE TRANSFER or a card put in. No games at all: COLOUR TMGC stays (it says where they go). */
         static bool home_dirty = true;
         static int home_n[HOME_SETTINGS];
-        if (home_dirty) { home_dirty = false; s_ri_n = 0; home_counts(home_n); pet_cache_clear(); }
+        if (home_dirty || s_rf_refresh) { home_dirty = s_rf_refresh = false; home_counts(home_n); pet_cache_clear(); }
         static bool off_armed;
         /* system actions under a line (owner 2026-11-22): USB DRIVE (moved from SETTINGS) and POWER OFF */
         static char sub[9][24];                        /* items that open a list: ">" at the right edge */
@@ -18460,7 +18263,7 @@ static void ui_task(void *arg)
         cat_sel = r; cat_id = ids[r];
         r = cat_id;                                    /* (below: the item's id, independent of hidden categories) */
         if (r == HOME_SHOTS) { off_armed = false; screenshots_menu(); continue; }
-        if (r == HOME_TRANSFER) { off_armed = false; file_transfer_menu(); home_dirty = true; continue; }   /* (games may have come or gone) */   /* USB DRIVE + WI-FI TRANSFER (owner 2026-11-24) */
+        if (r == HOME_TRANSFER) { off_armed = false; file_transfer_menu(); s_rf_manual=false; s_ridx_n=s_cidx_n=-1; home_dirty = true; continue; }   /* (games may have come or gone) */   /* USB DRIVE + WI-FI TRANSFER (owner 2026-11-24) */
         if (r == HOME_ABOUT) { off_armed = false; about_screen(); continue; }   /* ABOUT: home menu, last (owner 2026-11-23) */
         if (r == HOME_OFF) {                                  /* POWER OFF (owner 2026-11-22): like holding the PWR key */
             if (!off_armed) { off_armed = true; continue; }
@@ -18500,8 +18303,9 @@ static void ui_task(void *arg)
         const int cdigi = r == HOME_VPETS ? 2 : r == 2 ? 1 : 0;
         const char *icon = cdigi == 2 ? IC_VPETS : cdigi ? IC_CDIGI : "\x02";
         int rom_sel = rom_sel_c[cdigi];
-        scan_roms();                                  /* read the SD card's ROM list when the list opens */
-        rom_sort_check();                             /* loose ROMs: sort into folders (asked once) */
+        /* Home already classified both lists. Refresh only after a card change,
+         * transfer, explicit rescan or change of order. */
+        if (home_dirty) continue;
         /* pet pictures (2026-12-14, owner's pick A): a small picture of each game's pet before its name */
         static EXT_RAM_BSS_ATTR ListPic rpic[MAX_ROMS]; static EXT_RAM_BSS_ATTR time_t rtime[MAX_ROMS];
         char want[64] = "";                           /* (2026-12-25) RECENT / MOST PLAYED: the game just played (list sorted again) */
@@ -18556,7 +18360,7 @@ static void ui_task(void *arg)
                 if (game_start(s_rom_file[kind[r]])) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
                 game_orient_end();
                 pet_cache_forget(s_rom_file[kind[r]]);
-                if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", s_rom_file[kind[r]]); scan_roms(); }
+                if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", s_rom_file[kind[r]]); rom_reorder(); }
                 continue;
             }
             RomModel b = (RomModel)(-kind[r] - 1);   /* family sub-list: its ROMs in the same order */
@@ -18582,7 +18386,7 @@ static void ui_task(void *arg)
                 if (game_start(s_rom_file[sk[q]])) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
                 game_orient_end();
                 pet_cache_forget(s_rom_file[sk[q]]);
-                if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", s_rom_file[sk[q]]); scan_roms(); }
+                if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", s_rom_file[sk[q]]); rom_reorder(); }
                 rom_pets_load(rpic, rtime, cdigi);
             }
         }
@@ -18612,7 +18416,7 @@ static int s_bench_psram, s_bench_dump;
 static void bench_rom(int idx, int hle_mode)
 {
     if (rom_info(s_rom_file[idx])->family >= 4) return;
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path, sizeof path, s_rom_file[idx]);
     rom_display_name(s_rom_file[idx], s_loading_name, sizeof s_loading_name);
     s_emu = s_emu_buf;
@@ -18748,7 +18552,7 @@ static uint32_t state_fp(void)
 static void run_to(uint64_t c) { while (s_emu->cycles < c && !s_emu->stopped) tc_run(s_emu, s_emu->cycles + 20000); }
 static void save_selftest(int idx)
 {
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path, sizeof path, s_rom_file[idx]);
     bool mm;
     s_emu = s_emu_buf; memset(s_emu, 0, sizeof(Emu));

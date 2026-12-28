@@ -338,7 +338,7 @@ static void nano_session(const char *file)
 #if !CONFIG_TAMANEST_BOARD_LCD154
     if(!dv_reclaim_panel()){show_error("NANO","DISPLAY BUS BUSY");return;}
 #endif
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path,sizeof path,file);
     rom_display_name(file,s_loading_name,sizeof s_loading_name);
     load_pet_prepare(file);

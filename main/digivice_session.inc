@@ -965,7 +965,7 @@ static void digivice_session(const char *file)
 #endif
     const RomInfo *ri=rom_info(file);
     DvModel model=dv_model(ri->fp);
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path,sizeof path,file);
     rom_display_name(file,s_loading_name,sizeof s_loading_name);
     load_pet_prepare(file);

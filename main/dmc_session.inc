@@ -948,7 +948,6 @@ static bool dc_flush(const DcRegion *windows,unsigned count)
     const ColourFrame frame={s_shown[0],GRAM_W,DMC_WIDTH,DMC_HEIGHT};
     return colour_flush(&frame,windows,count);
 }
-#endif
 /* Paused menu previews never consume dirty rows, run the guest or
  * overwrite the unfiltered pixels used by screenshots and resume. */
 static void dc_preview_frame(void)
@@ -1237,7 +1236,7 @@ static void dmc_session(const char *filename)
 {
     if (!db_recover()) { show_error("BANK RECOVERY", "CHECK SD CARD"); return; }
     db_known=0;
-    char path[160], save[160];
+    char path[RF_PATH_MAX], save[160];
     rom_path(path, sizeof path, filename);
     save_path(save, sizeof save, filename, ".sav");
     rom_display_name(filename, s_loading_name, sizeof s_loading_name);

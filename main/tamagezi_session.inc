@@ -488,7 +488,7 @@ static bool tgz_menu(bool *power)
 
 static const char *tgz_load(const char *file)
 {
-    char path[160];
+    char path[RF_PATH_MAX];
     rom_path(path,sizeof path,file);
     struct stat st;
     if (stat(path,&st) || st.st_size!=TGZ_ROM_BYTES) return "CHECK 4 MB ROM";

@@ -6,6 +6,7 @@
 #define AUDIO_WAKE_MS 150
 #define GAME_SPEED_MAX 64
 #define pdTRUE 1
+#define portMAX_DELAY (-1)
 #define pdMS_TO_TICKS(t) (t)
 enum { CL_AUDIO_ORIGINAL, CL_AUDIO_FILTERED, CL_AUDIO_ENHANCED, AU_PIEZO };
 static int s_sound=100,s_audio_mode;
