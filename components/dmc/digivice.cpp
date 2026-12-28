@@ -69,6 +69,18 @@ struct Registers {
     U scan, irq, sampled;
     U index[MAX_DIRTY];
 };
+// A parked colour core owns this aligned internal allocation for the
+// lifetime of a session. Nothing here is serialized or used by the radio.
+// Keep both cores off the shared external bus for their busiest writes.
+struct FastMemory {
+    H ram[RAM];
+    H pixels[DV_SIDE*DV_SIDE];
+    alignas(StreamTransform) B audio[sizeof(StreamTransform)];
+    // The heap can already be too fragmented for even a 2 KiB DMA block
+    // at launch. Reserve eight SD sectors plus padding for any base.
+    B card[4096+63];
+};
+static_assert(sizeof(FastMemory)<=65120);
 struct Header { U magic, model, edition, id, size, count, sum; };
 
 }
@@ -106,6 +118,7 @@ struct Digivice final : UnspBus {
     Profile hw{};
     U order_loop=0;
     U id=0,edition=0,age=0,pc=0;
+    FastMemory *fast=nullptr;
     H *ram=nullptr,*pixels=nullptr;
     B *boot=nullptr,*dirty=nullptr;
     // Only CPU1 changes the fence. CPU0 never touches the guest, the
@@ -157,9 +170,15 @@ struct Digivice final : UnspBus {
     bool awaiting_palette=false,frame=false, wait=false, irq=false, off=false, io_error=false;
     ~Digivice() override {
         if(file) fclose(file);
-        free(staging);free(transform);free(mix_tail);
+        if(!fast)free(staging);
+        free(mix_tail);
+        if(!fast) {free(ram);free(pixels);free(transform);}
+        else {
+            if(transform)transform->~StreamTransform();
+            fast->~FastMemory();
+        }
         for(auto *chunk:chunks)free(chunk);
-        free(boot); free(ram); free(pixels); free(menu_view); free(directory); free(state); free(dirty); free(canvas);free(memo);free(tiles);
+        free(boot); free(menu_view); free(directory); free(state); free(dirty); free(canvas);free(memo);free(tiles);
     }
     H reg(U a) const { return state->regs[a-IO]; }
     H &reg(U a) { return state->regs[a-IO]; }
@@ -333,6 +352,7 @@ struct Digivice final : UnspBus {
     void init() {
         repaint=true;
         has_picture=false;menu_visible=boot_visible=battle_pad=false;
+        pace.clear();burst=0;
         memo_init();
         if(!reg(0x7810))reg(0x7810)=1;
         audio_sp=audio_flags=0;
@@ -357,6 +377,7 @@ struct Digivice final : UnspBus {
         state->status=0x40;state->config=0x80;state->rtc[1]=1;
         init();
     }
+    #include "digivice_clock.inc"
     #include "digivice_cache.inc"
     #include "digivice_draw.inc"
     #include "digivice_cpu.inc"
@@ -435,7 +456,7 @@ struct Digivice final : UnspBus {
         }
         if(single && (!s.m_irq || off || frame)) {single=false;motion=nullptr;}
         if(cpu.fault || io_error) return DV_ERROR;
-        if(off) {off=false;motion=nullptr;return DV_OFF;}
+        if(off) {off=false;motion=nullptr;pace.clear();return DV_OFF;}
         if(frame) {
             frame=false;motion=nullptr;
             join_video();
@@ -516,15 +537,25 @@ struct Digivice final : UnspBus {
     }
 };
 Digivice *dv_open(const char *path,U fp,const char **why) {
+    return dv_open_fast(path,fp,why,nullptr,0);
+}
+Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,size_t bytes) {
     *why="LOW MEMORY";
     void *p=memory(sizeof(Digivice),true);
     if(!p) return nullptr;
     Digivice *d=new(p) Digivice;
-    d->ram=static_cast<H *>(memory(RAM*2,true));
-    d->state=static_cast<Registers *>(memory(sizeof(Registers)));
+    if(workspace && bytes>=sizeof(FastMemory) && !(uintptr_t(workspace)%alignof(FastMemory)))
+        d->fast=new(workspace) FastMemory;
+    d->ram=d->fast?d->fast->ram:static_cast<H *>(memory(RAM*2,true));
+    bool internal=false;
+#ifdef ESP_PLATFORM
+    internal=d->fast && heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>
+                       sizeof(Registers)+48u*1024;
+#endif
+    d->state=static_cast<Registers *>(memory(sizeof(Registers),internal));
     d->dirty=static_cast<B *>(memory(MAX_DIRTY*BLOCK));
     d->boot=static_cast<B *>(memory(PINNED));
-    d->pixels=static_cast<H *>(memory(DV_SIDE*DV_SIDE*2));
+    d->pixels=d->fast?d->fast->pixels:static_cast<H *>(memory(DV_SIDE*DV_SIDE*2));
     d->directory=static_cast<Digivice::Directory *>(memory(sizeof(Digivice::Directory)));
     while(d->capacity<SLOTS && d->grow_cache()){}
     d->canvas=static_cast<Digivice::Canvas *>(memory(sizeof(Digivice::Canvas)));
@@ -535,9 +566,7 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
     memset(d->directory,0,sizeof *d->directory);
     *why="CHECK 32 MB ROM";
     d->model=dv_model(fp);
-#ifdef ESP_PLATFORM
     d->try_staging();
-#endif
     FILE *f=d->file=fopen(path,"rb");
     if(!d->model || !f || fseek(f,0,SEEK_END) || ftell(f)!=DV_BYTES ||
        fseek(f,0,SEEK_SET) || !d->read_file(d->boot,PINNED) || fnv(d->boot,65536)!=fp) {
@@ -560,6 +589,7 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
     // Check the absolute address as part of the fingerprint, too.
     static constexpr U waits[]={0,0xdf7ddd3a,0x4d870b32,0x01f42b45};
     d->wrap_poll=match(d->hw.poll-31,51,waits[d->model]);
+    d->pace.verified=d->model==DV_ARK && d->wrap_poll && match(0x5087f,279,0x073dc7f5);
     d->draw.setup(d->model,match);
     static constexpr U codec[][3]={{},{0x578d5,0x57912,0x6e5dfac3},
         {0x60e37,0x60e74,0x559d5199},{0x52db1,0x52d74,0xef08e343}};
@@ -570,7 +600,7 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
         // The audio task, Wi-Fi and DMA still need internal memory.
         fast=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>64*1024;
 #endif
-        if(void *tmp=memory(sizeof(StreamTransform),fast)) {
+        if(void *tmp=d->fast?d->fast->audio:memory(sizeof(StreamTransform),fast)) {
             d->transform=new(tmp) StreamTransform;
             d->decoder[0]=c[0];d->decoder[1]=c[1];
         }
@@ -625,6 +655,12 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
     d->reset();*why=nullptr;
     return d;
 }
+DvTiming dv_timing(const Digivice *d) {
+    const auto &p=d->pace;
+    return {p.periods,p.overruns,p.repaid,p.turns,p.limited};
+}
+void dv_resync(Digivice *d) {d->pace.clear();}
+bool dv_fast_memory(const Digivice *d) {return d && d->fast;}
 void dv_close(Digivice *d) { if(d) {d->join_video();d->~Digivice();free(d);} }
 bool dv_save(Digivice *d,const char *path) { d->join_video();return d->save(path); }
 bool dv_load(Digivice *d,const char *path) { d->join_video();return d->load(path); }
@@ -639,7 +675,21 @@ void dv_join_video(Digivice *d) { d->join_video(); }
 void dv_compose_staged(Digivice *d) { d->compose(); }
 int dv_work_split(Digivice *d,unsigned us,unsigned keys,DvTween *out,DvJoinVideo join) {
     d->realtime=true;
-    int status=d->run(us,keys,4096,out,join);
+    // One verified span can cover thousands of slots. Allow up to three
+    // normal quanta, with an independent CALL bound for dense routines.
+    // Near an audio boundary or during contact keep the original quantum.
+    // Fixed-budget dv_run/dv_run_video do not enter this path.
+    const bool batch=d->accelerated() && !d->audio_sp && !d->single && !d->irq;
+    unsigned slots=4096;
+    if(batch) {
+        slots=12288;
+        for(U i=0;i<2;i++)if(d->active(i) && (us>=18000 || d->dac[i].us>=18000-us))
+            slots=4096;
+    }
+    d->burst=slots>4096?36:0;
+    ++d->pace.turns;
+    int status=d->run(us,keys,slots,out,join);
+    d->burst=0;
     d->realtime=false;
     return status;
 }
@@ -685,19 +735,21 @@ int dv_motion(Digivice *d,const int16_t xyz[DV_FIFO][3]) {
 }
 void dv_restart(Digivice *d) {d->join_video();d->reset();}
 void dv_radio_memory(Digivice *d,bool contact) {
+    d->pace.contact=contact;
+    d->pace.clear();
     d->join_video();
     // No render, decoder or guest instruction is in progress here. The
     // page cache, flash overlays, device registers and DAC queues stay put.
     // Rebind both RAM access paths only after a successful relocation.
 #ifdef ESP_PLATFORM
-    auto *ram=static_cast<H *>(heap_caps_realloc(d->ram,RAM*sizeof(H),
+    auto *ram=d->fast?nullptr:static_cast<H *>(heap_caps_realloc(d->ram,RAM*sizeof(H),
                   MALLOC_CAP_8BIT|(contact?MALLOC_CAP_SPIRAM:MALLOC_CAP_INTERNAL)));
-    if(contact) {
+    if(contact && !d->fast) {
         free(d->staging);d->staging=nullptr;
     } else d->try_staging();
 #else
     (void)contact;
-    auto *ram=static_cast<H *>(memory(RAM*sizeof(H)));
+    auto *ram=d->fast?nullptr:static_cast<H *>(memory(RAM*sizeof(H)));
     if(ram){memcpy(ram,d->ram,RAM*sizeof(H));free(d->ram);}
 #endif
     if(ram) {

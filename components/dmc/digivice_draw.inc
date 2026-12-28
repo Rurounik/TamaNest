@@ -17,6 +17,8 @@ struct DrawOps {
     U sensor=0;
     U ark_alloc=0,ark_desc=0,ark_zero=0,ark_map=0;
     U ark_xy=0,ark_pose=0,ark_obj=0,ark_scale=0,walk[3]={};
+    U turn_emit=0,turn_tile=0,turn_init=0,turn_end=0;
+    U turn_begin=0,turn_xy=0,turn_effect=0,lookup=0;
     U emit=0,copy=0,scale=0,mul=0,small=0,wide=0,place=0,norm=0;
     U copy12[2]={},point=0,offset=0,resize=0;
     U cell=0,group=0,effect=0,stage[2]={},spin=0;
@@ -203,6 +205,17 @@ struct DrawOps {
                 && match(0x5dcb7,104,0x27742e25) && match(0x5dd1f,122,0x0bf68b94);
         }
         if(model==DV_ARK) {
+            // The rotated sprite path uses a different stack layout.
+            // Validate each segment independently, including the code
+            // around the multiply and both sides of its list loop.
+            if(match(0x28824,232,0x94170154))turn_emit=0x28824;
+            if(mul && match(0x2880e,22,0x60bca9b1))turn_tile=0x2880e;
+            if(match(0x2876b,160,0x3d2fae5f))turn_effect=0x2876b;
+            if(match(0x286ba,25,0x84b18cb4))turn_init=0x286ba;
+            if(match(0x286d3,38,0x5e214c29))turn_begin=0x286d3;
+            if(match(0x28745,27,0x0e2dbb38))turn_xy=0x28745;
+            if(match(0x2890c,17,0x1db6c735))turn_end=0x2890c;
+            if(mul && match(0x102b5,123,0xa10276b5))lookup=0x102b5;
             if(match(0x12194,51,0x2b6e2743))transform_args[0]=0x12194;
             if(match(0x121c8,29,0x9b93d566))transform_args[1]=0x121c8;
             if(match(0x121e5,30,0x5101c327))transform_args[2]=0x121e5;
@@ -285,7 +298,7 @@ struct DrawOps {
         }
     }
     void select_bp(U order,U div64) {
-        for(U pc:{actor,root_step,parent,append,factors,coord,indices[0],indices[1],
+        for(U pc:{turn_emit,turn_tile,turn_begin,turn_xy,lookup,actor,root_step,parent,append,factors,coord,indices[0],indices[1],
                   bright[0],bright[1],effect_cell,transform_args[0],transform_args[1],transform_args[2],
                   init_args,init_flags,dimensions,child,origin,angle,angle_result,skip_fade,shade,
                   walk[0],walk[1],walk[2],ark_scale,ark_fill,ark_search,ark_alloc,ark_desc,ark_zero,
@@ -754,18 +767,20 @@ unsigned ark_copy(U *r,H *mem,U &sr,U &ip,U &at,int &cost,unsigned left) const {
 // Form the tile offset immediately before the existing object emitter.
 // Preserve the signed multiply's full stack footprint, including the
 // caller's saved flags. Use a normal cartridge read, even for a cache hit.
+template<bool turn=false>
 __attribute__((noinline))
 bool ark_tile(U *r,H *mem,U &sr,U ip) {
+    constexpr U tail=turn?13:0,lists=turn?6:0;
     const U frame=r[5],sp=r[0];
-    if(sp<7 || sp>=frame || frame>=RAM-39 || audio_sp)return false;
+    if(sp<7 || sp>=frame || frame>=RAM-(39+tail) || audio_sp)return false;
     H *p=mem+frame;
-    const U obj=p[38],addr=p[0]|(U(p[1])<<16);
-    if(p[39] || obj<frame+40 || obj>=RAM-7 || addr<BOOT || addr>=0x400000)return false;
-    p[28]=mem[obj+6];p[29]=mem[obj+7];
+    const U obj=p[38 + tail],addr=p[0]|(U(p[1])<<16);
+    if(p[39 + tail] || obj<frame+40+tail || obj>=RAM-7 || addr<BOOT || addr>=0x400000)return false;
+    p[28 + tail]=mem[obj+6];p[29 + tail]=mem[obj+7];
     const U v=read16(addr),bank=(addr>>16)<<10;
-    mem[sp]=p[9];mem[sp-1]=p[8];mem[sp-2]=0;mem[sp-3]=H(v);
-    mem[sp-4]=H(ip+21);mem[sp-5]=H(nz(bank,p[9])|(ip>>16));mem[sp-6]=H(frame);
-    const U product=v*(p[8]|(U(p[9])<<16));
+    mem[sp]=p[9 + lists];mem[sp-1]=p[8 + lists];mem[sp-2]=0;mem[sp-3]=H(v);
+    mem[sp-4]=H(ip+21);mem[sp-5]=H(nz(bank,p[9 + lists])|(ip>>16));mem[sp-6]=H(frame);
+    const U product=v*(p[8 + lists]|(U(p[9 + lists])<<16));
     r[1]=H(product);r[2]=product>>16;r[3]=r[4]=0;
     sr=nzsc(bank,sp-4,4,sp);
     return true;
@@ -882,30 +897,32 @@ static bool move_particles(U *r,H *mem,U &sr) {
 // One object: the cartridge has already resolved the texture reference,
 // transformed the position and multiplied the tile offset. Pack its four
 // main words and one extended word into the two guest DMA source lists.
+template<bool turn=false>
 unsigned emit_object(U *r,H *mem,U &sr,U &sb) {
+    constexpr U tail=turn?13:0,lists=turn?6:0,object=turn?8:0;
     U frame=r[5];
-    if(frame>=RAM-39 || (r[1]|r[2])>65535)return 0;
+    if(frame>=RAM-(39+tail) || (r[1]|r[2])>65535)return 0;
     H *bp=mem+frame;
-    U desc=bp[38],main=bp[10],ext=bp[12];
-    if(bp[39] || desc<frame+40 || desc>=RAM-13 || bp[11] || bp[13] ||
+    U desc=bp[38 + tail],main=bp[10 + lists],ext=bp[12 + lists];
+    if(bp[39 + tail] || desc<frame+40+tail || desc>=RAM-13 || bp[11 + lists] || bp[13 + lists] ||
        !main || main+4>frame || !ext || ext>=frame)return 0;
     U src=(bp[0]|(U(bp[1])<<16))+3;
     if(src<BOOT || src>=0x400000)return 0;
     U attr=read16(src),flags=mem[desc+11],fx=mem[desc+13];
-    U addr=(r[1]|(r[2]<<16))+(bp[28]|(U(bp[29])<<16));
+    U addr=(r[1]|(r[2]<<16))+(bp[28 + tail]|(U(bp[29 + tail])<<16));
     r[1]=H(addr);
-    bp[21]=bp[19]=H(addr>>3);bp[20]=H(addr>>19);
-    bp[22]=(bp[17]&1023)|(flags<<10);
-    bp[23]=(bp[18]&1023)|((flags>>6)<<10);
-    bp[30]=(attr&0x8fff)|(flags&0x3000);
+    bp[21 + object]=bp[19 + object]=H(addr>>3);bp[20 + object]=H(addr>>19);
+    bp[22 + object]=(bp[17 + object]&1023)|(flags<<10);
+    bp[23 + object]=(bp[18 + object]&1023)|((flags>>6)<<10);
+    bp[30 + tail]=(attr&0x8fff)|(flags&0x3000);
     const bool blend=((fx>>2)&127)<=63;
-    bp[31]=blend;
-    bp[24]=(bp[30]&0x30f3)|(blend<<14)|((fx&3)<<2)|
+    bp[31 + tail]=blend;
+    bp[24 + object]=(bp[30 + tail]&0x30f3)|(blend<<14)|((fx&3)<<2)|
            ((bp[7]&15)<<8)|((((bp[7]>>8)-1u)>>1)<<15);
-    bp[25]=(bp[20]&127)|(((fx>>2)&63)<<8)|(flags&0xc000);
-    memcpy(mem+main,bp+21,4*sizeof(H));
-    mem[ext]=bp[25];bp[10]+=4;bp[12]++;
-    r[2]=bp[25];r[3]=ext+1;r[4]=0;sr=(sr&63)|UNSP_Z;sb=0;
+    bp[25 + object]=(bp[20 + object]&127)|(((fx>>2)&63)<<8)|(flags&0xc000);
+    memcpy(mem+main,bp+21+object,4*sizeof(H));
+    mem[ext]=bp[25 + object];bp[10 + lists]+=4;bp[12 + lists]++;
+    r[2]=bp[25 + object];r[3]=ext+1;r[4]=0;sr=(sr&63)|UNSP_Z;sb=0;
     return blend?215:216;
 }
 
@@ -1509,12 +1526,14 @@ unsigned setup_group(U *r,H *mem,U &sr,U &sb,const H *program) {
 
 // The descriptor for the next DMA entry is built in ordinary guest
 // RAM. This is the straight-line path before the guest palette lookup.
+template<bool turn=false>
 bool prepare_effect(U *r,H *mem,U &sr,U &sb,U tmp) {
+    constexpr U tail=turn?13:0;
     const U frame=r[5];
-    if(frame>=RAM-39 || !tmp || tmp+3>=frame)return false;
+    if(frame>=RAM-(39+tail) || !tmp || tmp+3>=frame)return false;
     const H *bp=mem+frame;
-    U desc=bp[38],src=bp[0]|(U(bp[1])<<16);
-    if(bp[39] || desc<frame+40 || desc>=RAM-14 || src<BOOT || src>=0x3ffffd)return false;
+    U desc=bp[38 + tail],src=bp[0]|(U(bp[1])<<16);
+    if(bp[39 + tail] || desc<frame+40+tail || desc>=RAM-14 || src<BOOT || src>=0x3ffffd)return false;
     U flags=mem[desc+13],fx=mem[desc+14],attr=read16(src+3);
     mem[tmp]=((flags>>10)&2)|((flags>>8)&4)|((attr&3)<<11)|
              ((fx&3)<<3)|((fx&0xfc)<<3);

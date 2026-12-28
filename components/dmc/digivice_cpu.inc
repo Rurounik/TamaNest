@@ -450,6 +450,24 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
             unsigned slots=emit_object(r,mem,sr,s.m_sb);
             if(slots) {budget-=slots;at=ip+231;ip+=232;cost=6;break;}
         }
+        if(ip==draw.turn_emit && budget>=216) {
+            U slots=emit_object<true>(r,mem,sr,s.m_sb);
+            if(slots) {budget-=slots;at=ip+231;ip+=232;cost=6;break;}
+        }
+        if(ip==draw.turn_tile && budget>=38 && ark_tile<true>(r,mem,sr,ip)) {
+            budget-=38;at=ip+21;ip+=22;cost=2;break;
+        }
+        if(ip==draw.turn_begin && budget>=32) {
+            U used=turn_begin(r,mem,sr,ip,at,cost);
+            if(used){budget-=used;break;}
+        }
+        if(ip==draw.turn_xy && budget>=24 && turn_xy(r,mem,sr)) {
+            budget-=24;at=ip+26;ip+=27;cost=6;break;
+        }
+        if(ip==draw.lookup && budget>=123 && !audio_sp) {
+            U used=lookup_rows(r,mem,sr,s.m_sb,budget);
+            if(used){budget-=used;at=ip+121;cost=5;break;}
+        }
         if(word==0x980a && ip==draw.copy && budget>=24) {
             unsigned slots=palette_run(r,mem,sr,budget);
             if(slots) {budget-=slots;at=ip+25;cost=4;break;}
@@ -540,7 +558,7 @@ unsigned local_run(unsigned budget) {
                     // Leave the PC on the first unexecuted instruction.
                     // A fresh worker turn has room for the verified span
                     // and services pending interrupts before retrying.
-                    if(realtime && budget<256) {unspent=budget;goto done;}
+                    if(realtime && (budget<256 || (pace.verified && ip==math_loop && budget<1280))) {unspent=budget;goto done;}
                     U used=native_bp(ip,sr,word,budget);
                     if(used) {
                         budget-=used;sr=r[6];ip=cpu.pc();at=pc;
@@ -1090,6 +1108,22 @@ unsigned local_run(unsigned budget) {
                 y=load(addr);cost=6;
             } else if(mode==3 && b<6 && (n&3)!=3) {
                 if(op==0x98e4 && ip==hw.poll) break;
+                if(!trace && op==0x98f2 && budget>=4 && ip-BOOT<PINNED/2-4 &&
+                   code[ip-BOOT+1]==0xd8d1 && code[ip-BOOT+2]==0x2641 &&
+                   code[ip-BOOT+3]==0x4e44 && r[1] && r[1]<RAM && r[2]<65535 &&
+                   r[3] && r[3]<=65535) {
+                    U count=std::min<U>({r[3],budget/4,RAM-r[1],65535-r[2]});
+                    U src=r[2]|((sr&0xfc00)<<6);
+                    count=std::min(count,BLOCK/2-(src&(BLOCK/2-1)));
+                    if(const H *in=rom_run(src,count)) {
+                        memcpy(mem+r[1],in,count*sizeof(H));
+                        r[4]=in[count-1];r[1]+=count;r[2]+=count;r[3]-=count;
+                        sr=nzsc(sr,r[3]+1,65534,r[3]+65536);
+                        budget-=4*count;at=ip+3;cost=r[3]?4:2;
+                        if(!r[3])ip+=4;
+                        continue;
+                    }
+                }
                 // Four-instruction forward copy in the object builder.
                 // Charge every guest branch; preserve overlapping copies.
                 if(!trace && op==0x98d1 && budget>=4 && ip-BOOT<PINNED/2-4 &&
@@ -1160,9 +1194,15 @@ unsigned local_run(unsigned budget) {
         } else if((op&0xffc0)==0xf040) {
             U sp=r[0];
             if(sp>=RAM || sp<2) break;
-            if(!trace && realtime && budget<1600 && memo) {
+            if(!trace && realtime) {
+                // Re-enter on the CALL itself, before changing its arguments.
+                if(burst && !--burst) {unspent=budget;++pace.limited;goto done;}
+                if(ip==0x5090e || ip==0x5091c)frame_call(ip,r);
+            }
+            if(!trace && realtime && budget<2900 && memo) {
                 U dest=(k<<16)|code[ip-BOOT+1];
-                if(candidates[dest&255]==(dest>>8) && dest>=BOOT) {unspent=budget;goto done;}
+                if(candidates[dest&255]==(dest>>8) && dest>=BOOT &&
+                   (budget<1600 || (pace.verified && dest==0x5e747))) {unspent=budget;goto done;}
             }
             next++;
             store(sp,H(next));store(sp-1,(sr&0xffc0)|(next>>16));
@@ -1189,6 +1229,24 @@ unsigned local_run(unsigned budget) {
         } else if((op&0xffc0)==0xfe80) {
             next=(k<<16)|code[ip-BOOT+1];cost=5;
         } else if((op&0xffc0)==0xfe00) {
+            if(!trace && ip==draw.turn_init && budget>=21 && r[5]>0x1011 && r[5]<RAM-19) {
+                H *p=mem+r[5];
+                U i=mem[0x1011];
+                p[16]=H(0x1014+H(i<<2));p[17]=U(0x1014+H(i<<2))>>16;
+                r[4]=p[18]=H(0x1214+i);r[3]=p[19]=(0x1214+i)>>16;
+                r[1]=0x1214;r[2]=0;s.m_sb=((s.m_sb<<2)|(i>>14))&15;
+                sr=nzsc(sr&63,0,0,r[3]);
+                at=ip+24;ip+=25;cost=6;budget-=21;continue;
+            }
+            if(!trace && ip==draw.turn_end && budget>=14 && r[5]>0x1011 && r[5]<RAM-1) {
+                ++mem[0x1011];sr&=0x3ff;
+                advance_cell(r,mem+r[5],sr);
+                at=ip+15;ip=0x286d3;cost=5;budget-=14;continue;
+            }
+            if(!trace && ip==draw.turn_effect && budget>=136 &&
+               prepare_effect<true>(r,mem,sr,s.m_sb,code[ip-BOOT+2])) {
+                budget-=136;at=ip+159;ip+=160;cost=6;continue;
+            }
             if(!trace && draw.cells && ip==draw.cells+0x20f && budget>=14 &&
                r[5]<RAM-1 && code[ip-BOOT+2]<r[5]) {
                 ++mem[code[ip-BOOT+2]];

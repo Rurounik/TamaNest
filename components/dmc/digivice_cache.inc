@@ -125,8 +125,9 @@ unsigned reuse(U target,U status,unsigned left) {
     // The recording specialization never calls reuse recursively and
     // stops before any external access. Even an uncacheable prefix has
     // already executed, so its instruction count is returned either way.
-    U used=left-local_run<true>(left);
-    if(!m.overflow && used>=(inner?90u:180u) && used<left) {
+    const U limit=realtime?std::min(left,4096u):left;
+    U used=limit-local_run<true>(limit);
+    if(!m.overflow && used>=(inner?90u:180u) && used<limit) {
         e.exit=cpu.pc();e.out.set(r,r[6],s.m_sb);
         e.cost=s.m_icount;e.last=pc;
         for(unsigned j=0;j<e.writes;j++)e.outputs[j].value=ram[e.outputs[j].index];

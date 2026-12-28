@@ -5,7 +5,7 @@ struct Dac {
     U us=0,head=0,tail=0;
     bool request=false;
     int last=0;
-    H samples[640];
+    H samples[640]{};
     void reset() {
         us=head=tail=0;last=0;request=false;
     }

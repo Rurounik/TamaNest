@@ -21,6 +21,13 @@ const char *dv_title(DvModel model, uint32_t edition);
 uint32_t dv_edition(FILE *rom, DvModel model);
 uint16_t dv_pins(DvModel model, unsigned input);
 Digivice *dv_open(const char *file, uint32_t fingerprint, const char **why);
+// Optional unshared DMA-capable scratch, aligned for 32-bit data and retained by
+// the caller until dv_close. An absent or small buffer uses normal allocation.
+Digivice *dv_open_fast(const char *file,uint32_t fingerprint,const char **why,void *scratch,size_t bytes);
+bool dv_fast_memory(const Digivice *d);
+typedef struct { unsigned periods,overruns,repaid_ticks,turns,limited; } DvTiming;
+DvTiming dv_timing(const Digivice *d);
+void dv_resync(Digivice *d);
 void dv_close(Digivice *d);
 bool dv_save(Digivice *d, const char *path);
 bool dv_load(Digivice *d, const char *path);

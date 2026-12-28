@@ -13,9 +13,14 @@ B *chunks[groups]={};
 U capacity=0,hand=0,recent=0,reads=0;
 B *staging=nullptr;
 U staging_bytes=PAGE;
-#ifdef ESP_PLATFORM
 void try_staging() {
     if(staging)return;
+    if(fast) {
+        staging=fast->card+((-uintptr_t(fast->card))&63u);
+        staging_bytes=4096;
+        return;
+    }
+#ifdef ESP_PLATFORM
     // A full 8 KiB bounce buffer used to require 96 KiB free. A smaller
     // DMA window still batches sectors. Reserve the task stacks, UI band
     // and a contiguous allocation for the radio before accepting it.
@@ -29,8 +34,8 @@ void try_staging() {
         }
         free(p);
     }
-}
 #endif
+}
 U io_ms=0,io_frac=0,io_peak=0;
 bool read_file(B *dst,U bytes) {
     // The BSP uses FAT on SDMMC. Give the host driver an aligned internal

@@ -534,3 +534,75 @@ U ark_root_step(U *r,H *mem,U &sr,U &sb,unsigned left) const {
     sr=nz(sr&0xfc00,r[4]);
     return slots+26;
 }
+
+// Rotated cells reuse the ordinary descriptor and sprite limits. Preserve
+// the post-decrement on either exit, even if there is nothing to draw.
+unsigned turn_begin(U *r,H *mem,U &sr,U &ip,U &at,int &cost) {
+    U base=r[5];
+    if(base<=0x1011 || base>=RAM-22)return 0;
+    H *p=mem+base;
+    H n=H(p[4]-1);
+    if(n&0x8000) {
+        r[4]=p[4]=n;sr=nzsc(sr,n,65535,n+65536u);
+        at=ip+6;ip=0x2891d;cost=5;return 7;
+    }
+    if(mem[0x1011]>127) {
+        U i=mem[0x1011];
+        r[4]=i;p[4]=n;p[20]=0;sr=nzsc(sr&63,i,65408,i+65409);
+        at=ip+17;ip=0x2891d;cost=5;return 14;
+    }
+    U src=pair(p);
+    if(src<BOOT || H(src)>=65534)return 0;
+    const H *xy=rom_run(src+1,2);
+    if(!xy)return 0;
+    p[4]=n;p[20]=0;
+    p[21]=H(U(xy[0])*p[5]);
+    r[3]=H(U(xy[1])*p[6]);r[4]=p[22]=H(0u-r[3]);
+    U bank=src>>16;
+    sr=nz(nzsc(bank<<10,bank,0,bank),r[4]);
+    at=ip+37;ip+=38;cost=6;
+    return 32;
+}
+static bool turn_xy(U *r,H *mem,U &sr) {
+    U base=r[5];
+    if(base<=0x1010 || base>=RAM-52)return false;
+    H *p=mem+base;
+    U desc=pair(p+51);
+    if(desc<base+53 || desc>=RAM-10)return false;
+    p[25]=H(mem[desc+9]+p[23]+mem[0x100f]);
+    H y=H(p[24]-mem[desc+10]+mem[0x1010]);
+    r[3]=0x1010;r[4]=p[26]=H(y+240);
+    sr=nzsc(sr&63,y,240,y+240);
+    return true;
+}
+
+// Walk inactive or non-matching entries. The comparison on a match and
+// the final return stay in the guest. Scratch words of the last multiply
+// remain visible to the guest after a batch.
+static unsigned lookup_rows(U *r,H *mem,U &sr,U &sb,U left) {
+    const U base=r[5],sp=r[0];
+    if(base<8 || base>=RAM-19 || sp+1!=base)return 0;
+    H *p=mem+base;
+    U desc=pair(p+17);
+    if(!desc || desc>=RAM-17 || (desc<base+20 && desc+17>=base-7))return 0;
+    U count=mem[desc+14],table=pair(mem+desc+16);
+    if((count&0x8000) || !table || table>=RAM || p[3])return 0;
+    U i=p[2],used=0,offset=0,ret=0;
+    while(i<count && left-used>=123) {
+        const U row=table+148*i;
+        if(row+7>=RAM || (row<base+20 && row+7>=base-7))break;
+        bool live=mem[row+2]&1;
+        if(live && mem[row+7]==p[19])break;
+        p[4]=0;p[5]=count;p[6]=i;p[7]=0;p[8]=table;p[9]=0;
+        if(live) {p[10]=table;p[11]=0;}
+        offset=live?7:2;ret=live?0x0303:0x02e5;
+        r[1]=row+offset;used+=live?123:78;
+        ++i;
+    }
+    if(!used)return 0;
+    mem[sp]=0;mem[sp-1]=i-1;mem[sp-2]=0;mem[sp-3]=148;
+    mem[sp-4]=ret;mem[sp-5]=UNSP_Z|1;mem[sp-6]=base;
+    r[2]=r[4]=0;r[3]=p[2]=i;sb=count>>12;
+    sr=nzsc(0,0,0,0);
+    return used;
+}

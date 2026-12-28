@@ -1,26 +1,27 @@
-# Rurounik R71 · Test firmware for AMOLED 2.16″ and LCD 1.54″
+# Rurounik R72 · Test firmware for AMOLED 2.16″ and LCD 1.54″
 
 Based on WavieGotchi's TamaNest 1.18.0 and the [R69 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69).
-R71 optimizes Digivice Color Evolution, especially D-Ark Red and Blue. It keeps
-the original cartridge timing, input, sound levels and saves. It includes the
+R72 adds a verified rotated-sprite path, internal memory for drawing and audio,
+and bounded frame pacing for D-Ark Red and Blue. It keeps the original inputs,
+sample rate, volume and save format. It includes the
 devices and automatic ROM organization restored in R70. ON / Meets keeps
 the R69 T18 core, frame handoff, M!X audio timing, item saves, DLC handling, Bluetooth
 and ESP-NOW. The link can buffer up to 8 KiB while waiting for the peer to join.
 
-The [R71 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
+The [R72 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
 builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
 or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
 because the generated configuration now limits routine logs to warnings and errors.
 The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
 
-## Guia rápido da R71
+## Guia rápido da R72
 
-O [relatório do Digivice](docs/R71_DIGIVICE.md) explica os testes de desempenho
-e como medir o D-Ark no aparelho. O incremental da R71 parte da R70 completa.
+O [relatório do Digivice](docs/R72_DIGIVICE.md) explica os testes de desempenho
+e como medir o D-Ark no aparelho. O incremental da R72 parte da R71 completa.
 
-Extraia o incremental sobre a pasta do projeto R70, com o projeto fechado. Use o CMD
+Extraia o incremental sobre a pasta do projeto R71, com o projeto fechado. Use o CMD
 da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
-aplicativo em uma placa já configurada com a R70, use `FAST_UPDATE.cmd` no AMOLED
+aplicativo em uma placa já configurada com a R71, use `FAST_UPDATE.cmd` no AMOLED
 ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
 `0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
 antes do primeiro teste, em especial de `saves/` e do Bank.
@@ -68,7 +69,7 @@ continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhe
 conexão e gerenciamento do Bank, veja o [guia dos aparelhos](docs/R70_DEVICES.md).
 Use apenas ROMs dos seus próprios aparelhos.
 
-Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R71 está
+Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R72 está
 em teste nesta branch.
 
 ---
