@@ -171,6 +171,10 @@ esp_err_t bsp_display_brightness_set(int pct)
     s_brightness = pct;
     /* a gentle curve: TamaNest's low settings (10-40 %) stay readable on this LCD */
     uint32_t duty = pct ? (uint32_t)(40 + pct * 983 / 100) : 0;
+    /* (Rurounik R04, owner's request 2026-12-11) dimmer low settings: 10-30 % a third, 40-60 % half; 70-100 % unchanged */
+    /* (2026-12-18: 5% steps - by range, so 5..30 % a third and 35..60 % half; stays in order) */
+    if (pct <= 30) duty = (duty + 1u) / 3u;
+    else if (pct <= 60) duty = (duty + 1u) / 2u;
     ledc_set_duty(BL_MODE, BL_CH, duty);
     return ledc_update_duty(BL_MODE, BL_CH);
 }
@@ -217,6 +221,34 @@ static inline uint16_t avg4(uint16_t a, uint16_t b, uint16_t c, uint16_t d)
     return __builtin_bswap16((uint16_t)((r << 11) | (g << 5) | bl));
 }
 
+/* One SPI user at a time (2026-12-14): the 1.54 froze after waking from menu sleep - TamaNest's wake commands (a polling
+ * transaction from the ui task) were on the bus while LVGL's flush queued a picture strip: "Cannot acquire bus when a
+ * polling transaction is in progress", the strip was dropped, its "sent" callback never came and LVGL waited forever.
+ * Every command and picture strip to the real panel now goes through s_io_mtx; a strip that still cannot be queued
+ * is tried again, and if it never goes out LVGL is told it is done anyway (a missing strip, not a frozen screen). */
+static SemaphoreHandle_t s_io_mtx;
+static esp_err_t io_lock(void) { if (s_io_mtx) xSemaphoreTake(s_io_mtx, portMAX_DELAY); return ESP_OK; }
+static void io_unlock(void) { if (s_io_mtx) xSemaphoreGive(s_io_mtx); }
+static esp_err_t real_draw(int x0, int y0, int x1, int y1, const void *px)
+{
+    esp_err_t r = ESP_FAIL;
+    for (int tries = 0; tries < 20 && r != ESP_OK; tries++) {
+        if (tries) vTaskDelay(1);
+        io_lock();
+        r = esp_lcd_panel_draw_bitmap(s_real, x0, y0, x1, y1, px);
+        io_unlock();
+    }
+    return r;
+}
+static void strip_lost(void)                    /* a strip that never went out: keep the count right, free its buffer */
+{
+    xSemaphoreGive(s_free);
+    if (__atomic_sub_fetch(&s_pending, 1, __ATOMIC_SEQ_CST) == 0 && s_notify) {
+        s_notify = false;
+        esp_lcd_panel_io_event_data_t ed; memset(&ed, 0, sizeof ed);
+        if (s_user_cb) s_user_cb(&s_vio, &ed, s_user_ctx);
+    }
+}
 static esp_err_t vp_draw(esp_lcd_panel_t *p, int x0, int y0, int x1, int y1, const void *data)
 {
     (void)p;
@@ -242,12 +274,121 @@ static esp_err_t vp_draw(esp_lcd_panel_t *p, int x0, int y0, int x1, int y1, con
         }
         __atomic_add_fetch(&s_pending, 1, __ATOMIC_SEQ_CST);
         if (dy + n >= dy1) s_notify = true;           /* the last strip: tell LVGL when it is out */
-        if (esp_lcd_panel_draw_bitmap(s_real, dx0, dy, dx1, dy + n, o) != ESP_OK) {
-            __atomic_sub_fetch(&s_pending, 1, __ATOMIC_SEQ_CST); xSemaphoreGive(s_free);
-        }
+        if (real_draw(dx0, dy, dx1, dy + n, o) != ESP_OK) strip_lost();
     }
     xSemaphoreGive(s_draw_mtx);
     return ESP_OK;
+}
+/* Frame14/Sprite16: a synchronous gameplay transaction. The existing
+ * shadow is the staging buffer, not a new framebuffer. Drain the original
+ * DMA queue before borrowing it; leave normal LVGL callbacks unchanged. */
+static void r02_dma_drain(void)
+{
+    xSemaphoreTake(s_free, portMAX_DELAY);
+    xSemaphoreTake(s_free, portMAX_DELAY);
+    while (__atomic_load_n(&s_pending, __ATOMIC_SEQ_CST) != 0) vTaskDelay(1);
+    xSemaphoreGive(s_free);
+    xSemaphoreGive(s_free);
+}
+void bsp_r02_frame_begin(void)
+{
+    xSemaphoreTake(s_draw_mtx, portMAX_DELAY);
+    r02_dma_drain();
+}
+void bsp_r02_frame_stage(int x0,int y0,int x1,int y1,const uint16_t *src)
+{
+    const int w = x1-x0;
+    for (int y=y0;y<y1;y++) memcpy(s_shadow+y*VW+x0,src+(y-y0)*w,(size_t)w*2);
+}
+bool bsp_r02_frame_end(int x0,int y0,int x1,int y1,bool native_pixels)
+{
+    const int dx0=x0/2, dx1=(x1+1)/2, dy0=y0/2, dy1=(y1+1)/2, dw=dx1-dx0;
+    if (dw <= 0 || dy1 <= dy0) { xSemaphoreGive(s_draw_mtx); return true; }
+    const int strip_rows = ((PW*STRIP_ROWS)/dw)&~1;
+    native_pixels = native_pixels && !((x0|x1|y0|y1)&1);
+    bool ok=true; int k=0;
+    for (int dy=dy0;dy<dy1;dy+=strip_rows) {
+        const int n=dy1-dy<strip_rows?dy1-dy:strip_rows;
+        xSemaphoreTake(s_free,portMAX_DELAY);
+        uint16_t *o=s_buf[k]; k^=1;
+        for (int r=0;r<n;r++) {
+            const uint16_t *a=s_shadow+(dy+r)*2*VW+dx0*2,*b=a+VW;
+            uint16_t *q=o+r*dw;
+            if (native_pixels) { for (int i=0;i<dw;i++) q[i]=a[i*2]; }
+            else for (int i=0;i<dw;i++,a+=2,b+=2) {
+                const uint16_t v=a[0]; q[i]=(v==a[1]&&v==b[0]&&v==b[1])?v:avg4(v,a[1],b[0],b[1]);
+            }
+        }
+        __atomic_add_fetch(&s_pending,1,__ATOMIC_SEQ_CST);
+        if (real_draw(dx0,dy,dx1,dy+n,o)!=ESP_OK) {
+            __atomic_sub_fetch(&s_pending,1,__ATOMIC_SEQ_CST); xSemaphoreGive(s_free); ok=false; break;
+        }
+    }
+    r02_dma_drain();
+    xSemaphoreGive(s_draw_mtx);
+    return ok;
+}
+static void lcd_native_strip(const void *ctx, uint16_t *out, int x0, int y, int width, int n)
+{
+    const uint16_t *frame = ctx;
+    for (int j = 0; j < n; j++) {
+        const uint16_t *src = frame + (y + j) * PW + x0;
+        uint16_t *dst = out + j * width;
+        for (int x = 0; x < width; x++) dst[x] = __builtin_bswap16(src[x]);
+    }
+}
+bool bsp_lcd_present_native(const uint16_t *frame, const bsp_lcd_rect_t *areas, unsigned count)
+{
+    if (count && !frame) return false;
+    return bsp_lcd_present_strips(areas, count, lcd_native_strip, frame);
+}
+
+/* Both native sources use the existing queue, exclusion and two DMA strips.
+ * Render the next strip while the panel consumes the previous one. */
+bool bsp_lcd_present_strips(const bsp_lcd_rect_t *areas, unsigned count, bsp_lcd_strip_fn fill, const void *ctx)
+{
+    if (!count) return true;
+    if (!fill || !areas) return false;
+    for (unsigned i = 0; i < count; i++) {
+        const bsp_lcd_rect_t a = areas[i];
+        if (a.x0 >= a.x1 || a.x1 > PW || a.y0 >= a.y1 || a.y1 > PW ||
+            ((a.x1 - a.x0) & 1)) return false;
+    }
+
+    bsp_r02_frame_begin();
+    int k = 0;
+    bool ok = true;
+    for (unsigned i = 0; i < count && ok; i++) {
+        const bsp_lcd_rect_t a = areas[i];
+        const int width = a.x1 - a.x0, rows = (PW * STRIP_ROWS) / width;
+        for (int y = a.y0; y < a.y1; y += rows) {
+            const int n = a.y1 - y < rows ? a.y1 - y : rows;
+            xSemaphoreTake(s_free, portMAX_DELAY);
+            uint16_t *out = s_buf[k];
+            k ^= 1;
+            fill(ctx, out, a.x0, y, width, n);
+            __atomic_add_fetch(&s_pending, 1, __ATOMIC_SEQ_CST);
+            if (real_draw(a.x0, y, a.x1, y + n, out) != ESP_OK) {
+                strip_lost();
+                ok = false;
+                break;
+            }
+            /* While SPI reads the strip, mirror its pixels for rotation and
+             * later partial LVGL draws. Never read the mirror back to scale. */
+            typedef uint32_t PixelPair __attribute__((__may_alias__));
+            for (int j = 0; j < n; j++) {
+                const uint16_t *src = out + j * width;
+                PixelPair *dst = (PixelPair *)(void *)s_shadow + (y + j) * VW + a.x0;
+                for (int x = 0; x < width; x++) {
+                    uint32_t pair = (uint32_t)src[x] * 0x10001u;
+                    dst[x] = dst[x + PW] = pair;
+                }
+            }
+        }
+    }
+    r02_dma_drain();
+    xSemaphoreGive(s_draw_mtx);
+    return ok;
 }
 static esp_err_t vp_reset(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }
 static esp_err_t vp_init(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }
@@ -256,8 +397,8 @@ static esp_err_t vp_mirror(esp_lcd_panel_t *p, bool x, bool y) { (void)p; (void)
 static esp_err_t vp_swap(esp_lcd_panel_t *p, bool s) { (void)p; (void)s; return ESP_OK; }
 static esp_err_t vp_gap(esp_lcd_panel_t *p, int x, int y) { (void)p; (void)x; (void)y; return ESP_OK; }
 static esp_err_t vp_invert(esp_lcd_panel_t *p, bool i) { (void)p; (void)i; return ESP_OK; }
-static esp_err_t vp_onoff(esp_lcd_panel_t *p, bool on) { (void)p; return esp_lcd_panel_disp_on_off(s_real, on); }
-static esp_err_t vp_sleep(esp_lcd_panel_t *p, bool s) { (void)p; return esp_lcd_panel_disp_sleep(s_real, s); }
+static esp_err_t vp_onoff(esp_lcd_panel_t *p, bool on) { (void)p; io_lock(); esp_err_t r = esp_lcd_panel_disp_on_off(s_real, on); io_unlock(); return r; }
+static esp_err_t vp_sleep(esp_lcd_panel_t *p, bool s) { (void)p; io_lock(); esp_err_t r = esp_lcd_panel_disp_sleep(s_real, s); io_unlock(); return r; }
 
 /* the panel IO TamaNest and LVGL see: commands are passed on (TamaNest writes them in the AMOLED's QSPI form,
  * 0x02 << 24 | cmd << 8), the "colour sent" callback is called by real_done */
@@ -266,7 +407,10 @@ static esp_err_t vio_tx_param(esp_lcd_panel_io_t *io, int cmd, const void *param
     (void)io;
     if (((uint32_t)cmd >> 24) == 0x02u) cmd = (int)(((uint32_t)cmd >> 8) & 0xFFu);
     if (cmd == 0x36) return ESP_OK;                    /* (orientation: bsp_display_rotation_set) */
-    return esp_lcd_panel_io_tx_param(s_real_io, cmd, param, n);
+    io_lock();
+    esp_err_t r = esp_lcd_panel_io_tx_param(s_real_io, cmd, param, n);
+    io_unlock();
+    return r;
 }
 static esp_err_t vio_rx_param(esp_lcd_panel_io_t *io, int cmd, void *param, size_t n) { (void)io; (void)cmd; memset(param, 0, n); return ESP_OK; }
 static esp_err_t vio_tx_color(esp_lcd_panel_io_t *io, int cmd, const void *c, size_t n) { (void)io; (void)cmd; (void)c; (void)n; return ESP_ERR_NOT_SUPPORTED; }
@@ -301,6 +445,7 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     s_buf[1] = heap_caps_malloc(PW * STRIP_ROWS * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_free = xSemaphoreCreateCounting(2, 2);
     s_draw_mtx = xSemaphoreCreateMutex();
+    s_io_mtx = xSemaphoreCreateMutex();
     if (!s_shadow || !s_buf[0] || !s_buf[1] || !s_free || !s_draw_mtx) return ESP_ERR_NO_MEM;
 
     const spi_bus_config_t bus = {
@@ -362,9 +507,11 @@ esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation)
     default: break;                                              /* normal */
     }
     xSemaphoreTake(s_draw_mtx, portMAX_DELAY);
+    io_lock();
     esp_lcd_panel_swap_xy(s_real, swap);
     esp_lcd_panel_mirror(s_real, mx, my);
     esp_lcd_panel_set_gap(s_real, (my && swap) ? 80 : 0, (my && !swap) ? 80 : 0);
+    io_unlock();
     s_rot = (int)rotation;
     xSemaphoreGive(s_draw_mtx);
     /* redraw everything the right way round from the full-size copy */

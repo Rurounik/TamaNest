@@ -187,6 +187,10 @@ static void t18_micro(void)
  * instruction address */
 void t18_jit_probe(void)
 {
+#ifndef MALLOC_CAP_EXEC   /* (2026-12-16: memory protection is on again - no executable heap; the probe is from 2026-11-29) */
+    ESP_LOGI(TAG, "JITPROBE: skipped (memory protection on)");
+}
+#else
     static const uint8_t code[] = {
         0x36, 0x41, 0x00, 0x2c, 0xa2, 0x1d, 0xf0, 0x00,                          /* f42: entry a1,32; movi.n a2,42; retw.n */
         0x36, 0x41, 0x00, 0x0c, 0x03, 0x1b, 0x33, 0x27, 0x93, 0xfa, 0x2d, 0x03, 0x1d, 0xf0 };   /* loop(n): count to n */
@@ -210,6 +214,7 @@ void t18_jit_probe(void)
     ESP_LOGI(TAG, "JITPROBE: f42() = %d, loop(1000000) = %d in %lu cycles (%.2f per pass)", r, n, (unsigned long)dc, dc / 1e6);
     heap_caps_free(i);
 }
+#endif
 
 void t18_bench_run(const uint8_t *const blk[128], const char *name)
 {

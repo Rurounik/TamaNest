@@ -8,6 +8,9 @@ used instead of the downloaded one (`override_path` in main/idf_component.yml) b
 - LVGL draw band 16 rows instead of 50 (each menu screen flush needs a 15 KB internal DMA block, not 48 KB).
 - `bsp_sdcard_init_raw()` added: starts the SD card without its file system (USB DRIVE can then show a card TamaNest
   cannot read, e.g. exFAT, so it can be reformatted on a computer).
+- Panel transfers take turns (2026-12-20): the panel IO's `tx_param` / `tx_color` / `rx_param` are wrapped with one
+  mutex (`io_serialise`). The screen library's picture strips and TamaNest's own panel commands (wake, sleep,
+  brightness) from another task could overlap after a menu wake, and both then waited for the SPI bus for good.
 
 # Board support (Waveshare ESP32-S3-Touch-LCD-1.54)
 

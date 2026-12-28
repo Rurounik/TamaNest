@@ -3,6 +3,7 @@
  * TLS buffers go to PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC), and Wi-Fi is
  * only on while it is needed. */
 #include "wifi_update.h"
+#include "mix_now.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,30 +60,52 @@ static esp_err_t base_init(void)                     /* network stack + event lo
 {
     if (s_base) return ESP_OK;
     esp_err_t e = esp_netif_init();
-    if (e != ESP_OK) return e;
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return e;
     e = esp_event_loop_create_default();
     if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) return e;   /* already there is fine */
     s_ev = xEventGroupCreate();
+    if (!s_ev) return ESP_ERR_NO_MEM;
     s_base = true;
     return ESP_OK;
 }
 
+bool g_wifi_lean;
 esp_err_t wifi_on(void)
 {
     if (s_on) return ESP_OK;
+    if (mix_now_busy()) return ESP_ERR_INVALID_STATE;
     esp_err_t be = base_init();
     if (be != ESP_OK) return be;
+    ESP_LOGI(TAG,"[R03] Wi-Fi start: internal %u largest %u DMA %u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL));
     s_netif = esp_netif_create_default_wifi_sta();
+    if (!s_netif) return ESP_ERR_NO_MEM;
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = false;                          /* we keep the network ourselves; no extra NVS writes */
+    /* (2026-12-20) the infrared link inside a game: internal RAM is short there. (2026-12-27) also in the menus when
+     * internal RAM is short: with 16 buffers Wi-Fi could not start, borrowed the emulator's memory, and the locks its
+     * first start makes for good landed in that memory, which then did not come back in one piece (restart). The
+     * 100 KB/s once seen with 6 buffers turned out to be the router's distance. */
+    const bool lean = g_wifi_lean || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 70000;
+    if (lean) cfg.static_tx_buf_num = 6;
+    if (lean && !g_wifi_lean) ESP_LOGI(TAG, "Wi-Fi with 6 send buffers (internal RAM short)");
     esp_err_t e = esp_wifi_init(&cfg);
-    if (e != ESP_OK) { esp_netif_destroy_default_wifi(s_netif); s_netif = NULL; return e; }
-    esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, &s_h_wifi);
-    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, &s_h_ip);
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);
-    esp_wifi_set_mode(WIFI_MODE_STA);
-    e = esp_wifi_start();
-    if (e != ESP_OK) { s_on = true; wifi_off(); return e; }
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG,"[R03] esp_wifi_init: %s",esp_err_to_name(e));
+        esp_netif_destroy_default_wifi(s_netif); s_netif=NULL; return e;
+    }
+    s_on=true; /* cleanup now owns the initialized driver */
+    e=esp_event_handler_instance_register(WIFI_EVENT,ESP_EVENT_ANY_ID,on_event,NULL,&s_h_wifi);
+    if (e==ESP_OK) e=esp_event_handler_instance_register(IP_EVENT,IP_EVENT_STA_GOT_IP,on_event,NULL,&s_h_ip);
+    if (e==ESP_OK) e=esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (e==ESP_OK) e=esp_wifi_set_mode(WIFI_MODE_STA);
+    if (e==ESP_OK) e=esp_wifi_start();
+    if (e!=ESP_OK) {
+        ESP_LOGE(TAG,"[R03] Wi-Fi setup/start: %s",esp_err_to_name(e));
+        wifi_off(); return e;
+    }
     esp_wifi_set_ps(WIFI_PS_NONE);                   /* full speed while downloading (it is only on briefly) */
     s_on = true;
     ESP_LOGI(TAG, "Wi-Fi on");
@@ -106,13 +129,14 @@ int wifi_scan(wifi_ap_t *out, int max)
 {
     if (!s_on && wifi_on() != ESP_OK) return -1;
     wifi_scan_config_t sc = { .show_hidden = false };
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return -1;   /* blocking, ~2-3 s */
-    uint16_t n = 0;
-    esp_wifi_scan_get_ap_num(&n);
+    esp_err_t e=esp_wifi_scan_start(&sc,true);
+    if (e!=ESP_OK) { ESP_LOGW(TAG,"[R03] Wi-Fi scan: %s",esp_err_to_name(e)); return -1; }
+    uint16_t n=0;
+    if (esp_wifi_scan_get_ap_num(&n)!=ESP_OK) { esp_wifi_clear_ap_list(); return -1; }
     if (n == 0) return 0;
     wifi_ap_record_t *rec = calloc(n, sizeof *rec);
     if (!rec) { esp_wifi_clear_ap_list(); return -1; }
-    esp_wifi_scan_get_ap_records(&n, rec);            /* sorted by signal strength */
+    if (esp_wifi_scan_get_ap_records(&n,rec)!=ESP_OK) { free(rec); esp_wifi_clear_ap_list(); return -1; }
     int k = 0;
     for (int i = 0; i < n && k < max; i++) {
         if (!rec[i].ssid[0]) continue;
@@ -134,17 +158,27 @@ esp_err_t wifi_connect(const char *ssid, const char *pass, int timeout_ms, const
     if (why) *why = unknown;
     if (!s_on) { esp_err_t e = wifi_on(); if (e != ESP_OK) { if (why) *why = "WI-FI WOULD NOT START"; return e; } }
     wifi_config_t wc = { 0 };
-    snprintf((char *)wc.sta.ssid, sizeof wc.sta.ssid, "%s", ssid);
-    snprintf((char *)wc.sta.password, sizeof wc.sta.password, "%s", pass ? pass : "");
+    /* IDF permits exactly 32 SSID bytes and 64 hex PSK bytes.
+     * snprintf would truncate both at their maximum supported length. */
+    const size_t sl=ssid?strlen(ssid):0, pl=pass?strlen(pass):0;
+    if (!sl || sl>sizeof wc.sta.ssid || pl>sizeof wc.sta.password) {
+        if (why) *why="INVALID NETWORK NAME";
+        return ESP_ERR_INVALID_ARG;
+    }
+    memcpy(wc.sta.ssid,ssid,sl);
+    if (pl) memcpy(wc.sta.password,pass,pl);
     wc.sta.threshold.authmode = (pass && pass[0]) ? WIFI_AUTH_WEP : WIFI_AUTH_OPEN;
     wc.sta.pmf_cfg.capable = true;
     wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    esp_err_t e=esp_wifi_set_config(WIFI_IF_STA,&wc);
+    memset(&wc,0,sizeof wc);
+    if (e!=ESP_OK) { ESP_LOGE(TAG,"[R03] Wi-Fi config: %s",esp_err_to_name(e)); if (why) *why="WI-FI CONFIG FAILED"; return e; }
     for (int attempt = 0; attempt < 3; attempt++) {   /* the first try sometimes fails with a busy router */
         xEventGroupClearBits(s_ev, BIT_UP | BIT_FAIL);
         s_reason = 0;
-        esp_wifi_connect();
+        e=esp_wifi_connect();
+        if (e!=ESP_OK) { ESP_LOGE(TAG,"[R03] esp_wifi_connect: %s",esp_err_to_name(e)); if (why) *why="WI-FI CONNECT FAILED"; return e; }
         EventBits_t b = xEventGroupWaitBits(s_ev, BIT_UP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
         if (b & BIT_UP) {                             /* no network names in the log */
             wifi_ap_record_t ap;
@@ -356,6 +390,12 @@ static dns_server_handle_t s_dns;
 static esp_netif_t *s_ap_netif;
 static esp_event_handler_instance_t s_h_ap;
 static bool s_portal;
+
+esp_err_t wifi_peer_prepare(void)
+{
+    if (s_on || s_portal) return ESP_ERR_INVALID_STATE;
+    return base_init();
+}
 static wifi_ap_t s_pnets[16];
 static int s_pn;
 static volatile int s_phones;
@@ -562,6 +602,7 @@ void portal_prepare(void)
 esp_err_t portal_start(const char *ap_ssid, const char *ap_pass, const wifi_ap_t *nets, int n)
 {
     if (s_portal) return ESP_OK;
+    if (mix_now_busy()) return ESP_ERR_INVALID_STATE;
     wifi_off();
     esp_err_t e = base_init();
     if (e != ESP_OK) return e;

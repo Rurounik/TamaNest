@@ -137,7 +137,10 @@ typedef struct Emu {
     uint8_t  ioram[IORAM_MAX];
     Cmu      cmu;
     Lcd      lcd;
-    T16      t16[6];
+    union {
+        T16 t16[6];
+        struct { uint32_t t8[6], sound, adc, ir_timer, tx_left; } mix_timer;
+    }; /* M!X uses a different timer block. Keep the R12 save layout. */
     uint32_t pending_irq;
     uint8_t  pending_level;
     bool     wake_req;
@@ -158,6 +161,14 @@ typedef struct Emu {
     uint32_t pg_blk[4];
     uint8_t  pg_map[1024];
 } Emu;
+
+/* M!X uses the first 8 MiB bank's base vector, unlike iD L and 4U.
+ * The second 32 KiB of guest RAM lives in the upper half of the
+ * snapshot's existing PSRAM overlay pool. No additional internal RAM. */
+#define MIX_SLOTS 4
+static inline bool tc_is_mix(const Emu *e) { return e->dev.ttbr_reset == 0x02000000u; }
+static inline uint8_t *tc_mix_ram(Emu *e) { return e->ovl.mem[0] + MIX_SLOTS * OVL_SIZE; }
+void tc_profile_mix(DeviceProfile *d);
 
 /* cpu */
 void cpu_reset(Emu *e);
@@ -190,6 +201,7 @@ extern uint32_t g_tc_rtc_wr;   /* writes of the guest to its clock registers (1.
 #ifdef TC_IRLINK
 /* 1.6.9: infrared to another Paradise (tc_periph.c); the platform passes the bytes */
 void tc_ir_setup(uint32_t mode_flag, uint32_t ctx_ptr);
+void tc_ir_off(void);
 int  tc_ir_avail(void);
 int  tc_ir_in(void);
 void tc_ir_out(uint8_t b);
@@ -215,13 +227,23 @@ void tc_exec(Emu *e, uint64_t ziel);
 void jit_init(Emu *e, uint8_t *buf, uint32_t tgt, uint32_t size);
 void jit_exec(Emu *e, uint64_t ziel);
 void jit_flush_all(Emu *e);
+/* UART callbacks are board resources, never part of a snapshot. */
+extern bool tc_mix_boost;
+extern bool tc_mix_reply_pending; /* emulator task, one live M!X UART */
+extern uint32_t g_lcd_wdone;
+extern void (*tc_mix_tx)(uint8_t);
+extern int (*tc_mix_rx)(uint8_t *);
+bool tc_mix_ir_enabled(const Emu *e);
 uint32_t periph_tone_hz(Emu *e);   /* guest tone in Hz, 0 = silent */
 /* All overlay slots in use: write one back and free it (device). */
 extern int (*tc_ovl_evict)(Emu *e);
 /* Erase a 64 KB sector of the guest in the backing store (host image or Paradise flash).
  * Returns 1 if done. Without it, such erases are lost as before. */
 extern int (*tc_big_erase)(Emu *e, uint32_t base);
-extern uint8_t *tc_pg_page[256];   /* spare pages by number (pg_map); filled by the device */
+/* (TamaNest 2026-12-19) A writable spare page for the 8 KB part at base of a 64 KB sector (made from the part's
+ * current contents on first use; the block becomes "paged"). NULL = none: the write uses an overlay slot as before. */
+extern uint8_t *(*tc_pg_wptr)(Emu *e, uint32_t base);
+extern uint8_t *tc_pg_page[1024];  /* (2026-12-21) the changed 8 KB parts' own pages, by part; filled by the device */
 #ifdef TC_LZ
 extern const uint8_t *tc_lz_tab;   /* 1.7.3 GUEST_LZ: table of the packed cold blocks (0 = none) */
 extern uint32_t tc_lz_gone[4];
@@ -253,10 +275,14 @@ typedef struct TcProf {
     uint32_t spur_vec, spur_lvl, spur_il, spur_ie;
     uint32_t io_addr[8], io_cnt[8];   /* most read I/O addresses */
     uint32_t nb_skips;                /* busy main-loop passes skipped (net-neutral passes) */
+    uint64_t io_wr_cyc, io_rd_cyc, pn_cyc; uint32_t pn_n, pn_idle, pn_nb;   /* (2026-12-20 dev, TC_DIAG) ESP cycles in I/O writes / reads / periph_next */
 } TcProf;
 extern TcProf tc_prof;
 extern uint32_t tc_slow_ops;
 extern uint32_t tc_side_ops;
+extern uint8_t tc_ir_quiet;
+extern uint32_t tc_ir_gated;
+extern uint8_t tc_ir_touched;                      /* (2026-12-20) infrared link on: IR status reads do not count as side ops */
 extern uint32_t tc_dg_slow, tc_dg_blk[128];
 extern uint32_t tc_side_last;   /* (dev) address of the last side-effect access */
 extern uint32_t tc_dg_h, tc_dg_k[256], tc_dg_c[256]; extern uint64_t tc_dg_v[256]; void tc_dg_pc_add(uint32_t pc, uint32_t h);
@@ -268,6 +294,7 @@ extern void (*tc_lcd_done_hook)(Emu *e, int x0, int y0, int x1, int y1);   /* ga
 extern void (*tc_lcd_row_hook)(Emu *e, int x0, int x1, int y);            /* one row of the window written */
 extern void (*tc_io_write_hook)(Emu *e);   /* called after every guest write to I/O registers (e->cycles is current) */
 extern int tc_idle_skip;
+extern int tc_cyc_word;         /* clock cycles per 16-bit instruction word (1; Plus Color / Hexagontchi 2) */
 extern int tc_use_turbo;        /* 1 = threaded interpreter tc_turbo (default), 0 = original tc_exec */
 void tc_turbo(Emu *e, uint64_t ziel);
 /* High-level emulation of the Plus Color pixel compositor (tc_hle.c). 0 off, 1 replace, 2 verify. */
@@ -280,6 +307,7 @@ typedef struct TcHleStats {
     int32_t  small_sum;
     int32_t  sample_diff[8]; uint32_t sample_cnt;
     uint64_t host2, guest2;               /* engine v2 get-pixel: ESP cycles spent / guest cycles charged */
+    uint32_t mix_direct;                  /* direct colour writes during M!X link */
 } TcHleStats;
 extern int tc_hle_mode;
 extern TcHleStats tc_hle;
@@ -287,5 +315,9 @@ extern void (*tc_pc_hook)(uint32_t pc);   /* called every ~2048 executed guest c
 extern volatile uint32_t tc_sleeps;       /* counts halt/slp instructions entering sleep */
 int tc_hle_sig_debug(Emu *e, int i, uint32_t *addr, uint32_t *have, uint32_t *want);
 int tc_hle_draw2(Emu *e, int kind, uint32_t *pcp, uint32_t *spp, uint32_t *flp, int32_t *leftp);   /* iD L / P's draw loops */
+int tc_hle_pet(Emu *e, uint8_t *mask, int *box, int *total);   /* pet cut-out mask (2026-12-14) */
+int tc_hle_layers_dump(Emu *e, char *out, int n);
+int tc_mix_pet(Emu *e, uint8_t *mask, int *box, int *total);   /* M!X pet cut-out (2026-12-22) */
+extern uint32_t tc_mix_pet_flags;
 extern uint32_t tc_hle_draw2_runs;        /* 1 = idle-loop skipping on (benchmarks turn it off) */   /* bumped on every slow-path memory access (I/O, LCD, flash); used by idle-loop skipping */
 #endif

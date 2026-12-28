@@ -1,6 +1,7 @@
 /* Memory map, based on tamaemu mem.c. ROM reads directly from the Paradise flash,
  * written sectors are kept as a copy in RAM. */
 #include "tc.h"
+#include "esp_attr.h"
 #define DEV const DeviceProfile *dev = &e->dev
 #define FLASH_BUSY_READS 3
 
@@ -16,9 +17,12 @@ static void sector_of(Emu *e, uint32_t off, uint32_t *base, uint32_t *size)
 /* Pointer to the current byte (overlay or original). Erased
  * blocks read 0xFF. */
 static const uint8_t rom_ff[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
-/* Spare pages (2026-12-09): one 8 KB buffer per page number, given by the device as the game needs them
- * (was one 1 MB pool at e->pg_base: a P's English patch needs ~144 pages, the pool had 128). */
-uint8_t *tc_pg_page[256];
+/* Spare pages (2026-12-09): one 8 KB buffer per changed part, given by the device as the game needs them
+ * (was one 1 MB pool at e->pg_base: a P's English patch needs ~144 pages, the pool had 128).
+ * (2026-12-21) indexed by the part itself (8 KB part of the 8 MB flash, 0..1023), not by a page number in pg_map: one
+ * byte held at most 252 numbers, and a P's with the English patches plus VDPs needed more (owner's test: page store full
+ * with 2.3 MB of PSRAM free). pg_map now only says ROM (0xFE) / erased (0xFF) / own page (anything else). */
+EXT_RAM_BSS_ATTR uint8_t *tc_pg_page[1024];       /* (TamaNest: PSRAM, only read on the slow path / window set-up) */
 /* Start of the stored 8 KB part (0 = erased). */
 static inline const uint8_t *rom_chunk(Emu *e, uint32_t base)
 {
@@ -26,7 +30,7 @@ static inline const uint8_t *rom_chunk(Emu *e, uint32_t base)
     if ((e->pg_blk[b >> 5] >> (b & 31u)) & 1u) {
         uint8_t k = e->pg_map[(base >> 13) & 1023u];
         if (k == 0xFEu) { const uint8_t *p = e->rom_src[b]; return p ? p + (base & 0xE000u) : 0; }   /* unchanged part: the ROM (2026-11-23) */
-        return k == 0xFFu ? 0 : tc_pg_page[k];
+        return k == 0xFFu ? 0 : tc_pg_page[(base >> 13) & 1023u];
     }
     const uint8_t *p = e->rom_src[b];
     return p ? p + (base & 0xE000u) : 0;
@@ -107,11 +111,16 @@ void tc_dg_pc_add(uint32_t pc, uint32_t h)
 }
 uint32_t tc_dg_slow, tc_dg_blk[128];
 uint32_t tc_side_last;               /* (diagnostics 2026-12-06) ROM reads through the slow path, per 64 KB block */
+/* (TamaNest 2026-12-23) a free slot has base 0xFFFFFFFF, and "off - base < OVL_SIZE" then holds for off 0..0x1FFE
+ * (off + 1 wraps round): with a slot freed in front of the real one, the first 8 KB of the flash were read from and
+ * written to the free slot, one byte out, while code was fetched from the real part (tc_fetch_window matches exactly).
+ * P's copies a downloaded game (and the VDP loader) there before running it: DLC games / VDPs froze. Free slots never match. */
+static inline bool ovl_hit(const Emu *e, int i, uint32_t off) { return e->ovl.base[i] != 0xFFFFFFFFu && off - e->ovl.base[i] < OVL_SIZE; }
 __attribute__((noinline)) static const uint8_t *rom_slow(Emu *e, uint32_t off)
 {
     tc_dg_slow++; tc_dg_blk[(off >> 16) & 127u]++;
     for (int i = 0; i < e->ovl.n; i++)
-        if (off - e->ovl.base[i] < OVL_SIZE) return e->ovl.mem[i] + (off - e->ovl.base[i]);
+        if (ovl_hit(e, i, off)) return e->ovl.mem[i] + (off - e->ovl.base[i]);
     return rom_src_ptr(e, off);
 }
 /* rom_blk is set only for blocks without written copies (see tc_blk_update). */
@@ -137,13 +146,16 @@ __attribute__((noinline, minsize))   /* 1.7.3: room for the unpacking (only when
 static uint8_t *rom_wptr(Emu *e, uint32_t off)
 {
     for (int i = 0; i < e->ovl.n; i++)
-        if (off - e->ovl.base[i] < OVL_SIZE) return e->ovl.mem[i] + (off - e->ovl.base[i]);
+        if (ovl_hit(e, i, off)) return e->ovl.mem[i] + (off - e->ovl.base[i]);
     uint32_t base, size; sector_of(e, off, &base, &size);
     if (size > OVL_SIZE) {
         /* 64 KB sector: kept in 8 KB parts like the parameter sectors (v0.9.2). Before, these
          * writes were lost and the guest could hang or crash (for example when buying an item). */
         if (!tc_big_erase) { e->flash_lost_writes++; return 0; }
         base = off & ~(OVL_SIZE - 1u);
+        /* (TamaNest 2026-12-19) straight into a spare page: with only 8 overlay slots, a save spread over more parts
+         * (4U item and card saves) moved a part out to a page (8 KB compare + 2 x 8 KB copy) on almost every write. */
+        if (tc_pg_wptr) { uint8_t *pg = tc_pg_wptr(e, base); if (pg) return pg + (off - base); }
     }
     for (int pass = 0; pass < 2; pass++) {
     if (pass && !(tc_ovl_evict && tc_ovl_evict(e))) break;
@@ -173,6 +185,7 @@ static uint8_t *rom_wptr(Emu *e, uint32_t off)
 }
 
 int (*tc_big_erase)(Emu *e, uint32_t base);
+uint8_t *(*tc_pg_wptr)(Emu *e, uint32_t base);
 /* Fast read pointers of a 64 KB block: direct only while no written copy exists. */
 __attribute__((noinline)) void tc_blk_update(Emu *e, uint32_t b)
 {
@@ -332,7 +345,22 @@ static void prof_io(uint32_t a)
 }
 /* Reads without side effects that do not change by themselves between peripheral events: the button
  * port and the interrupt flag/enable registers. Everything else in I/O counts as a side effect. */
-static inline int io_read_quiet(uint32_t a) { return a == 0x300380u || (a >= 0x300260u && a < 0x3002B0u); }
+/* (2026-12-20) during an infrared link session the IR status/control reads are quiet too (the RX data read is not: it
+ * clears the RX-ready bit), so a game waiting for the other device's bytes is skipped to the next byte event */
+/* (2026-12-25) M!X: the buttons (P02-P04 at 0x300302, P33 at 0x300306), the T16 volume/tone timer registers and the T8
+ * interrupt flags read without side effects. Sanrio's Gudetama game polls them in a flat-out loop between its frame timer
+ * ticks (~180k passes a second); counting them as side effects stopped the busy-loop skip and the game ran at ~1/10 speed. */
+static inline int mix_read_quiet(uint32_t a) { return a == 0x300302u || a == 0x300306u || a - 0x301180u < 0x20u ||
+                                                      (a - 0x301100u < 0x60u && (a & 15) == 8); }
+static inline int io_read_quiet(const Emu *e, uint32_t a) { return a == 0x300380u || (a >= 0x300260u && a < 0x3002B0u) ||
+                                                    (tc_ir_quiet && a - 0x300B10u < 8u && a != 0x300B11u) ||
+                                                    (tc_is_mix(e) && mix_read_quiet(a)); }
+#ifdef TC_DIAG
+#include "esp_cpu.h"
+#define IOT(acc, x) do { uint32_t _t0 = esp_cpu_get_cycle_count(); x; tc_prof.acc += esp_cpu_get_cycle_count() - _t0; } while (0)
+#else
+#define IOT(acc, x) do { x; } while (0)
+#endif
 uint8_t mem_read8(Emu *e, uint32_t a)
 {
     DEV;
@@ -344,8 +372,9 @@ uint8_t mem_read8(Emu *e, uint32_t a)
         if (e->flash_busy || e->flash_autoselect) { tc_side_ops++; return flash_read8(e, a); }
         return *rom_ptr(e, a - dev->rom_base);
     }
+    if (a - 0x8000u < 0x8000u && tc_is_mix(e)) return tc_mix_ram(e)[a - 0x8000u];
     if (a - dev->a0ram_base < dev->a0ram_size)  return e->a0ram[a - dev->a0ram_base];
-    if (a - dev->io_base < dev->io_size) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(a)) { tc_side_ops++; tc_side_last = a; } return periph_read8(e, a); }
+    if (a - dev->io_base < dev->io_size) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(e, a)) { tc_side_ops++; tc_side_last = a; } uint8_t _v; IOT(io_rd_cyc, _v = periph_read8(e, a)); return _v; }
     if (a - dev->ivram_base < dev->ivram_size)  return e->ivram[a - dev->ivram_base];
     if (a - dev->dstram_base < dev->dstram_size) return e->dstram[a - dev->dstram_base];
     return 0;
@@ -355,10 +384,11 @@ void mem_write8(Emu *e, uint32_t a, uint8_t v)
 {
     DEV;
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
+    if (a - 0x8000u < 0x8000u && tc_is_mix(e)) { tc_mix_ram(e)[a - 0x8000u] = v; return; }
     if (a - dev->a0ram_base < dev->a0ram_size) { e->a0ram[a - dev->a0ram_base] = v; return; }
     if (a == dev->lcd_cmd_addr)  { e->lcd_writes++; lcd_cmd(e, v);  return; }
     if (a == dev->lcd_data_addr) { e->lcd_writes++; lcd_data(e, v); return; }
-    if (a - dev->io_base < dev->io_size) { tc_prof.io_wr++; periph_write8(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e); return; }
+    if (a - dev->io_base < dev->io_size) { tc_prof.io_wr++; IOT(io_wr_cyc, periph_write8(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }
     if (a - dev->ivram_base < dev->ivram_size)  { e->ivram[a - dev->ivram_base] = v; return; }
     if (a - dev->dstram_base < dev->dstram_size) { e->dstram[a - dev->dstram_base] = v; return; }
     if (a - dev->rom_base < dev->rom_size) { flash_write(e, a, v, 1); return; }
@@ -397,7 +427,7 @@ uint32_t mem_read32(Emu *e, uint32_t a)
         const uint8_t *p = e->a0ram + (a - dev->a0ram_base);
         return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
     }
-    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(a)) { tc_side_ops++; tc_side_last = a; } return periph_read32(e, a); }
+    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_rd++; prof_io(a); if (!io_read_quiet(e, a)) { tc_side_ops++; tc_side_last = a; } return periph_read32(e, a); }
     return (uint32_t)mem_read16(e, a) | ((uint32_t)mem_read16(e, a + 2) << 16);
 }
 
@@ -424,7 +454,7 @@ void mem_write32(Emu *e, uint32_t a, uint32_t v)
         p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
         return;
     }
-    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_wr++; periph_write32(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e); return; }
+    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_wr++; IOT(io_wr_cyc, periph_write32(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }
     if (a - dev->rom_base < dev->rom_size - 3) {
         flash_write(e, a, v & 0xFFFF, 2);
         flash_write(e, a + 2, v >> 16, 2);
@@ -455,6 +485,7 @@ void tc_fetch_window(Emu *e, uint32_t pc)
             e->fw_ptr = p; e->fw_lo = pc & ~0x1FFFu; e->fw_len = 0x2000u; return;
         }
         e->fw_ptr = b; e->fw_lo = pc & ~0xFFFFu; e->fw_len = 0x10000u; return; }
+    if (pc - 0x8000u < 0x8000u && tc_is_mix(e)) { e->fw_ptr = tc_mix_ram(e); e->fw_lo = 0x8000u; e->fw_len = 0x8000u; return; }
     if (pc - dev->a0ram_base < dev->a0ram_size) { e->fw_ptr = e->a0ram; e->fw_lo = dev->a0ram_base; e->fw_len = dev->a0ram_size; return; }
     if (pc - dev->ivram_base < dev->ivram_size) { e->fw_ptr = e->ivram; e->fw_lo = dev->ivram_base; e->fw_len = dev->ivram_size; return; }
     if (pc - dev->dstram_base < dev->dstram_size) { e->fw_ptr = e->dstram; e->fw_lo = dev->dstram_base; e->fw_len = dev->dstram_size; return; }

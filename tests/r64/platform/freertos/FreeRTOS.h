@@ -1,0 +1,1 @@
+/* No additional definitions needed for the portable host tests. */

@@ -1,5 +1,6 @@
 # Classic toys: their larger buffers live in PSRAM so internal RAM stays free for Wi-Fi.
 # (Only data that is not touched on every emulated instruction; the cores' hot RAM stays inside.)
+# (Uratama: its whole core state is here - it is idle most of the time, and its ~5 KB would otherwise cut into Wi-Fi.)
 [mapping:classic_ext]
 archive: libmain.a
 entries:
@@ -7,3 +8,9 @@ entries:
     t7_eeprom (extram_bss)
     tn_t7_port (extram_bss)
     t7_sound (extram_bss)
+    CommandLine (extram_bss)
+    vintage_uracpu (extram_bss)
+    devil_bridge (extram_bss)
+    cls_pet (extram_bss)
+    v3cpu (extram_bss)
+    tn4u_ble (extram_bss)

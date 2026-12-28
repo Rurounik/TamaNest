@@ -160,21 +160,30 @@ static const DlcDevice DEVICES[] = {
  * 0x7FE000). Food slots 0 and 1 and item slot 0 hold the start items (catalogue 10000-14999): never touched. The room:
  * one record, Param +0x70 = 0 uses it, 8 = the built-in room. Kinds 100+ = TG18 (the store calls below branch on it).
  * LOCATION (2026-12-08, TamaNest's own finding: the owner downloaded location tg18_ode10012 from MixingMeets over
- * TamaNest's Bluetooth bridge, the recorded session was replayed on the Mac with a flash log): one record (kind word
- * 0x94024702, ids tg18_ode..., ~27-33 KB) in the 64 KB block 0x710000 (the game draws its pictures from there), and
- * Param +0x37C = 1 (0 = no downloaded location). Same block/layout in all nine Meets/On/Some firmwares on hand. A new
- * location replaces the current one, like the room. */
+ * TamaNest's Bluetooth bridge, the recorded session was replayed on the Mac with a flash log): records (kind word
+ * 0x94024702, ids tg18_ode..., ~27-33 KB) in the 64 KB blocks 0x710000 and 0x720000 (two slots; the game draws its
+ * pictures from there), each with a switch byte in Param (1 = there, 0 = none): On +0x37C/+0x37D, Meets and Some
+ * +0x36A/+0x36B (2026-12-13: read from each firmware's own code, t18g_loc_switch; up to 1.8.2 TamaNest used one slot
+ * and the On's +0x37C on every model). Same blocks in all nine Meets/On/Some firmwares on hand. */
 #define T18_PARAM_FLASH 0x7FE000u
 static const DlcKind T18_KINDS[] = {
     { 100, 0x630000, 0x0800, 22, "FOOD" }, { 101, 0x680000, 0x2000, 24, "ITEMS" },
     { 102, 0x640000, 0x2000, 16, "ACCESSORIES" }, { 103, 0x6D0000, 0x4000, 1, "ROOM" },
-    { 104, 0x710000, 0x10000, 1, "LOCATION" },
+    { 104, 0x710000, 0x10000, 2, "LOCATION" },
 };
-/* the one-record stores: their Param switch (offset, value when in use, value when not) */
-static bool t18_single(const DlcKind *k) { return k->kind == 103 || k->kind == 104; }
-static uint32_t t18_sw_off(const DlcKind *k) { return k->kind == 103 ? 0x70u : 0x37Cu; }
+/* stores with a Param switch per slot instead of a counter: the room (one record, +0x70: 0 in use, 8 built-in room)
+ * and the locations (a byte per slot, 1 = there, 0 = none). 0 = the switch is unknown for this firmware. */
+static bool t18_single(const DlcKind *k) { return k->kind == 103; }
+static bool t18_switched(const DlcKind *k) { return k->kind == 103 || k->kind == 104; }
+static uint32_t t18_sw_off(const DlcKind *k, int slot) { if (k->kind == 103) return 0x70u; uint32_t o = t18g_loc_switch(); return o ? o + (uint32_t)slot : 0; }
 static uint8_t t18_sw_on(const DlcKind *k) { return k->kind == 103 ? 0 : 1; }
 static uint8_t t18_sw_off_v(const DlcKind *k) { return k->kind == 103 ? 8 : 0; }
+static void t18_sw_set(const DlcKind *k, int slot, uint8_t z)
+{
+    uint32_t o = t18_sw_off(k, slot);
+    if (!o) return;
+    t18g_param_wr(o, z, 1); t18g_flash_put(T18_PARAM_FLASH + o, &z, 1);
+}
 static const uint8_t T18_IDX0[3] = { 0, 53, 37 };    /* first counter of food, items, accessories */
 static void route_t18(int typ, int cat, const char *id, int flag, const uint8_t *rec, size_t len, int *kind, const char **label)
 {
@@ -193,7 +202,12 @@ static void route_t18(int typ, int cat, const char *id, int flag, const uint8_t 
 static const DlcDevice T18_DEV = { 0, T18_KINDS, 5, 0x50, route_t18 };
 const DlcDevice *dlc_device_t18(void) { return t18g_param_addr() ? &T18_DEV : NULL; }
 
-static void t18_rd(uint32_t a, uint8_t *d, size_t n) { for (size_t i = 0; i < n; i++) d[i] = t18_flash_rd(a + (uint32_t)i); }
+static void t18_rd(uint32_t a, uint8_t *d, size_t n)
+{
+    const uint8_t *src=t18g_flash_view(a,(uint32_t)n);
+    if (src) memcpy(d,src,n);
+    else for (size_t i=0;i<n;i++) d[i]=t18_flash_rd(a+(uint32_t)i);
+}
 static int t18_count(int idx)
 {
     int v = t18g_param_rd(0x53u + (uint32_t)(idx >> 2), 1);
@@ -223,45 +237,44 @@ static bool t18_slot(const DlcKind *k, int slot, uint8_t *hdr, size_t n)
     uint32_t o = k->base + (uint32_t)slot * k->slotsz;
     uint8_t h[6]; t18_rd(o, h, 6);
     if (memcmp(h, "TAMAGO", 6)) return false;
-    if (t18_single(k)) { if (t18g_param_rd(t18_sw_off(k), 1) != t18_sw_on(k)) return false; }
+    if (t18_switched(k)) { uint32_t o = t18_sw_off(k, slot); if (!o || t18g_param_rd(o, 1) != t18_sw_on(k)) return false; }
     else if (!t18_count(T18_IDX0[k->kind - 100] + slot) || t18_basic(k, slot)) return false;
     if (hdr && n) t18_rd(o, hdr, n < k->slotsz ? n : k->slotsz);
     return true;
 }
 static int t18_install(const DlcKind *k, const uint8_t *p, size_t len, int *slot_out)
 {
-    if (len > k->slotsz) return -1;
-    if (t18g_param_rd(0x52, 1) < 0) return -3;
-    uint8_t *cur = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
-    if (!cur) return -2;
+    if (!p || len<6 || len>k->slotsz || memcmp(p,"TAMAGO",6)) return -1;
+    if (t18g_param_rd(0x52, 1) < 0 || (t18_switched(k) && !t18_sw_off(k, 0))) return -3;
     for (int s = 0; s < k->nslots; s++) {          /* safety: every slot a record or erased, else unknown layout */
         uint8_t h[6]; t18_rd(k->base + (uint32_t)s * k->slotsz, h, 6);
-        if (memcmp(h, "TAMAGO", 6) && memcmp(h, "\xff\xff\xff\xff\xff\xff", 6)) { free(cur); return -3; }
+        if (memcmp(h, "TAMAGO", 6) && memcmp(h, "\xff\xff\xff\xff\xff\xff", 6)) return -3;
     }
     int free_slot = -1;
     for (int s = 0; s < k->nslots; s++) {
         if (t18_slot(k, s, NULL, 0)) {
-            t18_rd(k->base + (uint32_t)s * k->slotsz, cur, len);
-            if (!memcmp(cur, p, len)) { free(cur); if (slot_out) *slot_out = s; return 1; }   /* already there */
+            if (t18g_flash_matches(k->base + (uint32_t)s*k->slotsz,p,(uint32_t)len)) { if (slot_out) *slot_out = s; return 1; }   /* already there */
         } else if (free_slot < 0 && (t18_single(k) || !t18_basic(k, s))) free_slot = s;
     }
-    free(cur);
-    if (t18_single(k)) free_slot = 0;                      /* one room / location: a new one replaces the current one */
+    if (t18_single(k)) free_slot = 0;                      /* one room: a new one replaces the current one */
     if (free_slot < 0) return -1;
     uint32_t o = k->base + (uint32_t)free_slot * k->slotsz;
-    t18g_flash_fill(o, 0xFF, k->slotsz);
+    if (!t18g_flash_prepare(o,k->slotsz,T18_PARAM_FLASH)) return -2;
+    if (len<k->slotsz) t18g_flash_fill(o+(uint32_t)len,0xFF,k->slotsz-(uint32_t)len);
     t18g_flash_put(o, p, (uint32_t)len);
-    if (t18_single(k)) {                                   /* the room becomes the active room / the location is there */
-        uint8_t z = t18_sw_on(k); t18g_param_wr(t18_sw_off(k), z, 1); t18g_flash_put(T18_PARAM_FLASH + t18_sw_off(k), &z, 1);
-    } else t18_set_count(T18_IDX0[k->kind - 100] + free_slot, 1);
+    if (t18_switched(k)) t18_sw_set(k, free_slot, t18_sw_on(k));   /* the room becomes the active room / the location is there */
+    else t18_set_count(T18_IDX0[k->kind - 100] + free_slot, 1);
     if (slot_out) *slot_out = free_slot;
     return 0;
 }
 static int t18_remove(const DlcKind *k, int slot)
 {
-    if (!t18_single(k) && t18_basic(k, slot)) return -1;
-    t18g_flash_fill(k->base + (uint32_t)slot * k->slotsz, 0xFF, k->slotsz);
-    if (t18_single(k)) { uint8_t z = t18_sw_off_v(k); t18g_param_wr(t18_sw_off(k), z, 1); t18g_flash_put(T18_PARAM_FLASH + t18_sw_off(k), &z, 1); }
+    if ((unsigned)slot>=(unsigned)k->nslots || (!t18_single(k) && t18_basic(k,slot))) return -1;
+    if (t18g_param_rd(0x52,1)<0 || (t18_switched(k) && !t18_sw_off(k,slot))) return -3;
+    uint32_t o=k->base+(uint32_t)slot*k->slotsz;
+    if (!t18g_flash_prepare(o,k->slotsz,T18_PARAM_FLASH)) return -2;
+    t18g_flash_fill(o,0xFF,k->slotsz);
+    if (t18_switched(k)) t18_sw_set(k, slot, t18_sw_off_v(k));
     else t18_set_count(T18_IDX0[k->kind - 100] + slot, 0);
     return 0;
 }
@@ -331,6 +344,8 @@ int dlc_extract2(const char *path, uint8_t **out, size_t *len, const char **why,
     }
     if (!n && lenient && bn >= 0x60 && !memcmp(blob, "TAMAGO", 6)) n = bn;
     if (!n) { free(d); *why = "DAMAGED FILE"; return -1; }
+    /* A complete, unwrapped record already has exactly the right buffer. */
+    if (blob==d && n==bn) { *out=d; *len=n; return 0; }
     uint8_t *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
     if (!p) { free(d); *why = "OUT OF MEMORY"; return -1; }
     memcpy(p, blob, n);
@@ -383,6 +398,22 @@ void dlc_name(const uint8_t *p, size_t len, char *out, size_t n)
     out[k] = 0;
     while (k && out[k - 1] == ' ') out[--k] = 0;
     if (ascii && k) return;
+    /* (2026-12-18) else the name the game shows, in the game's letters at 0x5E (English P's items: bytes, 4U+: 16-bit;
+     * 0xE0 = A, 0xC6 = 0, 0xFF / 0x6C = space), if every character is one of those. (iD L keeps it elsewhere.) */
+    if (len >= 0x5E + 32) {
+        k = 0; bool ok = true;
+        const bool w16 = p[0x5E] && p[0x5E] < 0x20;   /* (4U+: 16-bit characters, high byte 0x04) */
+        for (size_t i = 0x5E; i < 0x5E + (w16 ? 32 : 16); i += w16 ? 2 : 1) {
+            const uint8_t c = w16 ? p[i + 1] : p[i];
+            if (!c || (w16 && p[i] != p[0x5E])) break;
+            char o = c >= 0xE0 && c <= 0xF9 ? (char)('A' + c - 0xE0) : c >= 0xC6 && c <= 0xCF ? (char)('0' + c - 0xC6) : c == 0xFF || c == 0x6C ? ' ' : 0;
+            if (!o) { ok = false; break; }
+            if (k + 1 < n) out[k++] = o;
+        }
+        out[k] = 0;
+        while (k && out[k - 1] == ' ') out[--k] = 0;
+        if (ok && k >= 2) return;
+    }
     k = 0;                                            /* else its ASCII id */
     for (size_t i = 0x34; i < 0x48 && p[i] >= 32 && p[i] <= 126 && k + 1 < n; i++) out[k++] = (char)p[i];
     out[k] = 0;
@@ -396,7 +427,7 @@ void dlc_read(Emu *e, const DlcKind *k, int slot, uint8_t *buf, size_t n)
 }
 bool dlc_slot(Emu *e, const DlcKind *k, int slot, uint8_t *hdr, size_t n)
 {
-    if (k->kind >= 100) return t18_slot(k, slot, hdr, n);
+    if (k->kind >= 100) return (unsigned)slot<(unsigned)k->nslots && t18_slot(k, slot, hdr, n);
     uint8_t h[6];
     tc_rom_export(e, k->base + (uint32_t)slot * k->slotsz, h, 6);
     if (hdr && n) tc_rom_export(e, k->base + (uint32_t)slot * k->slotsz, hdr, (uint32_t)(n < k->slotsz ? n : k->slotsz));

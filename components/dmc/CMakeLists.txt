@@ -1,0 +1,4 @@
+idf_component_register(SRCS "dmc.cpp" "gpce4.cpp" "st7735.cpp" "isa/unsp_amalgam.cpp" INCLUDE_DIRS "." PRIV_INCLUDE_DIRS "compat")
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os -fjump-tables -ftree-switch-conversion -Wno-unused-parameter -Wno-unused-variable -Wno-unused-but-set-variable -Wno-sign-compare)
+set_source_files_properties(isa/unsp_amalgam.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_20)

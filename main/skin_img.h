@@ -13,3 +13,4 @@ bool img_load(const char *path, int w, int h, uint16_t *rgb, uint8_t *alpha, int
 
 /* Only read the size (true if the file is a PNG or BMP we can load). */
 bool img_size(const char *path, int *w, int *h);
+bool img_is_webp(const char *path);          /* a WebP picture (often saved from websites with a .png name): not read */

@@ -17,4 +17,7 @@ typedef struct {
 /* Serve /sdcard over http on port 80. `code` = the access code (also in the QR link as ?k=code). */
 esp_err_t file_server_start(const char *code);
 void file_server_stop(void);
+/* SCREENSHOTS: serve only one picture, `path` (a 24-bit BMP), as http://<address>/<token>.png, sent as a PNG named
+ * `name`. Stop with file_server_stop(). */
+esp_err_t file_server_share_start(const char *path, const char *token, const char *name);
 void file_server_status(fs_status_t *out);

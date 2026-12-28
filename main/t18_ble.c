@@ -23,6 +23,8 @@ static const char *TAG = "TamaNest";
 /* main.c: lend the translator's fast memory to Bluetooth when it does not start without it, and take it back */
 bool t18_bt_lend_memory(void);
 void t18_bt_unlend_memory(void);
+bool t18_bt_shrink_memory(size_t peer_need);
+void t18_bt_unshrink_memory(void);
 #define BT_NEED_FREE (44 * 1024)               /* internal RAM free before a start without lending (start took ~28 KB) */
 
 #define RX_N 1024u          /* phone -> game: up to 60 bytes per write (MyMeets sends 20-byte chunks ~15 ms apart) */
@@ -40,9 +42,8 @@ static uint8_t s_own_addr;
 static volatile int s_state;                       /* 0 off, 1 on, 2 stopping (link closing), 3 starting, 4 stopped (helper done) */
 static volatile int s_busy, s_start_ok;           /* (the helper task switches Bluetooth on / off: the emulator never waits for it) */
 static int s_game_conn;                            /* what the game was told */
-static bool s_lent;
+static bool s_lent, s_shrunk;   /* (translator memory lent / its extra pieces given back while Bluetooth is on) */
 static int64_t s_retry_at, s_off_since, s_stop_at;
-
 bool t18ble_on(void) { return s_state != 0; }
 void t18ble_stats(uint32_t *rx, uint32_t *tx, int *connected, int *subscribed) { *rx = s_rx_n; *tx = s_tx_n; *connected = s_conn; *subscribed = s_sub; }
 
@@ -52,23 +53,18 @@ static void rx_push(const uint8_t *d, uint32_t n)  /* host task */
     if (s_rx_h - s_rx_t >= RX_N) { s_rx_lost++; return; }
     uint8_t *p = s_rx + (s_rx_h % RX_N) * RX_SZ;
     p[0] = (uint8_t)n; memcpy(p + 1, d, n);
-    __asm__ volatile("memw");
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     s_rx_h = s_rx_h + 1;
 }
 /* the core calls this (emulator task) with data the game sends to the phone */
 void tg18_link_out(const uint8_t *d, int n)
 {
-    if (!s_tx || n <= 0) return;
+    if (s_state!=1 || !s_tx || n <= 0) return;
     if (n > (int)TX_SZ - 2 || s_tx_h - s_tx_t >= TX_N) { s_tx_lost++; return; }
     uint8_t *p = s_tx + (s_tx_h % TX_N) * TX_SZ;
     p[0] = (uint8_t)n; memcpy(p + 1, d, (size_t)n);
     s_tx_h = s_tx_h + 1;
 }
-/* the board has no infrared for a visit to another toy: nothing comes, nothing goes */
-void tg18_link_ir_out(uint8_t b) { (void)b; }
-int tg18_link_ir_in(uint8_t *b) { (void)b; return 0; }
-int tg18_link_ir_avail(void) { return 0; }
-
 static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     (void)conn; (void)arg;
@@ -134,8 +130,9 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
 }
 static void on_sync(void)
 {
-    ble_hs_util_ensure_addr(0);
-    ble_hs_id_infer_auto(0, &s_own_addr);
+    int rc=ble_hs_util_ensure_addr(0);
+    if(!rc)rc=ble_hs_id_infer_auto(0, &s_own_addr);
+    if (rc) { ESP_LOGW(TAG,"MyMeets: address setup failed %d",rc); return; }
     s_synced = 1;
     adv_start();
 }
@@ -160,11 +157,15 @@ static bool ble_start(void)
     }
     ble_hs_cfg.sync_cb = on_sync; ble_hs_cfg.reset_cb = on_reset;
     ble_svc_gap_init(); ble_svc_gatt_init();
-    if (ble_gatts_count_cfg(s_svcs) != 0 || ble_gatts_add_svcs(s_svcs) != 0) ESP_LOGW(TAG, "MyMeets: Bluetooth service not added");
+    if (ble_gatts_count_cfg(s_svcs) != 0 || ble_gatts_add_svcs(s_svcs) != 0) {
+        ESP_LOGW(TAG, "MyMeets: Bluetooth service not added");
+        nimble_port_deinit();
+        return false;
+    }
     ble_svc_gap_device_name_set("TMGC_meets");
     s_state = 1;
     nimble_port_freertos_init(host_task);
-    ESP_LOGI(TAG, "MyMeets: Bluetooth on as TMGC_meets%s | internal RAM free %u -> %u (largest %u)", s_lent ? " (translator paused: its memory lent)" : "",
+    ESP_LOGI(TAG, "%s: Bluetooth on%s | internal RAM free %u -> %u (largest %u)", "MyMeets TMGC_meets", s_lent ? " (translator paused: its memory lent)" : "",
              (unsigned)f0, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     return true;
 }
@@ -188,54 +189,73 @@ static bool ctl(int op)
     if (xTaskCreatePinnedToCore(ctl_task, "mymeets", 4096, (void *)(intptr_t)op, 5, NULL, 0) != pdPASS) { s_busy = 0; return false; }
     return true;
 }
-/* the game ended (UI task; the emulator task has stopped): Bluetooth off now */
+static void restore_memory(void)
+{
+    if (s_lent) { t18_bt_unlend_memory(); s_lent = false; }
+    if (s_shrunk) { t18_bt_unshrink_memory(); s_shrunk = false; }
+}
+static void stop_advertising(void)
+{
+    uint16_t h=s_conn_h;
+    s_state=2; /* A final GAP event must not start advertising again. */
+    ble_gap_adv_stop();
+    if (s_conn && h != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(h, BLE_ERR_REM_USER_CONN_TERM);
+}
 void t18ble_stop_now(void)
 {
     while (s_busy) vTaskDelay(pdMS_TO_TICKS(10));
-    if (s_state == 1 || s_state == 2) {
-        uint16_t h = s_conn_h;
-        ble_gap_adv_stop();
-        if (s_conn && h != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(h, BLE_ERR_REM_USER_CONN_TERM);
+    if (s_state == 1 || s_state == 2 || (s_state==3 && s_start_ok)) {
+        if (s_state!=2) stop_advertising();
         ble_end();
     }
+    if (s_game_conn) {t18g_ble_connect(0);s_game_conn=0;}
     s_state = 0;
-    if (s_lent) { t18_bt_unlend_memory(); s_lent = false; }
+    s_retry_at = s_stop_at = s_off_since = 0;
+    restore_memory();
 }
 
-void t18ble_service(void)
+/* The T18 SPI Bluetooth module is the sole source of BLE requests. A
+ * pending UART session can shorten the idle grace after App has exited. */
+void t18ble_service(bool disc, bool ir_pending)
 {
-    if (s_busy) return;                            /* (the helper is switching Bluetooth on / off) */
+    if (s_busy || (!disc && !s_state && !s_lent && !s_shrunk && !s_retry_at)) return;
     int64_t now = esp_timer_get_time();
-    int disc = t18g_ble_discoverable();
     if (s_state == 0) {
-        if (disc && now >= s_retry_at) {
-            /* Bluetooth needs ~30 KB of internal RAM: when that is short, borrow the translator's memory first instead
-             * of letting the start fail half-way (2026-12-07: a failed start could take TamaNest down) */
-            if (!s_lent && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < BT_NEED_FREE && t18_bt_lend_memory()) {
-                s_lent = true;
-                ESP_LOGI(TAG, "MyMeets: internal RAM short - translator memory lent before Bluetooth starts");
-            }
-            s_state = 3; s_off_since = 0; if (!ctl(1)) { s_state = 0; s_retry_at = now + 2000000; }
+        if (!disc) { restore_memory(); s_retry_at=0; return; }
+        if (now < s_retry_at) return;
+        if (!s_lent && !s_shrunk && heap_caps_get_free_size(MALLOC_CAP_INTERNAL)<BT_NEED_FREE)
+            s_shrunk=t18_bt_shrink_memory(0);
+        if (!s_lent && heap_caps_get_free_size(MALLOC_CAP_INTERNAL)<BT_NEED_FREE)
+            s_lent=t18_bt_lend_memory();
+        s_state=3; s_off_since=0; s_start_ok=0;
+        if (!ctl(1)) {
+            s_state=0; s_retry_at=now+2000000;
+            restore_memory();
         }
         return;
     }
-    if (s_state == 3) {                            /* the helper has tried */
-        if (s_start_ok) { s_state = 1; return; }
-        s_state = 0;
-        if (!s_lent && t18_bt_lend_memory()) { s_lent = true; s_retry_at = now; }   /* not enough fast memory: the translator's, then again */
-        else { s_retry_at = now + 2000000; if (s_lent) { t18_bt_unlend_memory(); s_lent = false; } }
+    if (s_state == 3) {
+        if (s_start_ok) {s_state=1;return;}
+        s_state=0;
+        if (disc && !s_lent && t18_bt_lend_memory()) {s_lent=true;s_retry_at=now;}
+        else {s_retry_at=now+2000000;restore_memory();}
         return;
     }
     if (s_state == 2) {
         if (now >= s_stop_at) {
-            if (s_game_conn) { t18g_ble_connect(0); s_game_conn = 0; t18rec_ble(0, 0, 0); }
-            s_state = 4; if (!ctl(2)) { ble_end(); s_busy = 0; }
+            if (s_game_conn) {t18g_ble_connect(0);s_game_conn=0;t18rec_ble(0,0,0);}
+            s_state=4;
+            if (!ctl(2)) ble_end();
         }
         return;
     }
-    if (s_state == 4) {                            /* off: the memory back */
-        s_state = 0;
-        if (s_lent) { t18_bt_unlend_memory(); s_lent = false; }
+    if (s_state == 4) {
+        s_state=0; s_retry_at=0; restore_memory();
+        return;
+    }
+    if (!disc && ir_pending) {
+        stop_advertising();
+        s_stop_at=now+(s_conn ? 300000 : 0);
         return;
     }
     /* the game learns of a phone when it connects (before it subscribes, as with the real module) */
@@ -260,13 +280,14 @@ void t18ble_service(void)
             if (rc != 0) break;                    /* (busy: again next time) */
             s_tx_t = s_tx_t + 1; s_tx_n++;
         }
-    /* the game no longer wants to be found: 2 s for the last answers, then off */
+    /* Allow final phone traffic to drain normally. Once the guest has
+     * explicitly switched to IR, no new phone packets can be consumed. */
     if (disc) s_off_since = 0;
-    else if (!s_off_since) s_off_since = now;
-    else if (now - s_off_since > 2000000 && (s_tx_t == s_tx_h || !c)) {
-        uint16_t h = s_conn_h;
-        ble_gap_adv_stop();
-        if (c && h != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(h, BLE_ERR_REM_USER_CONN_TERM);
-        s_state = 2; s_stop_at = now + 300000;
+    else {
+        if (!s_off_since) s_off_since=now;
+        if (now-s_off_since>2000000 && (s_tx_t==s_tx_h || !c)) {
+            stop_advertising();
+            s_stop_at=now+(c ? 300000 : 0);
+        }
     }
 }

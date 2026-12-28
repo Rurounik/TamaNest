@@ -5,23 +5,32 @@
  * Timing uses guest ticks, not wall-time delays or injected outcomes. */
 #include "epson6200.h"
 #include "classic_dm_opponents.h"
+#include "dm_battle_policy.h"
+#include "dm_cross_sprite.h"
 typedef struct {
     ep_cpu peer;
     uint8_t *roms[4];
+    uint32_t rom_sizes[4];
     uint64_t start,peer_start,press_at,release_at,timeout;
     uint16_t edges[2];
-    uint8_t choice;
+    uint8_t player_version,peer_version,peer_species;
+    dm_cross_sprite sprite;
     bool active,success,prev_low[2];
 } cl_dm_link;
 static inline bool cl_dm_waiting(const ep_state *s){return s->ram[9]==5&&s->ram[10]==2&&!(s->io[0x7d]&4);}
 static inline bool cl_dm_battling(const ep_state *s){return s->ram[9]==5&&s->ram[10]>=3;}
 static inline bool cl_dm_low(const ep_cpu *c){return (c->s.io[0x7d]&4)&&!(c->s.io[0x62]&1);}
-static inline bool cl_dm_start(cl_dm_link *l,ep_cpu *c,uint32_t random){
+static inline bool cl_dm_start(cl_dm_link *l,ep_cpu *c,dm_rng_fn rng){
     if(l->active||!cl_dm_waiting(&c->s)||c->s.keys||c->osc3!=1060000u)return false;
-    unsigned options[8],n=0;for(unsigned i=0;i<4;i++)if(l->roms[i]){options[n++]=2*i;options[n++]=2*i+1;}
-    if(!n)return false;
-    l->choice=options[random%n];ep_reset_profile(&l->peer,l->roms[l->choice/2],EP_ROM_BYTES,1060000u);
-    l->peer.s=cl_dm_opponents[l->choice];ep_keys(&l->peer,0);
+    unsigned available=0;for(unsigned i=0;i<4;i++)if(l->roms[i])available|=1u<<i;
+    dm_opponent pick;if(!dm_choose_opponent(c->s.ram[11],available,rng,&pick))return false;
+    l->peer_version=pick.version;l->peer_species=pick.species;
+    dm_sprite_begin(&l->sprite,c->s.ram[11]);
+    /* Same-version battle already uses its own native graphics. */
+    if(pick.version==l->player_version)l->sprite.engaged=false;
+    ep_reset_profile(&l->peer,l->roms[pick.version],l->rom_sizes[pick.version],1060000u);
+    l->peer.s=cl_dm_opponents[2u*pick.version+(pick.species==4u)];
+    l->peer.s.ram[11]=pick.species;ep_keys(&l->peer,0);
     l->start=c->s.ticks;l->peer_start=l->peer.s.ticks;
     l->press_at=ep_profile_wall_ticks(100000,1060000u);l->release_at=ep_profile_wall_ticks(200000,1060000u);
     l->timeout=ep_profile_wall_ticks(4000000,1060000u);
@@ -33,7 +42,8 @@ static inline void cl_dm_end(cl_dm_link *l,ep_cpu *c,bool success){l->active=fal
 /* A call advances the player exactly one instruction; the opponent catches up
  * in guest time first. Ties go to the player, matching the host matrix. */
 static inline void cl_dm_step(cl_dm_link *l,ep_cpu *c){
-    if(!l||!l->active){ep_step(c);return;}
+    if(!l){ep_step(c);return;}
+    if(!l->active){dm_sprite_step(&l->sprite,c,l->roms[l->peer_version],l->rom_sizes[l->peer_version],l->peer_version,l->peer_species,l->success);return;}
     uint64_t elapsed=c->s.ticks-l->start;
     while(l->peer.s.ticks-l->peer_start<elapsed){
         uint64_t t=l->peer.s.ticks-l->peer_start;

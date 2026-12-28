@@ -21,6 +21,8 @@ static inline void xe_mov(xe_t *e, int ar, int as)          { xe_or(e, ar, as, a
 static inline void xe_neg(xe_t *e, int ar, int at)          { xe_24(e, xe_rrr(6, 0, ar, 0, at, 0)); }
 static inline void xe_addx4(xe_t *e, int ar, int as, int at){ xe_24(e, xe_rrr(10, 0, ar, as, at, 0)); }
 static inline void xe_mull(xe_t *e, int ar, int as, int at) { xe_24(e, xe_rrr(8, 2, ar, as, at, 0)); }
+static inline void xe_muluh(xe_t *e, int ar, int as, int at) { xe_24(e, xe_rrr(10, 2, ar, as, at, 0)); }   /* (2026-12-27, checked: a22340 = muluh a2,a3,a4) */
+static inline void xe_mulsh(xe_t *e, int ar, int as, int at) { xe_24(e, xe_rrr(11, 2, ar, as, at, 0)); }   /* (b22340 = mulsh a2,a3,a4) */
 static inline void xe_moveqz(xe_t *e, int ar, int as, int at) { xe_24(e, xe_rrr(8, 3, ar, as, at, 0)); }
 static inline void xe_movnez(xe_t *e, int ar, int as, int at) { xe_24(e, xe_rrr(9, 3, ar, as, at, 0)); }
 static inline void xe_saltu(xe_t *e, int ar, int as, int at) { xe_24(e, xe_rrr(6, 2, ar, as, at, 0)); }

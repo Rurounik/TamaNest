@@ -1,6 +1,8 @@
 /* Peripherals based on tamaemu periph.c, without infrared/NFC/sound protocols and
  * without floating point. Time comes from counted cycles. */
 #include "tc.h"
+#include "tn4u/tn4u_core.h"
+#include "esp_attr.h"
 #define CMU_BASE 0x301B00u
 #define IOB(a) e->ioram[(a) - e->dev.io_base]
 #define IR_BASE  0x300B10u
@@ -73,35 +75,145 @@ static void itc_scan(Emu *e);
  * acknowledged with its address, a read returns the register. Not saved with the session (the chip
  * powers up again). */
 #define IR_TRIG (IR_BASE + 5u)
-static struct { uint8_t reg[0x40], q[16], fifo_n, q_n, wr, tx; } g_pn;
+static EXT_RAM_BSS_ATTR struct { uint8_t reg[0x40], q[192], fifo_n, q_n, wr, tx;   /* (TamaNest: PSRAM, only the 4U uses it) */
+    uint8_t fifo[64], fifo_pos, real_fifo, field, mode; unsigned polls, activity; bool touched;
+    uint32_t ph, pn_bytes;   /* (TamaNest 2026-12-19) hash and count of the UART traffic since the last poll-loop pass */
+} g_pn;
+static bool tn4u_enabled, tn4u_irq_owned, tn4u_exact, tn4u_bump_active;
+static uint64_t tn4u_adc_due;
+static uint32_t tn4u_skip_cycles;
+/* R37: owner-task-only, no heap or save-layout changes. A bounded PC histogram
+ * is sampled at existing peripheral ticks; it is not an instruction trace. */
+static EXT_RAM_BSS_ATTR struct { uint32_t pc[8], hits[8], samples, short_cycles, tick_host_sum; } tn4u_r37;
+static void tn4u_r37_reset(void) { memset(&tn4u_r37,0,sizeof tn4u_r37); }
+static void __attribute__((noinline)) tn4u_r37_sample(uint32_t pc,uint32_t host_tick) {
+    unsigned empty=8;
+    tn4u_r37.samples++; tn4u_r37.tick_host_sum+=host_tick;
+    for(unsigned i=0;i<8;i++) {
+        if(tn4u_r37.hits[i] && tn4u_r37.pc[i]==pc){tn4u_r37.hits[i]++;return;}
+        if(!tn4u_r37.hits[i])empty=i;
+    }
+    if(empty<8){tn4u_r37.pc[empty]=pc;tn4u_r37.hits[empty]=1;return;}
+    /* Misra-Gries: bounded memory, counts are lower bounds. */
+    for(unsigned i=0;i<8;i++)tn4u_r37.hits[i]--;
+}
+void tc_tn4u_bump_perf(uint32_t out[6]) {
+    unsigned best=0;
+    for(unsigned i=1;i<8;i++)if(tn4u_r37.hits[i]>tn4u_r37.hits[best])best=i;
+    out[0]=tn4u_r37.samples;out[1]=tn4u_r37.hits[best]?tn4u_r37.pc[best]:0;
+    out[2]=tn4u_r37.hits[best];out[3]=tn4u_r37.short_cycles;
+    out[4]=tn4u_r37.samples?tn4u_r37.tick_host_sum/tn4u_r37.samples:0;
+    tn4u_r37.hits[best]=0;best=0;
+    for(unsigned i=1;i<8;i++)if(tn4u_r37.hits[i]>tn4u_r37.hits[best])best=i;
+    out[5]=tn4u_r37.hits[best]?tn4u_r37.pc[best]:0;
+    tn4u_r37_reset();
+}
+void tc_tn4u_exact(bool exact) { tn4u_exact=exact; }
+void tc_tn4u_bump_end(void) { tn4u_bump_active=false; }
+uint32_t tc_tn4u_skipped(void) { return tn4u_skip_cycles; }
+static unsigned tn4u_native_mode;
+void tc_tn4u_select_mode(unsigned m) { tn4u_native_mode=m; if(m)g_pn.mode=(uint8_t)m; }
+static EXT_RAM_BSS_ATTR tn4u_radio pn_card;
+static EXT_RAM_BSS_ATTR tn4u_peer pn_peer;
+void tc_tn4u_begin(uint8_t *reply) { tn4u_radio_init(&pn_card,reply); }
+void tc_tn4u_detach(void) { tn4u_radio_init(&pn_card,NULL); tn4u_peer_init(&pn_peer,NULL,0); }
+void tc_tn4u_enable(bool enabled) { tn4u_enabled=enabled; if(!enabled) tn4u_irq_owned=false; }
+void tc_tn4u_end(void) { tn4u_exact=false; tn4u_bump_active=false; tn4u_adc_due=0; tn4u_skip_cycles=0; tn4u_native_mode=0; tc_tn4u_enable(false); tn4u_radio_clear(&pn_card); tn4u_radio_init(&pn_card,NULL); tn4u_peer_init(&pn_peer,NULL,0); memset(&g_pn,0,sizeof g_pn); }
+bool tc_tn4u_stage(const uint8_t *p,size_t n) { return tn4u_radio_stage(&pn_card,p,n); }
+void tc_tn4u_clear(void) { tn4u_radio_clear(&pn_card); tn4u_peer_init(&pn_peer,pn_peer.rx,pn_peer.rx_cap); }
+void tc_tn4u_peer_buffer(uint8_t *rx,size_t cap) { tn4u_peer_init(&pn_peer,rx,cap); }
+bool tc_tn4u_peer_stage(const uint8_t *p,size_t n) { return tn4u_peer_stage(&pn_peer,p,n); }
+bool tc_tn4u_peer_ack(void) { return pn_peer.ack; }
+bool tc_tn4u_peer_failed(void) { return pn_peer.failed; }
+const uint8_t *tc_tn4u_peer_done(size_t *n) { *n=pn_peer.rx_len; return pn_peer.done?pn_peer.rx:NULL; }
+unsigned tc_tn4u_activity(void) { return g_pn.activity; }
+unsigned tc_tn4u_poll(unsigned *mode) { *mode=g_pn.mode; return g_pn.polls; }
+bool tc_tn4u_card_active(void) { return pn_card.armed; }
+bool tc_tn4u_card_read(void) { return pn_card.full_read && !pn_card.awaiting_ack; }
+bool tc_tn4u_rf_open(void) { return (g_pn.reg[1]&0x10)==0 && (g_pn.reg[0x14]&3)==3; }
+/* The PN512 state is not serialized by the upstream emulator. A restored
+ * room save can already be waiting for the hardware RF-on IRQ. Reconstruct
+ * only the passive field detector, and only before the first guest UART access. */
+void tc_tn4u_resume_idle(Emu *e) {
+    if (!tn4u_enabled || g_pn.touched || g_pn.field || !e->dev.nfc_pn512 || !(IOB(0x3002A6)&0x10)) return;
+    g_pn.reg[1]=0x30; g_pn.reg[3]=0x82; g_pn.reg[0x14]=0x80; g_pn.reg[0x15]=0x40; g_pn.reg[0x37]=0x82;
+    g_pn.reg[0x11]=0x3f; g_pn.reg[0x1f]=0xeb;
+}
+bool tc_tn4u_field_ready(void) { return tn4u_enabled && !pn_card.armed && !pn_peer.armed && !g_pn.field && (g_pn.reg[1]&0x30)==0x30 && (g_pn.reg[3]&2); }
+/* R36b: wait for the guest to consume RF-on and arm RF-off. Never
+ * send the falling edge before the UART has drained or into a card/peer. */
+bool tc_tn4u_field_off_ready(void) {
+    return tn4u_enabled && tn4u_exact && tn4u_bump_active && g_pn.field &&
+           !pn_card.armed && !pn_peer.armed && !g_pn.tx && !g_pn.q_n &&
+           !tn4u_irq_owned && (g_pn.reg[3]&1) &&
+           (!(g_pn.reg[3]&2) || !(g_pn.reg[5]&2));
+}
+uint32_t tc_tn4u_bump_rf_state(void) {
+    return ((uint32_t)g_pn.reg[3]<<24)|((uint32_t)g_pn.reg[5]<<16)|
+           ((uint32_t)g_pn.q_n<<8)|(g_pn.tx?4u:0u)|(tn4u_irq_owned?2u:0u)|(g_pn.field?1u:0u);
+}
+static void pn_field_irq(Emu *e,uint8_t edge) {
+    g_pn.reg[5]|=edge;
+    if (g_pn.reg[3]&edge) { tn4u_irq_owned=true; IOB(0x3002A9)|=0x10; itc_scan(e); }
+}
+void tc_tn4u_field(Emu *e,bool on) {
+    if (!tn4u_enabled || !e || !e->dev.nfc_pn512 || g_pn.field==on) return;
+    g_pn.field=on; if(on && tn4u_exact) { tn4u_bump_active=true; tn4u_r37_reset(); } pn_field_irq(e,on?2:1);
+}
+static void pn_radio_send(void) {
+    uint8_t *r=g_pn.reg;
+    if (!tn4u_enabled || !g_pn.fifo_n || (r[1]&15)!=0x0c) return;
+    uint8_t cmd=g_pn.fifo[0];
+    /* 4U+ decomp: reader WUPA with TxAuto 40, app REQA with TxAuto CF.
+       Both modes use the native polling command as the advertising trigger. */
+    if (g_pn.fifo_n==1 && (cmd==0x26||cmd==0x52) && (r[0x14]&3)==3) {
+        if ((r[0x15]&0x8f)==0x8f && cmd==0x26) { if(!tn4u_native_mode)g_pn.mode=1; g_pn.polls++; }
+        else if ((r[0x15]&0x8f)==0x00 && (r[0x15]&0x40)) { if(!tn4u_native_mode)g_pn.mode=2; g_pn.polls++; }
+    }
+    bool reader=(r[0x14]&3)==3 && (r[0x15]&0xcf)==0x40;
+    bool card_speed=pn_card.armed && pn_card.iso && r[0x12]==0xa0 && r[0x13]==0xa0;
+    bool phone=(r[0x14]&3)==3 && ((r[0x15]&0xcf)==0xcf || (g_pn.mode==1 && pn_peer.armed && r[0x11]==0x7b));
+    if (!(reader || card_speed || phone || g_pn.field)) return;
+    uint8_t out[64]; size_t n=0;
+    if (pn_card.armed && g_pn.mode==2 && (reader || card_speed) && !g_pn.field)
+        n=tn4u_radio_exchange(&pn_card,g_pn.fifo,g_pn.fifo_n,out,sizeof out);
+    if (pn_peer.armed && g_pn.mode==1 && phone && !g_pn.field)
+        n=tn4u_peer_exchange(&pn_peer,g_pn.fifo,g_pn.fifo_n,out,sizeof out);
+    if (n) g_pn.activity++;
+    g_pn.fifo_n=(uint8_t)n; g_pn.fifo_pos=0; g_pn.real_fifo=1;
+    if (n) memcpy(g_pn.fifo,out,n);
+    r[6]=0; r[0x0c]&=(uint8_t)~7; r[4]|=n?0x60:0x41;
+}
 static const uint8_t pn_init[] = { 0x01, 0x20, 0x11, 0x3F, 0x14, 0x80, 0x15, 0x40, 0x18, 0x84, 0x19, 0x4D, 0x1F, 0xEB, 0x26, 0x48, 0x27, 0x88, 0x37, 0x82 };
 TC_SRAM static void pn_host_byte(Emu *e, uint8_t b)
 {
-    (void)e;
+    (void)e; g_pn.touched=true; g_pn.ph = (g_pn.ph ^ b) * 16777619u; g_pn.pn_bytes++;
     uint8_t *r = g_pn.reg, a = g_pn.wr & 0x3F, v;
     if (!r[0x37]) for (unsigned i = 0; i < sizeof pn_init; i += 2) r[pn_init[i]] = pn_init[i + 1];   /* power up */
     if (g_pn.wr) {                                      /* register write, acknowledged with the address */
         g_pn.wr = 0; v = b;
         if (a == 0x01) {                                /* Command: everything finishes at once */
             uint8_t c = v & 0x0F;
-            if (c == 0x0F) { r[0x37] = 0; g_pn.fifo_n = 0; }               /* SoftReset: power-up values again */
+            if (c == 0x0F) { r[0x37] = 0; g_pn.fifo_n = 0; g_pn.fifo_pos=0; g_pn.real_fifo=0; tn4u_radio_reset_link(&pn_card); tn4u_peer_reset_link(&pn_peer); }               /* SoftReset: power-up values again */
             else r[1] = (uint8_t)((v & 0x30) | ((c == 0x0C || c == 0x08 || c == 0x0D) ? c : 0));
             if (c == 0x03) r[5] |= 0x04;                /* CalcCRC done */
             if (c == 0x04) r[4] |= 0x50;                /* Transmit: Tx, Idle */
         } else if (a == 0x04 || a == 0x05) { if (v & 0x80) r[a] |= v & 0x7F; else r[a] &= (uint8_t)~v; }
-        else if (a == 0x09) { if (g_pn.fifo_n < 64) g_pn.fifo_n++; }
-        else if (a == 0x0A) { if (v & 0x80) g_pn.fifo_n = 0; }
+        else if (a == 0x09) { if (g_pn.fifo_n < 64) g_pn.fifo[g_pn.fifo_n++]=v; g_pn.fifo_pos=0; g_pn.real_fifo=0; }
+        else if (a == 0x0A) { if (v & 0x80) { g_pn.fifo_n = 0; g_pn.fifo_pos=0; g_pn.real_fifo=0; } }
         else if (a == 0x0C) { if (v & 0x40) r[4] |= 0x01; if (v & 0x20) g_pn.fifo_n = 10; r[a] = v & 0x1F; }
+        else if (a == 0x0D) { r[a]=v; if (v&0x80) pn_radio_send(); }
         else if (a < 0x06 || a > 0x08) r[a] = v;
     } else if (b & 0x80) {                              /* register read */
         a = b & 0x3F; v = r[a];
-        if (a == 0x09) { v = (uint8_t)(0xF0 ^ g_pn.fifo_n); if (g_pn.fifo_n) g_pn.fifo_n--; }   /* FIFO: some ID bytes */
+        if (a == 0x09) { v = g_pn.real_fifo ? (g_pn.fifo_n ? g_pn.fifo[g_pn.fifo_pos++] : 0) : (uint8_t)(0xF0 ^ g_pn.fifo_n); if (g_pn.fifo_n) g_pn.fifo_n--; }   /* FIFO: some ID bytes */
         else if (a == 0x0A) v = g_pn.fifo_n;
-        else if (a == 0x07) v = 0x60;
-        else if (a == 0x08) v = ((r[1] & 0x0F) == 0x0C || (r[1] & 0x0F) == 0x08) ? 0x05 : 0x00;
+        else if (a == 0x07) v = (uint8_t)(0x60 | (g_pn.field ? 0x84 : 0));
+        else if (a == 0x08) v = (tn4u_enabled && pn_card.armed && pn_card.pps && g_pn.real_fifo && g_pn.fifo_n) ? 1 : (((r[1] & 0x0F) == 0x0C || (r[1] & 0x0F) == 0x08) ? 0x05 : 0x00);
         a = v;
-    } else { g_pn.wr = (uint8_t)(0x40 | b); return; }
-    if (g_pn.q_n < sizeof g_pn.q) g_pn.q[g_pn.q_n++] = a;
+    } else { g_pn.wr = (uint8_t)(0x40 | b); if(tn4u_enabled) g_pn.tx=1; return; }
+    g_pn.ph = (g_pn.ph ^ (0x100u | a)) * 16777619u;
+    if (g_pn.q_n < (tn4u_enabled ? sizeof g_pn.q : 16u)) g_pn.q[g_pn.q_n++] = a;
     g_pn.tx = 1;
 }
 TC_SRAM static void pn_tick(Emu *e)
@@ -116,6 +228,39 @@ TC_SRAM static void pn_tick(Emu *e)
     if (f) { IOB(0x300286) |= f; itc_scan(e); }
 }
 
+/* ---- 4U BUMP: steady poll-loop passes (TamaNest 2026-12-19) ------------------------------------
+ * While a BUMP searches for the other toy, the game polls the PN512 in a loop (4U+ 0x252de28, 4U 0x24f5c78):
+ * send three register reads (0x0A, 0x08, 0x06) through its UART ring buffers, wait for the three answers (six
+ * UART interrupts), check them and the time, go round again. Our chip model answers the same every time, so a pass
+ * leaves the game exactly as the pass before did (the ring buffers reset at every send). Once two passes in a row
+ * had the same traffic and interrupts, the next passes up to the next peripheral event (a timer interrupt
+ * changes the time the loop looks at) are counted as done: about 70,000 UART interrupts per second of game time
+ * stopped emulation at ~15 % speed on the ESP. The UART is idle at the back edge, so nothing is left half-done. */
+static struct { uint64_t cyc; uint32_t pc, ph, irq, len, bytes; uint8_t steady; } g_pass; static uint32_t g_pass_dirq;
+uint32_t tc_tn4u_pass_skip(Emu *e, uint32_t iaddr, uint64_t cyc, uint64_t ziel, int32_t left)
+{
+    uint32_t ph = g_pn.ph, irq = tc_prof.irq_taken, bytes = g_pn.pn_bytes, skip = 0;
+    g_pn.ph = 2166136261u; g_pn.pn_bytes = 0;
+    bool idle = !g_pn.tx && !g_pn.q_n && !(IOB(IR_STAT) & 0x01u) && !(IOB(0x300286) & 0x30u) && !e->pending_irq;
+    if (g_pass.pc == iaddr && idle && cyc > g_pass.cyc) {
+        uint32_t len = (uint32_t)(cyc - g_pass.cyc), dirq = irq - g_pass.irq;
+        bool same = ph == g_pass.ph && bytes == g_pass.bytes && bytes == 3u && dirq == g_pass_dirq && dirq <= 8u &&
+                    len + 600u > g_pass.len && g_pass.len + 600u > len;
+        g_pass.steady = same ? (uint8_t)(g_pass.steady < 2 ? g_pass.steady + 1 : 2) : 0;
+        g_pass.len = len; g_pass_dirq = dirq;
+        if (g_pass.steady >= 2 && len >= 200u) {
+            uint64_t due = e->last_tick + periph_next(e);
+            if (due > ziel) due = ziel;
+            uint64_t room = due > cyc + 1u ? due - cyc - 1u : 0;   /* (like the delay skip: past the 256-cycle tick, up to the next real event) */
+            (void)left;
+            uint64_t n = room / len;
+            if (n) { skip = (uint32_t)(n * len); g_pass.cyc = cyc + skip; g_pass.irq = irq; g_pass.ph = ph; g_pass.bytes = bytes; return skip; }
+        }
+    } else g_pass.steady = 0;
+    g_pass.pc = iaddr; g_pass.cyc = cyc; g_pass.irq = irq; g_pass.ph = ph; g_pass.bytes = bytes;
+    return 0;
+}
+
 #ifdef TC_IRLINK
 /* ---- 1.6.9: infrared to another Paradise ---------------------------------------------------------
  * As tamaemu's periph.c (ir_tx_byte, ir_rx_poll, the session gating of the P's and the peer-detect flag),
@@ -126,11 +271,24 @@ TC_SRAM static void pn_tick(Emu *e)
 #define IR_BAUD_HI (IR_BASE + 7u)
 #define SIO_TX   0x301704u
 #define IR_CTX_STATE 0x4E4u
+extern uint32_t tc_ir_gated;
+extern uint8_t tc_ir_touched;
 int  tc_ir_avail(void);
 int  tc_ir_in(void);
 void tc_ir_out(uint8_t b);
 static struct { uint64_t tx_ready_at, rx_next_at; uint32_t mode_flag, ctx_ptr; uint8_t on; } g_ir;
-void tc_ir_setup(uint32_t mode_flag, uint32_t ctx_ptr) { g_ir.mode_flag = mode_flag; g_ir.ctx_ptr = ctx_ptr; g_ir.on = 1; }
+/* (TamaNest 2026-12-20) Plus Color / Hexagontchi infrared: no UART. The game toggles P03 (the IR LED's carrier, from a
+ * timer interrupt) in bursts = marks; the receiver P05 reads low while a mark arrives (tamaemu's GPIO model). The core
+ * tells the platform when a burst starts and ends (tc_irg_tx, guest cycles; a burst ends 150 us after its last edge)
+ * and asks it whether the receiver sees a mark now (tc_irg_rx_low). */
+void tc_irg_tx(int on, uint64_t cyc);
+int  tc_irg_rx_low(uint64_t cyc);
+uint64_t tc_irg_rx_next(uint64_t cyc);           /* guest cycles until the receiver next changes (0 = nothing planned) */
+static struct { uint8_t burst; uint64_t last; } g_irg;
+#define IRG_TX_BIT 0x08u
+#define IRG_CLOSE_CYC(e) ((uint64_t)mclk(e) * 150u / 1000000u)
+void tc_ir_setup(uint32_t mode_flag, uint32_t ctx_ptr) { memset(&g_ir, 0, sizeof g_ir); memset(&g_irg, 0, sizeof g_irg); g_ir.mode_flag = mode_flag; g_ir.ctx_ptr = ctx_ptr; g_ir.on = 1; tc_ir_quiet = 0; }
+void tc_ir_off(void) { g_ir.on = 0; g_irg.burst = 0; tc_ir_quiet = 0; }   /* (TamaNest 2026-12-20) the next game may not use the link */
 /* 8N1 byte time: the IR divisor clock is 576 kHz (tamaemu: base / (div + 1), 300..1000000 baud, else 115200) */
 TC_SRAM static uint64_t ir_byte_cycles(Emu *e)
 {
@@ -173,7 +331,7 @@ TC_SRAM static void ir_rx_poll(Emu *e)
     /* receiver not armed (or the P's not in a session): the byte is lost, but the peer-detect flag rises */
     if ((g_ir.mode_flag && !ir_session(e)) || !IOB(IR_TRIG)) {
         while (tc_ir_avail()) {
-            (void)tc_ir_in();
+            (void)tc_ir_in(); tc_ir_gated++;
             if (ir_session(e) != 1) { IOB(0x300287) |= 0x08u; itc_scan(e); }
         }
         return;
@@ -191,21 +349,29 @@ TC_SRAM static void ir_tick(Emu *e)
 {
     if (g_ir.tx_ready_at && e->cycles >= g_ir.tx_ready_at) { g_ir.tx_ready_at = 0; ir_tx_done_raise(e); }
     if (!e->dev.ir_gpio && !e->dev.nfc_pn512) ir_rx_poll(e);
+    if (g_irg.burst && e->cycles - g_irg.last > IRG_CLOSE_CYC(e)) { g_irg.burst = 0; tc_irg_tx(0, g_irg.last); }
 }
 TC_SRAM static void ir_write8(Emu *e, uint32_t a, uint8_t v)
 {
     uint8_t old_trig = IOB(IR_TRIG);
+    tc_ir_touched = 1;                               /* (2026-12-20) the game set up its IR port: the platform starts its link early */
     e->ioram[a - e->dev.io_base] = v;
     if (a == IR_BASE) ir_tx_byte(e, v);
     if (a == IR_TRIG && v && !old_trig) g_ir.rx_next_at = e->cycles + ir_byte_cycles(e);   /* receiver start: one byte time */
 }
 #endif
 
+uint32_t tc_ir_gated;                            /* (2026-12-20) bytes from the link thrown away: receiver not armed / no session */
+uint8_t tc_ir_touched;                           /* (2026-12-20) set on any IR register write, cleared by the platform */
+uint8_t tc_ir_quiet;                             /* (2026-12-20) set by the platform while its link radio is on; see io_read_quiet in tc_mem.c */
 uint32_t g_tc_rtc_wr;
 uint16_t g_tc_bat_adc = 0x350;
 uint32_t g_tc_bat_reads;
+#include "tc_mix.inc"
+
 void periph_write32(Emu *e, uint32_t a, uint32_t v)
 {
+    if (tc_is_mix(e)) { for (int i = 0; i < 4; i++) mix_write(e, a+i, v >> (8*i)); return; }
 #ifdef TC_IRLINK
     if (g_ir.on && a == SIO_TX) { ioram_w32(e, a, v); ir_tx_byte(e, (uint8_t)v); return; }
 #endif
@@ -217,6 +383,7 @@ void periph_write32(Emu *e, uint32_t a, uint32_t v)
 
 uint32_t periph_read32(Emu *e, uint32_t a)
 {
+    if (tc_is_mix(e)) { uint32_t v = 0; for (int i = 0; i < 4; i++) v |= (uint32_t)mix_read(e, a+i) << (8*i); return v; }
     if (a == SIO_STAT) return ioram_r32(e, a) & ~0x40u;
     if (a == SIO_RX) { uint32_t b = ioram_r32(e, a); IOB(IR_STAT) &= (uint8_t)~0x01u; return b; }
     return ioram_r32(e, a);
@@ -227,8 +394,9 @@ extern int g_iolog;
 #endif
 void periph_write8(Emu *e, uint32_t a, uint8_t v)
 {
+    if (tc_is_mix(e)) { mix_write(e, a, v); return; }
 #ifdef IOLOG
-    if (g_iolog) printf("IO %.4f %06x <- %02x pc=%08x\n", (double)e->cycles / e->dev.osc3_hz, a, v, e->pc);
+    if (g_iolog) printf("IO %.7f %06x <- %02x pc=%08x\n", (double)e->cycles / e->dev.osc3_hz, a, v, e->pc);
 #endif
 #ifndef NO_PN
     if (e->dev.nfc_pn512 && a == IR_BASE) { e->ioram[a - e->dev.io_base] = v; pn_host_byte(e, v); return; }
@@ -244,7 +412,13 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
         return;
     }
     if (a >= 0x300280 && a <= 0x30028F) { e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
-    if (a == 0x3002A9) { e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
+#ifdef TC_IRLINK
+    if (a == 0x300380 && g_ir.on && e->dev.ir_gpio && ((IOB(0x300380) ^ v) & IRG_TX_BIT)) {   /* carrier edge */
+        if (!g_irg.burst) { g_irg.burst = 1; tc_irg_tx(1, e->cycles); tc_ir_touched = 1; }
+        g_irg.last = e->cycles;
+    }
+#endif
+    if (a == 0x3002A9) { if (v&0x10) tn4u_irq_owned=false; e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
     if (a == 0x301900) { if (v & 1) e->ioram[a - e->dev.io_base] &= (uint8_t)~1u; return; }
     if (a >= 0x301910 && a <= 0x30192B) g_tc_rtc_wr++;   /* 1.6.8: the game sets its clock (main.c puts the Paradise's time back) */
     if (a == 0x300544 && (v & 0x06)) {     /* battery measurement: immediate (value from g_tc_bat_adc) */
@@ -252,8 +426,9 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
         IOB(0x300540) = (uint8_t)g_tc_bat_adc; IOB(0x300541) = (uint8_t)(g_tc_bat_adc >> 8);
         IOB(0x300548) = (uint8_t)g_tc_bat_adc; IOB(0x300549) = (uint8_t)(g_tc_bat_adc >> 8);
         g_tc_bat_reads++;
-        IOB(0x300287) |= 2;
-        itc_scan(e);
+        if (tn4u_enabled && tn4u_exact && tn4u_bump_active && e->dev.nfc_pn512) {
+            tn4u_adc_due=e->cycles+2048;
+        } else { IOB(0x300287) |= 2; itc_scan(e); }
         return;
     }
     if (a >= 0x300780 && a <= 0x3007AF) {
@@ -282,12 +457,20 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
 
 uint8_t periph_read8(Emu *e, uint32_t a)
 {
+    if (tc_is_mix(e)) return mix_read(e, a);
+#ifdef IOLOG
+    if (g_iolog && (a & ~0xFFu) == 0x300300u) printf("IOR %.7f %06x pc=%08x\n", (double)e->cycles / e->dev.osc3_hz, a, e->pc);
+#endif
     if (a == 0x300380) {
         uint8_t p06 = e->dev.debug_strap_high ? 0x00 : 0x40;   /* charger, no debug */
         uint8_t v = (uint8_t)((0x07u | p06) & ~(e->btn_mask & 7));
         if (e->dev.ir_gpio) v |= (uint8_t)(1u << e->dev.ir_gpio_rx_bit);  /* IR idles high */
+#ifdef TC_IRLINK
+        if (e->dev.ir_gpio && g_ir.on && tc_irg_rx_low(e->cycles)) v &= (uint8_t)~(1u << e->dev.ir_gpio_rx_bit);   /* a mark arrives */
+#endif
         return v;
     }
+    if (tn4u_enabled && e->dev.nfc_pn512 && a==0x300392) { uint8_t v=IOB(a); return (uint8_t)((v&~0x10u)|((g_pn.reg[5]&g_pn.reg[3]&3)?0:0x10)); }
     if (a == IR_RXDATA) { uint8_t v = e->ioram[a - e->dev.io_base]; IOB(IR_STAT) &= (uint8_t)~0x01u; return v; }
 #ifdef TC_IRLINK
     if (a == IR_STAT && g_ir.on) { uint8_t st = e->ioram[a - e->dev.io_base]; return (uint8_t)(e->cycles >= g_ir.tx_ready_at ? st | 0x02u : st & ~0x02u); }
@@ -300,7 +483,7 @@ void periph_buttons(Emu *e, uint8_t mask)
 {
     uint8_t newly = mask & (uint8_t)~e->btn_mask & 7;
     e->btn_mask = mask & 7;
-    if (newly) { IOB(0x300280) |= newly; itc_scan(e); }
+    if (newly) { IOB(tc_is_mix(e) ? 0x30034A : 0x300280) |= newly; itc_scan(e); }
 }
 
 static const uint32_t presc_div[8] = {1, 2, 4, 16, 64, 256, 1024, 4096};
@@ -351,6 +534,7 @@ static void itc_scan(Emu *e)
 {
     static const uint8_t vec_b[6] = {30, 34, 38, 42, 46, 50};
     e->pending_irq = 0; e->pending_level = 0; e->wake_req = false;
+    if (tc_is_mix(e)) { mix_irqs(e); return; }
     {
         uint8_t act = IOB(0x300270) & IOB(0x300280) & 0x0F;
         for (int p = 0; p < 4; p++) {
@@ -369,6 +553,7 @@ static void itc_scan(Emu *e)
         if (act & (1u << b_bit)) itc_consider(e, vec_b[x], lvl);
         if (act & (1u << a_bit)) itc_consider(e, vec_b[x] + 1u, lvl);
     }
+    if (tn4u_enabled && tn4u_irq_owned && e->dev.nfc_pn512 && (IOB(0x3002A6)&IOB(0x3002A9)&0x10)) { uint8_t lvl=IOB(0x3002A2)&7; itc_consider(e,88,lvl?lvl:1); }
     if (IOB(0x300277) & IOB(0x300287) & 4) { uint8_t lvl = (IOB(0x30026A) >> 4) & 7; itc_consider(e, 65, lvl ? lvl : 1); }
     if (IOB(0x300277) & IOB(0x300287) & 2) { uint8_t lvl = IOB(0x30026A) & 7; itc_consider(e, 64, lvl ? lvl : 1); }
     if (IOB(0x300277) & IOB(0x300287) & 0x08u) itc_consider(e, 68, 4);
@@ -522,7 +707,11 @@ void periph_rtc_ms(Emu *e)
 #endif
 void periph_tick(Emu *e, uint32_t cycles)
 {
+    if (tc_is_mix(e)) { mix_tick(e, cycles); return; }
     rtc_tick(e, cycles);
+    if (e->dev.nfc_pn512 && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
+        tn4u_adc_due=0; IOB(0x300287)|=2;
+    }
 #ifdef TC_IRLINK
     if (g_ir.on) ir_tick(e);
 #endif
@@ -545,9 +734,21 @@ void periph_tick(Emu *e, uint32_t cycles)
 }
 
 /* Cycles until the next peripheral event (timers, clock). */
-uint32_t periph_next(Emu *e)
+static uint32_t periph_next_(Emu *e);
+#ifdef TC_DIAG
+#include "esp_cpu.h"
+uint32_t periph_next(Emu *e) { uint32_t t0 = esp_cpu_get_cycle_count(); uint32_t v = periph_next_(e); tc_prof.pn_cyc += esp_cpu_get_cycle_count() - t0; tc_prof.pn_n++; return v; }
+#else
+uint32_t periph_next(Emu *e) { return periph_next_(e); }
+#endif
+static uint32_t periph_next_(Emu *e)
 {
+    if (tc_is_mix(e)) return mix_next(e);
     uint64_t best = 0xFFFFFFFFu;
+    if (e->dev.nfc_pn512 && tn4u_adc_due) {
+        uint64_t d=tn4u_adc_due>e->last_tick?tn4u_adc_due-e->last_tick:1;
+        if(d<best)best=d;
+    }
     uint32_t hz = mclk(e);
     if ((IOB(0x301904) & 1) && (IOB(0x300277) & 4)
 #ifdef RTC_MS
@@ -575,6 +776,10 @@ uint32_t periph_next(Emu *e)
         uint32_t n = (crb > cnt) ? crb - cnt : 1u;
         if (!eb) n = 0xFFFFFu;
         if (ea && cra && !t->a_fired && cra > cnt && cra - cnt < n) n = cra - cnt;
+        /* (TamaNest 2026-12-20) compare A already fired this period: the next one is after the wrap at B. Before, a timer
+         * with only its A interrupt on dropped out of the next-event time, so a game spinning on that interrupt (the
+         * Plus Color's IR carrier, 38 kHz) was fast-forwarded past it to the next other event (up to the 1-5 ms chunk end). */
+        else if (ea && cra && cra <= crb) { uint32_t w = ((crb > cnt) ? crb - cnt : 1u) + cra; if (w < n) n = w; }
         if (n == 0xFFFFFu) continue;
         uint64_t cyc = (uint64_t)n * presc_div[ck & 7];
         cyc = cyc > t->accum ? cyc - t->accum : 1;
@@ -585,6 +790,8 @@ uint32_t periph_next(Emu *e)
         uint64_t now = e->last_tick;
         if (g_ir.tx_ready_at) { uint64_t d = g_ir.tx_ready_at > now ? g_ir.tx_ready_at - now : 1u; if (d < best) best = d; }
         if (IOB(IR_TRIG) && tc_ir_avail()) { uint64_t d = g_ir.rx_next_at > now ? g_ir.rx_next_at - now : 1u; if (d < best) best = d; }
+        if (g_irg.burst) { uint64_t t = g_irg.last + IRG_CLOSE_CYC(e) + 1u, d = t > now ? t - now : 1u; if (d < best) best = d; }
+        if (e->dev.ir_gpio) { uint64_t d = tc_irg_rx_next(now); if (d && d < best) best = d; }
     }
 #endif
     return best ? (uint32_t)best : 1u;
@@ -594,6 +801,7 @@ uint32_t periph_next(Emu *e)
  * toggles (compare A below B), the frequency is clock / divider / (B+1). */
 uint32_t periph_tone_hz(Emu *e)
 {
+    if (tc_is_mix(e)) return mix_tone(e);
     uint8_t c = IOB(0x300786), ck = IOB(0x3007E0);
     if (!(c & 1) || !(ck & 8)) return 0;
     uint32_t cra = (uint32_t)(IOB(0x300780) | (IOB(0x300781) << 8));

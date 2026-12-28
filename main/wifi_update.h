@@ -1,13 +1,17 @@
-/* Wi-Fi for TamaNest updates (2026-11-22). Wi-Fi is only switched on while the UPDATE screen checks or downloads,
- * then switched off and its memory given back. */
+/* Wi-Fi setup, updates and shared network startup. The M!X worker owns
+ * its ESP-NOW station only during an active game connection. */
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
+/* Share the event loop with ESP-NOW without starting STA or a portal. */
+esp_err_t wifi_peer_prepare(void);
+
 typedef struct { char ssid[33]; int8_t rssi; bool secure; } wifi_ap_t;
 
+extern bool g_wifi_lean;                                    /* (2026-12-20) next wifi_on: 6 send buffers (radio inside a game) */
 esp_err_t wifi_on(void);                                   /* start the Wi-Fi station (no connection yet) */
 int wifi_scan(wifi_ap_t *out, int max);                    /* networks nearby, strongest first; -1 = error */
 /* Connect and wait for an address. Returns ESP_OK, ESP_ERR_TIMEOUT, or ESP_FAIL (reason in *why: "WRONG PASSWORD",

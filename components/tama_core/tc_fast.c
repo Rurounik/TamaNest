@@ -17,6 +17,7 @@ uint32_t tc_rom_reads;   /* (2026-11-21 measurement; counting switched off again
 static inline __attribute__((always_inline)) uint8_t *f_ramp(Emu *e, uint32_t a, uint32_t n)
 {
     if (a <= A0RAM_MAX - n) return e->a0ram + a;
+    if (a - 0x8000u <= 0x8000u - n && tc_is_mix(e)) return tc_mix_ram(e) + (a - 0x8000u);
     uint32_t o = a - 0x80000u;
     if (o <= IVRAM_MAX - n) return e->ivram + o;
     o = a - 0x84000u;
