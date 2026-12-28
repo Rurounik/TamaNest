@@ -74,11 +74,11 @@ static U ark_child(U *r,H *mem,U &sr,U &sb,const H *code,
     if(i>=count) {
         r[3]=count;r[4]=i;
         sr=nzsc(0,count,65535-i,count+65536-i);
-        ip=0x10c7f;at=0x10c1c;cost=5;
+        at=ip+28;ip+=127;cost=5;
     } else {
         put_pair(p+2,entry);put_pair(p-2,entry);
-        at=kind==1?0x10c5d:kind==2?0x10c68:0x10c73;
-        ip=kind==1?0x124af:kind==2?0x1d7d1:0x15995;
+        at=ip+(kind==1?93:kind==2?104:115);
+        ip=0x10000u|code[at+1-BOOT];
         r[1]=0;r[2]=H(entry);r[3]=entry>>16;r[4]=bp-1;r[0]=bp-5;
         sr=p[-4]=H(1|((entry>>16)<<10));p[-3]=H(at+2);cost=9;
     }
@@ -116,9 +116,9 @@ static bool ark_angle(U *r,H *mem,U &sr,U &sb,U &ip,U &at) {
     p[1]=p[14]=p[-3]=H(hi);p[2]=p[15]=H(x);
     p[3]=p[16]=p[-1]=p[-2]=p[-5]=p[-6]=p[35]=p[36]=0;
     p[33]=p[-8]=H(x<<12);p[34]=p[-7]=H(x>>4);
-    p[-9]=0xbd4d;p[-10]=H(nz((sr&0xfc00)|4,p[33]));
+    p[-9]=H(ip+113);p[-10]=H(nz((sr&0xfc00)|4,p[33]));
     r[0]=bp-11;r[1]=hi;r[2]=r[3]=0;r[4]=p[33];sb=hi>>12;
-    sr=(p[-10]&0xffc0)|5;ip=0x5fa92;at=0x4bd4b;
+    sr=(p[-10]&0xffc0)|5;at=ip+111;ip=ip==0x4bcdc?0x5fa92:ip==0x470c5?0x56598:0x51afa;
     return true;
 }
 
@@ -129,7 +129,7 @@ static bool ark_angle_result(U *r,H *mem,U &sr,U &ip,U &at) {
     for(U j=0;j<4;++j)p[4+j]=p[17+j]=H(r[j+1]);
     p[-2]=p[4];p[-1]=p[5];
     r[0]=bp-3;r[3]=r[1];r[4]=r[2];r[2]=bp-1;
-    sr&=0xfc00;ip=0x4bd78;at=ip-1; // CALL also probes the computation cache.
+    sr&=0xfc00;ip+=42;at=ip-1; // CALL also probes the computation cache.
     return true;
 }
 
@@ -185,7 +185,7 @@ static U ark_shade(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
 // low-word addition carry and the final nibble of the signed 8-bit shift.
 static U ark_transform_args(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
     const U bp=r[5];
-    const bool move=ip==0x12194,scale=ip==0x121c8;
+    const bool move=ip==0x12194 || ip==0x17e1b,scale=ip==0x121c8 || ip==0x17e4f;
     if(bp<10 || bp>=RAM-34 || r[0]+(move?7:5)!=bp)return 0;
     H *p=mem+bp;
     const U src=p[33];
@@ -196,10 +196,10 @@ static U ark_transform_args(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
         p[-6]=H(src+118);p[-5]=0;
         put_pair(p-4,pair(m+29)+(U(m[5])<<16));
         put_pair(p-2,pair(m+48)+(U(m[6])<<16));
-        r[1]=0;ip=0x121c5;
+        r[1]=0;ip+=49;
     } else {
         U value=U(int16_t(m[scale?53:68]))<<8;
-        ip=scale?0x121e3:0x12201;
+        ip+=scale?27:28;
         p[-4]=H(src+118);p[-3]=0;
         put_pair(p-2,value);
         sb=value>>28;
@@ -486,4 +486,51 @@ U ark_indices(U *r,H *mem,U &sr,U &ip,U &at,U left) {
     at=ip+(scan?41:34);
     if(!scan)ip=at+1;
     return j*(scan?25:23);
+}
+
+// Another D-Ark object list with a different record size and list header.
+// Only fold a valid, live entry. The loop exit and signed comparisons for
+// large or negative indices, pointers outside RAM and aliasing stay scalar.
+static bool ark_actor(U *r,H *mem,U &sr,U &ip,U &at,int &cost) {
+    U bp=r[5],sp=r[0];
+    if(bp>=RAM-24 || sp<8 || sp>=bp)return false;
+    H *p=mem+bp;
+    U list=p[23],index=p[0];
+    if(!list || list+26>=sp-6 || p[24] || p[1] || mem[list+20] || mem[list+26])return false;
+    U count=mem[list+19],base=mem[list+25],addr=base+147*index;
+    if(count>0x7fff || index>=count || !base || addr+2>=sp-6)return false;
+    p[6]=H(count);p[7]=0;p[8]=H(index);p[9]=0;p[10]=H(base);p[11]=0;
+    mem[sp]=0;mem[sp-1]=H(index);mem[sp-2]=0;mem[sp-3]=147;
+    mem[sp-4]=H(ip+45);mem[sp-5]=UNSP_Z|1;mem[sp-6]=H(bp);
+    r[1]=p[2]=H(addr);r[2]=p[3]=0;r[3]=addr+2;r[4]=mem[addr+2]&1;
+    sr=nzsc(0,r[4],65535,r[4]+65536);
+    at=ip+60;ip+=r[4]?63:61;cost=r[4]?4:2;
+    return true;
+}
+
+// One positive Newton step in the D-Ark transform library. Leave the
+// convergence branch to the cartridge. The divider consumes guest slots
+// including normalization and each subtraction. No floating point sqrt.
+U ark_root_step(U *r,H *mem,U &sr,U &sb,unsigned left) const {
+    const U bp=r[5];
+    if(bp<24 || bp>=RAM-13 || r[0]+1!=bp)return 0;
+    H *p=mem+bp;
+    U value=pair(p+12),previous=pair(p);
+    if(!value || !previous || ((value|previous)>>31))return 0;
+    // Reserve the worst case for these exact positive operands before
+    // touching the guest stack. The long path runs shift+1 iterations.
+    int shift=__builtin_clz(previous)-__builtin_clz(value);
+    if(left<26+(shift>0?118+27*(shift+1):96))return 0;
+    U flags=nz(sr,previous>>16);
+    p[-6]=H(flags);p[-5]=H(draw.root_step+11);
+    put_pair(p-4,value);put_pair(p-2,previous);put_pair(p+2,previous);
+    r[0]=bp-7;
+    unsigned slots=ark_ratio(r,mem,flags,sb,left-26,draw.ratio);
+    U sum=previous+(r[1]|(r[2]<<16));
+    U step=(sum>>1)|(sum&0x80000000u);
+    put_pair(p,step);put_pair(p+5,step);put_pair(p+7,previous);
+    r[0]=bp-1;r[1]=H(sum);r[2]=sum>>16;r[3]=step>>16;r[4]=previous>>16;
+    sb=((r[2]&1)<<3)|((sum&1)<<2)|((r[2]>>2)&3);
+    sr=nz(sr&0xfc00,r[4]);
+    return slots+26;
 }

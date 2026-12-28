@@ -65,23 +65,78 @@ static bool dv_send_integer(const uint16_t *image,const DcRegion *areas,unsigned
 // The UI owns the byte count and resets it when ESP-NOW borrows the strip.
 enum { DV_WIDE_STRIP=36*3*DV_SIDE*2 };
 static unsigned dv_extra_bytes=STRIP_BYTES;
+
+// D-Ark menus and walking backgrounds use a small palette. Store the
+// complete filtered cell, never a screen position. One UI-owned cache,
+// allocated in PSRAM for this session, optional even in Matrix mode.
+typedef struct {
+    uint16_t key[256];
+    DcCell cell[256];
+    uint32_t valid[8];
+} DvPalette;
+static DvPalette *dv_palette;
+static inline DcCell dv_cell3(DvPalette *cache,uint16_t raw)
+{
+    const unsigned i=((unsigned)raw*40503u>>8)&255;
+    uint32_t bit=1u<<(i&31);
+    uint32_t *seen=cache->valid+(i>>5);
+    if((*seen&bit) && cache->key[i]==raw)return cache->cell[i];
+    DcCell c=dc_cell(raw,3,FX_MATRIX);
+    cache->key[i]=raw;
+    cache->cell[i]=c;
+    *seen|=bit;
+    return c;
+}
+
+static void dv_matrix3(DvPalette *cache,uint16_t *dst,const uint16_t *src,int n)
+{
+    // Three rows, two distinct masks. All windows have an even width.
+    DcWord *out=(DcWord *)(void *)dst;
+    DcWord *bottom=out+3*n;
+    DcCell b={0};
+    for(int x=0;x<n;x+=2,out+=3,bottom+=3) {
+        DcCell a=x && src[x]==src[x-1]?b:dv_cell3(cache,src[x]);
+        b=src[x]==src[x+1]?a:dv_cell3(cache,src[x+1]);
+        out[0]=dc_pair(a.a,a.a);
+        out[1]=dc_pair(a.b,b.a);
+        out[2]=dc_pair(b.a,b.b);
+        bottom[0]=dc_pair(a.c,a.c);
+        bottom[1]=dc_pair(a.d,b.c);
+        bottom[2]=dc_pair(b.c,b.d);
+    }
+    memcpy(dst+3*n,dst,3*n*sizeof(*dst));
+}
 static bool dv_send_rows(const uint16_t *image,const DcRegion *areas,unsigned count,bool dual)
 {
     const int z=dc_zoom,x=(SCR_W-z*DV_SIDE)/2,y=(SCR_H-z*DV_SIDE)/2;
     const bool wide=dual && dv_extra_bytes>=DV_WIDE_STRIP;
+    bool split=false;
+    if(dv_ark_panel && !dual && !dc_extra) {
+        // Keep small updates (icons, clock, text) to one command per
+        // rectangle. Split only when a window would need several sends.
+        for(unsigned i=0;i<count;i++) {
+            const DcRegion a=areas[i];
+            if((a.r-a.l)*(a.b-a.t)*z*z>STRIP_BYTES/2){split=true;break;}
+        }
+    }
+    const int normal=split?STRIP_BYTES/2:STRIP_BYTES;
+    dual=dual || split;
     const bool plain=z>=3 && dc_effect==FX_OFF && !dc_lut && !dc_lcd && dc_sat==100;
     if(!dv_drain())return false;
+    // Never reuse a colour across settings changes or LUT replacement.
+    DvPalette *palette=z==3 && dc_effect==FX_MATRIX?dv_palette:NULL;
+    if(palette)memset(palette->valid,0,sizeof palette->valid);
     bool flip=wide;
     for(unsigned i=0;i<count;i++) {
         const DcRegion a=areas[i];
         const int width=z*(a.r-a.l);
         for(int t=z*a.t;t<z*a.b;) {
-            const int bytes=flip && wide?DV_WIDE_STRIP:STRIP_BYTES;
+            const int bytes=flip && wide?DV_WIDE_STRIP:normal;
             int rows=(bytes/(2*width))&~1;
-            if(z==4)rows&=~3;
+            if(z==4 && (!plain || !split))rows&=~3;
             else if(z==3 && (wide || !plain))rows-=rows%6;
             int end=t+rows<z*a.b?t+rows:z*a.b;
-            uint16_t *strip=flip?dc_extra:s_strip;
+            uint16_t *strip=flip?dv_spare_strip(split):s_strip;
             for(int v=t;v<end;) {
                 uint16_t *dst=strip+(v-t)*width;
                 if(!plain) {
@@ -90,6 +145,7 @@ static bool dv_send_rows(const uint16_t *image,const DcRegion *areas,unsigned co
                     const uint16_t *src=image+(v/z)*DV_SIDE+a.l;
                     if(v>t && !memcmp(src,src-DV_SIDE,(a.r-a.l)*sizeof(*src)))
                         memcpy(dst,dst-width*z,width*z*sizeof(*dst));
+                    else if(palette)dv_matrix3(palette,dst,src,a.r-a.l);
                     else dc_expand(dst,src,a.r-a.l);
                     v+=z;
                     continue;
@@ -102,7 +158,7 @@ static bool dv_send_rows(const uint16_t *image,const DcRegion *areas,unsigned co
                     uint16_t l=src[k],r=src[k+1];
                     p[0]=dc_pair(l,l);p[1]=dc_pair(l,r);p[2]=dc_pair(r,r);
                 }
-                int repeat=z==4?4:3-v%3;
+                int repeat=z==4?4-v%4:3-v%3;
                 if(v+repeat>end)repeat=end-v;
                 if(repeat>1)memcpy(dst+width,dst,width*sizeof(*dst));
                 if(repeat>2)memcpy(dst+2*width,dst,width*sizeof(*dst));

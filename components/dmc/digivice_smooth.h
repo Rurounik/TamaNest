@@ -39,6 +39,8 @@ int dv_run_video(Digivice *d,unsigned elapsed_us,unsigned keys,unsigned budget,D
 // May return DV_MORE early at a verified operation boundary.
 // Always run one turn, even when elapsed time rounds to zero. Keep the
 // unconsumed microseconds in the worker until the next call.
+// Remaining guest wait in microseconds, or zero outside a known wait.
+unsigned dv_wait_us(const Digivice *d);
 unsigned dv_work_us(const Digivice *d,unsigned due);
 int dv_work(Digivice *d,unsigned elapsed_us,unsigned keys,DvTween *out);
 

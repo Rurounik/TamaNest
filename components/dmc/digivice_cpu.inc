@@ -189,9 +189,18 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
     const H *code=reinterpret_cast<const H *>(boot);
     unsigned initial=budget;
     int cost=0;
-    if(word==0x9600 && ip==math_loop && budget>180 && memo)
-        return reuse(ip,sr,budget);
+    if(word==0x9600 && ip==math_loop && budget>180 && memo) {
+        unsigned used=reuse(ip,sr,budget);
+        if(used)return used;
+    }
     do {
+        if(ip==draw.root_step && !audio_sp && budget>=94) {
+            U used=ark_root_step(r,mem,sr,s.m_sb,budget);
+            if(used){budget-=used;at=ip+26;ip+=27;cost=6;break;}
+        }
+        if(ip==draw.actor && budget>=72 && !audio_sp && ark_actor(r,mem,sr,ip,at,cost)) {
+            budget-=72;break;
+        }
         if(word==0x9630 && budget>=75 &&
            (ip==draw.walk[0] || ip==draw.walk[1] || ip==draw.walk[2]) &&
            ark_walk(r,mem,sr,s.m_sb,ip,at,cost)) {
@@ -462,8 +471,8 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
 // and the exact instruction budget, including the final-byte ACK.
 // Anything outside a short, non-overlapping RAM transfer falls back.
 unsigned imu_transfer(U ip,U *r,unsigned left) {
-    const bool rd=ip==0x5dd1f;
-    if((!rd && ip!=0x5dcb7) || r[0]<7 || r[0]>=RAM-6)return 0;
+    const bool rd=ip==draw.sensor+104;
+    if(!draw.sensor || (!rd && ip!=draw.sensor) || r[0]<7 || r[0]>=RAM-6)return 0;
     H *sp=ram+r[0];
     U n=sp[4],addr=sp[5];
     if(!n || n>6 || sp[6] || !addr || addr+n>RAM || (addr<r[0]+7 && addr+n>r[0]-7) || sp[3]!=0x30)return 0;
@@ -483,7 +492,7 @@ unsigned imu_transfer(U ip,U *r,unsigned left) {
     }
     write16(0x78c1,ctrl);
     sp[-7]=1000;sp[-6]=ctrl;sp[-5]=H(r[0]-2);
-    sp[-4]=rd?0x145:0x105;sp[-3]=rd?0xdd6b:0xdcfe;
+    sp[-4]=H((rd?0x140:0x100)|(ip>>16));sp[-3]=H(ip+(rd?76:71));
     sp[-2]=H(n);sp[-1]=100;sp[0]=H(r[5]);sp[5]=H(addr+n);
     r[1]=r[4]=0;r[2]=ctrl;r[3]=0x78c1;
     return used;
@@ -809,6 +818,19 @@ unsigned local_run(unsigned budget) {
                     cost=6;budget-=3;at=ip+2;ip+=3;continue;
                 }
             }
+            // Load adjacent descriptor fields through the same bank.
+            // The first postincrement must stay inside this segment.
+            if(!trace && op==0xf02c && budget>=3 && ip-BOOT<PINNED/2-3 &&
+               code[ip-BOOT+1]==0x94f3 && H(r[3])!=65535) {
+                U last=code[ip-BOOT+2],src=((sr&0xfc00)<<6)|r[3];
+                if((last==0x98e3 || last==0x96e3) &&
+                   (src<RAM-1 || src-BOOT<PINNED/2-1)) {
+                    const H *field=src<RAM?mem+src:code+(src-BOOT);
+                    r[2]=field[0];r[3]=H(src+1);
+                    r[last==0x98e3?4:3]=field[1];sr=nz(sr,field[1]);
+                    at=ip+2;ip+=3;cost=6;budget-=3;continue;
+                }
+            }
             // DS setup followed by a load, optionally postincrementing.
             // Leave I/O, page faults and segment wrap to the normal bus.
             U read=code[ip-BOOT+1],dst=(read>>9)&7,src=read&7;
@@ -836,12 +858,30 @@ unsigned local_run(unsigned budget) {
                     U used=ark_begin(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
                     if(used){budget-=used;continue;}
                 }
-                if(!trace && ip==draw.ratio && budget>=68 && !audio_sp) {
-                    unsigned used=ark_ratio(r,mem,sr,s.m_sb,budget);
+                if(ip==draw.ratio && budget>=68 && !audio_sp && r[0]>=17 && r[0]<RAM-6) {
+                    // A cache miss inside a matrix calculation used to fall
+                    // back to interpreting every step of the nested divide.
+                    // Capture inputs before signed normalization mutates them.
+                    const U base=r[0];
+                    bool neg_a=false,neg_b=false;
+                    if constexpr(trace) {
+                        for(U j=1;j<=6;++j)load(base+j);
+                        neg_a=mem[base+4]>>15;neg_b=mem[base+6]>>15;
+                    }
+                    unsigned used=ark_ratio(r,mem,sr,s.m_sb,budget,ip);
                     if(used) {
-                        H *sp=mem+r[0];sr=sp[1];at=ip+158;
+                        if constexpr(trace) {
+                            // Only the long path leaves the shift counter at
+                            // -1. The two paths have different stack footprints.
+                            for(U j=0;j<=(r[4]==0xffff?13u:10u);++j)memo->write(base-j);
+                            if(neg_a){memo->write(base+3);memo->write(base+4);}
+                            if(neg_b){memo->write(base+5);memo->write(base+6);}
+                        }
+                        H *sp=mem+base;sr=sp[1];at=ip+158;
                         ip=((sr&63)<<16)|sp[2];r[0]+=2;
-                        cost=8;budget-=used;continue;
+                        cost=8;budget-=used;
+                        if constexpr(trace)if(r[0]>entry_sp || memo->overflow)break;
+                        continue;
                     }
                 }
                 // PUSH BP, optional SUB SP,#locals, ADD BP,SP,#1. Keep
@@ -921,9 +961,9 @@ unsigned local_run(unsigned budget) {
                         used=logical_shift64(r,sp,s.m_sb);at=ip+56;cost=8;
                     } else if(ip==draw.norm64) {
                         used=normalise64(r,sp);at=ip+37;cost=8;
-                    } else if(draw.imu && (ip==0x5dcb7 || ip==0x5dd1f)) {
+                    } else if(draw.imu && (ip==draw.sensor || ip==draw.sensor+104)) {
                         used=imu_transfer(ip,r,budget);
-                        if(used){at=ip==0x5dd1f?0x5dd98:0x5dd1e;cost=10;}
+                        if(used){at=ip+(ip==draw.sensor?103:121);cost=10;}
                     }
                     if(used) {
                         sr=sp[1];ip=((sr&63)<<16)|sp[2];r[0]+=2;
@@ -943,6 +983,15 @@ unsigned local_run(unsigned budget) {
             U x=H(r[a]),y,addr=0;
             if(!trace && budget>=2 && ip-BOOT<PINNED/2-4) {
                 const H *q=code+(ip-BOOT);
+                // The compiler clears a 32-bit local through R3 and R4.
+                // The paired stores leave the zero flag from the loads.
+                if(op==0x9640 && budget>=4 && q[1]==0x9840 &&
+                   (q[2]&0xffc0)==0xd600 && (q[2]&63)!=63 && q[3]==q[2]+513 &&
+                   r[5]<RAM-63 && !draw.has_bp(ip+2) && !draw.has_bp(ip+3)) {
+                    U dst=r[5]+(q[2]&63);
+                    mem[dst]=mem[dst+1]=0;r[3]=r[4]=0;sr=nz(sr,0);
+                    at=ip+3;ip+=4;cost=6;budget-=4;continue;
+                }
                 // Immediate value and its stack destination.
                 if((op&0xffc0)==0x9840 && (q[1]&0xffc0)==0xd800 &&
                    r[5]<RAM-63 && !draw.has_bp(ip+1)) {
@@ -977,7 +1026,7 @@ unsigned local_run(unsigned budget) {
                 if(op==0x0b0d && budget>=4 && ip-BOOT<PINNED/2-6 &&
                    q[2]==0x9600 && q[3]==0x9801 && q[4]==0x2b0d &&
                    q[5]==q[1] && r[5]<RAM && r[5]+q[1]<RAM-1 &&
-                   ip+3!=hw.delay) {
+                   ip+3!=hw.delay && ip+2!=draw.channels[0]) {
                     U index=r[5]+q[1];
                     r[3]=mem[index];r[4]=mem[index+1];
                     sr=nzsc(sr,index,q[1]^65535,r[5]+0x10000);
@@ -1154,6 +1203,29 @@ unsigned local_run(unsigned budget) {
                 continue;
             }
             sr=(sr&0x3ff)|(k<<10);cost=0;
+            // DS = immediate, R4 = literal, optional load. A peripheral
+            // or timer read must still stop at its own PC. Keep the high
+            // bank in SR even when only the first two operations fit.
+            if(!trace && budget>=2 && ip-BOOT<PINNED/2-5 &&
+               code[ip-BOOT+1]==0x990c) {
+                const H *q=code+(ip-BOOT);
+                U addr=(k<<16)|q[2];
+                r[4]=q[2];sr=nz(sr,r[4]);
+                at=ip+1;ip+=3;budget-=2;cost=4;
+                if(budget && ip!=hw.poll && (addr<RAM || addr-BOOT<PINNED/2)) {
+                    const H *field=addr<RAM?mem+addr:code+(addr-BOOT);
+                    if(q[3]==0x98e4 || q[3]==0x92e4) {
+                        r[q[3]==0x98e4?4:1]=field[0];sr=nz(sr,field[0]);
+                        at=ip++;--budget;cost=6;
+                    } else if(budget>=2 && q[3]==0x96f4 && q[4]==0x98e4 &&
+                              ip+1!=hw.poll && H(addr)!=65535 &&
+                              (addr<RAM-1 || addr-BOOT<PINNED/2-1)) {
+                        r[3]=field[0];r[4]=field[1];sr=nz(sr,field[1]);
+                        at=ip+1;ip+=2;budget-=2;cost=6;
+                    }
+                }
+                continue;
+            }
         } else if(mode==2 && !b && a<6 && (f==9 || f==13)) {
             U sp=r[0];
             if(f==13) {
@@ -1195,6 +1267,10 @@ unsigned local_run(unsigned budget) {
             r[2]=__builtin_clz((hi<<1)|1u)-16;
             cost=1;
         } else if(op==0xf165) {
+            // Consecutive no-ops still consume their full guest budget.
+            while(budget>1 && next-BOOT<PINNED/2-1 && code[next-BOOT]==0xf165) {
+                executed=next++;--budget;
+            }
             cost=3;
         } else break;
         at=executed;

@@ -40,6 +40,15 @@ static inline bool dv_blit(bool dual,int x,int y,int r,int b,uint16_t *data)
     return dual || dv_drain();
 }
 
+// When the radio or a fragmented heap leaves only the primary strip,
+// alternate its two DMA-aligned halves. At most one half is in flight.
+// The draw call fences the previous half, then the UI owns that half again.
+// The final drain is still required before changing mode or releasing RAM.
+static inline uint16_t *dv_spare_strip(bool split)
+{
+    return split?s_strip+STRIP_BYTES/4:dc_extra;
+}
+
 // A session may be closed even when the display driver is in error.
 // Keep the optional DMA allocation out of the heap until the bus recovers.
 // No waiting loop at shutdown, and at most one retained allocation.
@@ -288,14 +297,16 @@ static bool dv_send_pose(const DvTween *m,int phase,const DcRegion *areas,unsign
 #else
     const int x=(SCR_W-DV_SIDE*z)/2,y=(SCR_H-DV_SIDE*z)/2;
     if(!dv_drain())return false;
-    const bool dual=dc_extra!=NULL;
+    const bool split=dv_ark_panel && !dc_extra;
+    const bool dual=split || dc_extra!=NULL;
+    const int bytes=split?STRIP_BYTES/2:STRIP_BYTES;
     bool flip=false;
     for(unsigned j=0;j<count;j++) {
         const DcRegion a=areas[j];
-        int w=(a.r-a.l)*z,rows=(STRIP_BYTES/(2*w))&~1;
+        int w=(a.r-a.l)*z,rows=(bytes/(2*w))&~1;
         for(int t=a.t*z;t<a.b*z;t+=rows) {
             int end=t+rows<a.b*z?t+rows:a.b*z;
-            uint16_t *strip=flip?dc_extra:s_strip;
+            uint16_t *strip=flip?dv_spare_strip(split):s_strip;
             for(int v=t;v<end;v++) {
                 uint16_t *row=strip+(v-t)*w;
                 if(v!=t && dv_same_row(&pose,v)) {

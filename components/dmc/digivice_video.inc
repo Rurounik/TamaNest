@@ -49,6 +49,9 @@ const B *resident(U address) {
         if(state->index[i]==a/BLOCK)return dirty+i*BLOCK;
     unsigned hit=directory->lookup[a/PAGE];
     if(!hit || directory->slots[hit-1].address!=(a&~(PAGE-1)))return nullptr;
+    // A sealed source bypasses page(). Give pages used by the display
+    // the same second chance as CPU reads. Only the owner seals sources.
+    directory->slots[hit-1].used=1;
     return slot_data(hit-1)+a%PAGE;
 }
 bool seal_source(const Object *objects,unsigned i) {
@@ -212,15 +215,22 @@ void scale_boot() {
         for(int x=0;x<DV_SIDE;x++)dst[x]=src[canvas->column[x]];
     }
 }
-void scale_menu() {
-    // The native selector has a 96 px safe area including the arrows.
-    // Expand 3 samples to 4, centred, without interpolation or colour loss.
-    for(int y=0;y<DV_SIDE;y++) {
-        const H *src=pixels+(16+(y*3+1)/4)*DV_SIDE+16;
-        H *dst=menu_view+y*DV_SIDE;
-        for(int x=0;x<DV_SIDE;x+=4,src+=3,dst+=4) {
+void scale_menu(bool full=true) {
+    // Each group of three selector pixels maps to four display pixels.
+    // Reuse the projection outside the actual damage. The duplicated
+    // middle row is a copy, even on a full viewport change.
+    for(int sy=16;sy<112;++sy) {
+        int l=full?16:std::max(16,int(bounds.left[sy]));
+        int r=full?112:std::min(112,int(bounds.right[sy]));
+        if(l>=r)continue;
+        int first=(l-16)/3,limit=(r-16+2)/3;
+        int row=sy-16,y=(row*4+1)/3;
+        const H *src=pixels+sy*DV_SIDE+16+3*first;
+        H *base=menu_view+y*DV_SIDE+4*first,*dst=base;
+        for(int x=first;x<limit;++x,src+=3,dst+=4) {
             dst[0]=src[0];dst[1]=dst[2]=src[1];dst[3]=src[2];
         }
+        if(row%3==1)memcpy(base+DV_SIDE,base,(limit-first)*4*sizeof(H));
     }
 }
 // The high six bits are attributes, not part of the signed coordinates.
@@ -1141,7 +1151,7 @@ void finish_layers(DvTween *out,const B *count,unsigned first_layer,unsigned bas
         finish_motion(*out);
         memcpy(out->end,pixels,sizeof out->end);
     }
-    if(menu && (any || view_changed))scale_menu();
+    if(menu && (any || view_changed))scale_menu(repaint || !has_picture || view_changed);
     if(logo && (any || view_changed))scale_boot();
     if(menu || logo || view_changed) {
         // The capture stage compares these bounds against the last published view.

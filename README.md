@@ -1,17 +1,19 @@
-# Rurounik R70 · Test firmware for AMOLED 2.16″ and LCD 1.54″
+# Rurounik R71 · Test firmware for AMOLED 2.16″ and LCD 1.54″
 
 Based on WavieGotchi's TamaNest 1.18.0 and the [R69 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69).
-R70 brings the R63 devices and tools back to the R69 codebase. ON / Meets keeps
+R71 optimizes Digivice Color Evolution, especially D-Ark Red and Blue. It keeps
+the original cartridge timing, input, sound levels and saves. It includes the
+devices and automatic ROM organization restored in R70. ON / Meets keeps
 the R69 T18 core, frame handoff, M!X audio timing, item saves, DLC handling, Bluetooth
 and ESP-NOW. The link can buffer up to 8 KiB while waiting for the peer to join.
 
-The [R70 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
+The [R71 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
 builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
 or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
 because the generated configuration now limits routine logs to warnings and errors.
 The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
 
-## Guia rápido da R70
+## Guia rápido da R71
 
 Extraia o incremental sobre a pasta do projeto R69, com o projeto fechado. Use o CMD
 da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
@@ -63,7 +65,7 @@ continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhe
 conexão e gerenciamento do Bank, veja o [guia dos aparelhos](docs/R70_DEVICES.md).
 Use apenas ROMs dos seus próprios aparelhos.
 
-Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R70 está
+Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R71 está
 em teste nesta branch.
 
 ---

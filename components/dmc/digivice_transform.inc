@@ -36,8 +36,13 @@ struct StreamTransform {
         }
         for(int r=0;r<160;r++) {
             Complex a=work[r%32];
+            // Walk the same phase sequence without a remainder per tap.
+            // Preserve floating point accumulation order and PCM rounding.
+            int phase=r;
             for(int t=1;t<5;t++) {
-                Complex b=work[32*t+r%32].mul(twiddle[t*r%160]);
+                Complex b=work[32*t+r%32].mul(twiddle[phase]);
+                phase+=r;
+                if(phase>=160)phase-=160;
                 a.re+=b.re;a.im+=b.im;
             }
             a=a.mul(rot[r]);

@@ -159,7 +159,12 @@ int main(int argc,char **argv) {
         } else sum+=now_us()-now;
         // Model one tick on WAIT and a periodic yield for the worker.
         // Never inject a video deadline, adjust the ROM clock, or skip frames.
-        if((result==DV_WAIT && (!catchup || !dt)) || now>=relax) {
+        bool sleep_wait=result==DV_WAIT && (!catchup || !dt);
+        if(sleep_wait && dt && now<relax) {
+            auto left=dv_wait_us(d);
+            if(left && now_us()-last>=left)sleep_wait=false;
+        }
+        if(sleep_wait || now>=relax) {
             Time t=now_us();
             Time delay=1000-(t-origin)%1000;
             std::this_thread::sleep_for(microseconds(delay));

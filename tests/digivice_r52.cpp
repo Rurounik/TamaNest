@@ -13,7 +13,7 @@ static void opcodes(Digivice *d,Digivice *ref,std::mt19937 &rng) {
     constexpr U at=0x30000;
     H *q=reinterpret_cast<H *>(d->boot)+(at-BOOT);
     H *qref=reinterpret_cast<H *>(ref->boot)+(at-BOOT);
-    for(unsigned k=0;k<16;k++)for(unsigned trial=0;trial<10000;trial++) {
+    for(unsigned k=0;k<23;k++)for(unsigned trial=0;trial<10000;trial++) {
         U *r=a.m_r;
         for(int j=1;j<=4;j++)r[j]=H(rng());
         r[5]=0x2000;r[6]=(rng()&0xffc0)|(at>>16);r[7]=H(at);
@@ -56,6 +56,24 @@ static void opcodes(Digivice *d,Digivice *ref,std::mt19937 &rng) {
             reg%=63;
             program(3,{H(0x0040|off),H(0xd200|reg),H(0xd400|(reg+1))});
             break;
+        // R71. Exercise both RAM and ROM windows and every slice cutoff.
+        case 16:case 17: {
+            r[3]=trial&1?0x2030:BOOT+trial%1024;r[4]=0;
+            program(3,{0xf02c,0x94f3,H(k==16?0x96e3:0x98e3)});
+            break;
+        }
+        case 18:
+            reg%=63;
+            program(4,{0x9640,0x9840,H(0xd600+reg),H(0xd801+reg)});
+            break;
+        case 19:case 20:case 21: {
+            U ptr=trial&1?0x2020:BOOT+trial%0x50000;
+            if(k==21 && H(ptr)==65535)--ptr;
+            program(k==21?4:3,{H(0xfe00|(ptr>>16)),0x990c,H(ptr),
+                H(k==21?0x96f4:k==20?0x92e4:0x98e4),0x98e4});
+            break;
+        }
+        case 22:program(5,{0xf165,0xf165,0xf165,0xf165,0xf165});break;
         case 14:case 15:
             d->ram[0x2000]=(trial&1)?0x2020:BOOT+trial%1024;
             d->ram[0x2001]=0;
@@ -86,7 +104,7 @@ static void opcodes(Digivice *d,Digivice *ref,std::mt19937 &rng) {
             abort();
         }
     }
-    puts("160000 CPU comparisons passed");
+    puts("230000 CPU comparisons passed");
 }
 
 static void samples(Digivice *d,std::mt19937 &rng) {
@@ -157,12 +175,12 @@ static void clocks(Digivice *d) {
     d->reg(0x7a00)=0x2000;
     d->wait=true;d->ram[100]=65533;d->ram[0]=1;d->ram[105]=7;
     d->state->fraction=137;
-    assert(d->wrap_poll && dv_work_us(d,6000)==863);
+    assert(d->wrap_poll && dv_work_us(d,6000)==863 && dv_wait_us(d)==863);
     d->wrap_poll=false;
     assert(dv_work_us(d,6000)==613);
     d->wrap_poll=true;
     d->reg(0x78f8)=0x4000;
-    assert(dv_work_us(d,6000)==1000);
+    assert(dv_work_us(d,6000)==1000 && dv_wait_us(d)==1000);
     d->dac[1].us=19500;
     assert(dv_work_us(d,6000)==250);
     for(U pending=0;pending<=80000;pending+=13) {
@@ -176,6 +194,7 @@ static void clocks(Digivice *d) {
     assert(dv_work_us(d,6000)==6000);
     d->ram[105]=7;
     d->wait=false;
+    assert(dv_wait_us(d)==0);
     assert(dv_work_us(d,6000)==6000);
     puts("Clock wrap, fractional ticks and DAC boundaries passed");
 }

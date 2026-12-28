@@ -536,9 +536,7 @@ Digivice *dv_open(const char *path,U fp,const char **why) {
     *why="CHECK 32 MB ROM";
     d->model=dv_model(fp);
 #ifdef ESP_PLATFORM
-    // Keep headroom for the stream decoder, display and wireless services.
-    if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>96*1024)
-        d->staging=static_cast<B *>(heap_caps_malloc(PAGE,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    d->try_staging();
 #endif
     FILE *f=d->file=fopen(path,"rb");
     if(!d->model || !f || fseek(f,0,SEEK_END) || ftell(f)!=DV_BYTES ||
@@ -696,9 +694,7 @@ void dv_radio_memory(Digivice *d,bool contact) {
                   MALLOC_CAP_8BIT|(contact?MALLOC_CAP_SPIRAM:MALLOC_CAP_INTERNAL)));
     if(contact) {
         free(d->staging);d->staging=nullptr;
-    } else if(!d->staging && heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>96*1024) {
-        d->staging=static_cast<B *>(heap_caps_malloc(PAGE,MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
-    }
+    } else d->try_staging();
 #else
     (void)contact;
     auto *ram=static_cast<H *>(memory(RAM*sizeof(H)));
@@ -725,7 +721,7 @@ bool dv_battle_pad(const Digivice *d) { return d && d->battle_pad; }
 const H *dv_display(const Digivice *d) { return (d->menu_visible || d->boot_visible)?d->menu_view:d->pixels; }
 DvStats dv_stats(const Digivice *d) {
     return {d->capacity*PAGE/1024,d->reads,d->tile_hits,d->tile_misses,d->packets[0],d->packets[1],
-            d->io_ms,d->io_peak,d->staging?PAGE/1024:0,{d->stream_gap[0],d->stream_gap[1]},d->recovered};
+            d->io_ms,d->io_peak,d->staging?d->staging_bytes/1024:0,{d->stream_gap[0],d->stream_gap[1]},d->recovered};
 }
 U dv_last_render_us(const Digivice *d) {return d->last_render_us;}
 U dv_pc(const Digivice *d) {return d->pc;}
@@ -760,17 +756,21 @@ unsigned dv_slice_us(const Digivice *d,unsigned due) {
 // Stop a late host tick at a wait which the cartridge actually requested.
 // As for the DAC boundary, the caller keeps every remaining microsecond.
 // Do not infer a frame rate from the model, scene or last presentation.
-unsigned dv_work_us(const Digivice *d,unsigned due) {
-    unsigned step=dv_slice_us(d,due);
-    if(!d->wait || step<=250 ||
-       !(d->reg(0x7a00)&0x2000) || d->cpu.pc()!=d->hw.poll)return step;
+unsigned dv_wait_us(const Digivice *d) {
+    if(!d->wait || !(d->reg(0x7a00)&0x2000) || d->cpu.pc()!=d->hw.poll)return 0;
     U bp=d->cpu.m_core->m_r[5];
-    if(bp>=RAM-5)return step;
+    if(bp>=RAM-5)return 0;
     U elapsed=H(d->ram[0]-d->ram[bp]),ticks=d->poll_ticks(bp);
-    if(ticks<=elapsed || d->state->fraction>=250)return step;
+    if(ticks<=elapsed || d->state->fraction>=250)return 0;
     unsigned left=(ticks-elapsed)*250u;
     if(!d->active(0) && !d->active(1))left-=d->state->fraction;
-    return std::min(left,step);
+    return left;
+}
+unsigned dv_work_us(const Digivice *d,unsigned due) {
+    unsigned step=dv_slice_us(d,due);
+    if(!d->wait || step<=250)return step;
+    unsigned left=dv_wait_us(d);
+    return left?std::min(left,step):step;
 }
 bool dv_sound_active(const Digivice *d) {return d->sounding();}
 bool dv_music_active(const Digivice *d) {return d->active(1);}

@@ -50,6 +50,7 @@ void present(const uint16_t *img,const DvBounds *bounds,DvTween *pose,int first)
 #if CONFIG_TAMANEST_BOARD_LCD154
     dc_effect=FX_OFF;
 #else
+    static DvPalette cache;dv_palette=&cache;
     dc_effect=FX_MATRIX;dv_ark_panel=true;
 #endif
     DvBands bands;DcRegion a[8],rects[8];

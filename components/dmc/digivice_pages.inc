@@ -12,6 +12,25 @@ Directory *directory=nullptr;
 B *chunks[groups]={};
 U capacity=0,hand=0,recent=0,reads=0;
 B *staging=nullptr;
+U staging_bytes=PAGE;
+#ifdef ESP_PLATFORM
+void try_staging() {
+    if(staging)return;
+    // A full 8 KiB bounce buffer used to require 96 KiB free. A smaller
+    // DMA window still batches sectors. Reserve the task stacks, UI band
+    // and a contiguous allocation for the radio before accepting it.
+    constexpr U caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA|MALLOC_CAP_8BIT;
+    for(U bytes:{PAGE,PAGE/2,PAGE/4}) {
+        if(heap_caps_get_free_size(caps)<bytes+40*1024u)continue;
+        auto *p=static_cast<B *>(heap_caps_malloc(bytes,caps));
+        if(!p)continue;
+        if(heap_caps_get_largest_free_block(caps)>=16*1024u) {
+            staging=p;staging_bytes=bytes;break;
+        }
+        free(p);
+    }
+}
+#endif
 U io_ms=0,io_frac=0,io_peak=0;
 bool read_file(B *dst,U bytes) {
     // The BSP uses FAT on SDMMC. Give the host driver an aligned internal
@@ -19,7 +38,7 @@ bool read_file(B *dst,U bytes) {
     // Retain filesystem handling of fragmentation, seeks and errors.
     if(!staging)return fread(dst,1,bytes,file)==bytes;
     while(bytes) {
-        U n=std::min<U>(PAGE,bytes);
+        U n=std::min<U>(staging_bytes,bytes);
         if(fread(staging,1,n,file)!=n)return false;
         memcpy(dst,staging,n);dst+=n;bytes-=n;
     }

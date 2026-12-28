@@ -51,7 +51,7 @@ static bool bsp_lcd_present_strips(const bsp_lcd_rect_t *rect,unsigned n,
 #else
 enum { ESP_OK=0,s_disp=0 };
 static uint16_t second[STRIP_BYTES/2],wide[36*384],*dc_extra;
-static unsigned sends;
+static unsigned sends,split_posts;
 // A send can return before the peripheral consumed the buffer.
 // Hold the pointer and a reference copy until the explicit completion.
 // Touching the previous buffer, using it twice or handing off the
@@ -84,7 +84,10 @@ static int esp_lv_adapter_dummy_draw_blit(int display,int x,int y,int r,int b,
     assert(!display && !((x|y|r|b)&1));
     assert(!queued);
     assert((r-x)*(b-y)<=(data==wide?36*384:STRIP_BYTES/2));
-    assert(data==s_strip || data==dc_extra);
+    if(data==s_strip+STRIP_BYTES/4) {
+        assert(!dc_extra && (r-x)*(b-y)<=STRIP_BYTES/4);
+        ++split_posts;
+    } else assert(data==s_strip || data==dc_extra);
     if(track_rows) {
         assert(y>=sent_bottom);
         sent_bottom=b;
@@ -123,6 +126,25 @@ static bool colour_flush(const ColourFrame *f,const DcRegion *r,unsigned n) {
 }
 #include "digivice_panel.inc"
 #if !CONFIG_TAMANEST_BOARD_LCD154
+static void check_matrix(void) {
+    static uint16_t raw[128*128];
+    static DvPalette cache;
+    dv_palette=&cache;dc_zoom=3;dc_effect=FX_MATRIX;
+    const ColourFrame frame={raw,128,128,128};
+    const DcRegion full={0,0,128,128};
+    // Sweep RGB565, including hash collisions and repeated rows.
+    for(unsigned pass=0;pass<6;++pass) {
+        dc_extra=pass&1?second:NULL;
+        for(unsigned i=0;i<128*128;++i)raw[i]=pass<4?(uint16_t)(i+pass*16384):(i&31);
+        assert(dv_flush(&frame,&full,1) && !queued);
+        for(int y=0;y<384;++y)for(int x=0;x<384;++x) {
+            DcCell cell=dc_cell(raw[y/3*128+x/3],3,FX_MATRIX);
+            uint16_t pixel=y%3==2?(x%3==2?cell.d:cell.c):(x%3==2?cell.b:cell.a);
+            assert(panel[(48+y)*480+x+48]==__builtin_bswap16(pixel));
+        }
+    }
+    dc_extra=NULL;dv_palette=NULL;dc_effect=FX_OFF;
+}
 static void check_ui_wake(void) {
     // Negative control for the old wait. An unrelated UI wake can
     // outlive a change of scene and end that wait before the SPI bus.
@@ -253,12 +275,14 @@ static void check_transfer(int z) {
 #if !CONFIG_TAMANEST_BOARD_LCD154
         dc_extra=pass==0?NULL:pass==1?second:wide;
         dv_extra_bytes=pass==2?DV_WIDE_STRIP:STRIP_BYTES;
-        sends=0;sent_bottom=0;track_rows=true;
+        sends=split_posts=0;sent_bottom=0;track_rows=true;
 #endif
         memset(panel,0,sizeof panel);
         assert(dv_flush(&f,&full,1));
 #if !CONFIG_TAMANEST_BOARD_LCD154
-        assert(!queued);assert(sends==(z==4?(pass==2?24:40):(pass==2?16:24)));
+        assert(!queued);
+        assert(sends==(z==4?(pass==2?24:pass==1?40:80):(pass==2?16:pass==1?24:48)));
+        assert(split_posts==(pass==0?sends/2:0));
 #endif
         memcpy(shown,pixels,sizeof shown);
         for(int seq=0;seq<75;seq++) {
@@ -302,6 +326,7 @@ static void check_transfer(int z) {
 int main(void) {
 #if !CONFIG_TAMANEST_BOARD_LCD154
     dv_ark_panel=true;
+    check_matrix();
     check_ui_wake();
 #endif
     check_damage();

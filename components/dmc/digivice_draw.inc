@@ -12,8 +12,9 @@ struct DrawOps {
     U ark_fill=0,ark_search=0;
     U window=0,axes=0,bank[3]={},palette_row=0,div16=0;
     U magnitude=0,history=0,length=0,attributes=0;
-    U channels[2]={};
+    U channels[2]={},actor=0,root_step=0;
     bool imu=false;
+    U sensor=0;
     U ark_alloc=0,ark_desc=0,ark_zero=0,ark_map=0;
     U ark_xy=0,ark_pose=0,ark_obj=0,ark_scale=0,walk[3]={};
     U emit=0,copy=0,scale=0,mul=0,small=0,wide=0,place=0,norm=0;
@@ -31,7 +32,7 @@ struct DrawOps {
     U entries[8]={};
     void select_entries(U mul64,U shift64) {
         for(U ip:{begin[0],begin[1],begin[2],ratio,cell,point,resize,offset,
-                  norm,mul,small,wide,mul64,shift64,shl64,norm64,U(0x5dcb7),U(0x5dd1f)}) {
+                  norm,mul,small,wide,mul64,shift64,shl64,norm64,sensor,sensor+104}) {
             if(ip)entries[bucket(ip)>>5]|=1u<<(bucket(ip)&31);
         }
     }
@@ -48,7 +49,7 @@ struct DrawOps {
     }
     bool has_bp(U pc) const {
         B tag=bp_site[bucket(pc)];
-        return tag==B(pc>>6) || tag==0xff;
+        return tag && (tag==B(pc>>6) || tag==0xff);
     }
     template<class Match>
     void setup(DvModel model,Match match) {
@@ -56,6 +57,7 @@ struct DrawOps {
             if(match(0x4be00,86,0xce025444))ark_fill=0x4be00;
             if(match(0x4bba1,95,0xd3eeba28))ark_search=0x4bba4;
             if(match(0x1ffed,18,0x4c7b4394)) {
+                if(match(0x16904,64,0x01df4b66))actor=0x16904;
                 if(match(0x107c5,64,0x1bcb14f6))walk[0]=0x107c5;
                 if(match(0x10829,62,0x61fb8207))walk[1]=0x10829;
                 if(match(0x1088c,64,0xb3d807de))walk[2]=0x1088c;
@@ -222,17 +224,68 @@ struct DrawOps {
             if(match(0x39a23,20,0xd00c80a6))skip_fade=0x39a23;
             if(match(0x39a75,75,0xe7ea74fe))shade=0x39a75;
         }
+        // Other families use the same algorithms with relocated calls.
+        // Check the exact code at every site and each external helper.
+        // The data tables, scratch registers and execution cost remain live.
+        if(imu)sensor=0x5dcb7;
+        if(model==DV_D3 || model==DV_25) {
+            bool d3=model==DV_D3;
+            U div=d3?0x56ac1:0x09f61;
+            if(norm==shifts[model] && match(div,159,d3?0x5745fc2c:0x92ed7655) &&
+               match(d3?0x57bd7:0x530a4,10,0xb952c43d) &&
+               match(d3?0x57a8a:0x52f1e,40,0x60acb35f))ratio=div;
+            U short_div=d3?0x57275:0x526f8;
+            if(match(short_div,107,d3?0x5f461f70:0xf472e128) &&
+               match(d3?0x57bcc:0x5308f,11,0x3bbad3bf) &&
+               match(d3?0x2fff6:0x5309a,10,0x5e94ca4f) &&
+               match(d3?0x57bfb:0x4fff8,8,0xc63fda96))div16=short_div;
+            U wide_div=d3?0x56598:0x51afa;
+            if(norm64 && match(wide_div,246,d3?0x5e1cb385:0x983c73e1))ark_scale=wide_div+4;
+            U fill=d3?0x471e9:0x43bb3;
+            if(match(fill,86,d3?0x42e83979:0x7c3e5a39))ark_fill=fill;
+            U search=d3?0x46f8a:0x43954;
+            if(match(search,95,d3?0x03b7007b:0x6e816afb))ark_search=search+3;
+            U poll=d3?0x548cd:0x4fa29;
+            imu=match(poll,54,d3?0x8c7040ba:0xa0e37655) &&
+                match(poll+54,46,d3?0xc18bf791:0x830ddfb1) &&
+                match(poll+100,104,d3?0x2eb7a76d:0x0c08f5c5) &&
+                match(poll+204,122,d3?0x1933e183:0x716d5a14);
+            if(imu)sensor=poll+100;
+            U filter=d3?0x20023:0x23264;
+            if(match(filter,162,d3?0xf254e42b:0x4871da4e))window=filter;
+            U xyz=d3?0x201e9:0x2338f;
+            if(ratio && mul && match(xyz,150,d3?0x900e1044:0x4d79fe8a))axes=xyz;
+            U hist=d3?0x20a16:0x23bbc;
+            if(ratio && match(hist,197,d3?0xc7a2d5f9:0xacb5dbc3))history=hist;
+            U angle_pc=d3?0x470c5:0x43a8f;
+            if(shl64 && match(angle_pc,113,d3?0x36f97715:0x73b7be51))angle=angle_pc;
+            if(match(angle_pc+114,44,d3?0x4e41407b:0x77b12963))angle_result=angle_pc+114;
+            U head=d3?0x16488:0x131c1;
+            if(mul) {
+                if(match(head,64,d3?0x673e2692:0x8467353e))walk[0]=head;
+                if(match(head+100,62,d3?0x56f1bcf3:0x0c5bf659))walk[1]=head+100;
+                if(match(head+199,64,d3?0x233184d6:0xf611033a))walk[2]=head+199;
+            }
+            U child_pc=d3?0x168c3:0x135fc;
+            if(match(child_pc,127,d3?0x925c6b08:0x8892d922))child=child_pc;
+            if(d3) {
+                if(match(0x17e1b,51,0x9a23a14e))transform_args[0]=0x17e1b;
+                if(match(0x17e4f,29,0x92dd68ed))transform_args[1]=0x17e4f;
+                if(match(0x17e6c,30,0x1127a21b))transform_args[2]=0x17e6c;
+            }
+        }
         if(match(p.copy,26,0x59d8d5c9))copy=p.copy;
         if(match(p.scale,57,p.scale_id))scale=p.scale;
         if(match(p.small,508,p.small_id))small=p.small+0x170;
         if(match(p.wide,500,p.wide_id))wide=p.wide+0x169;
+        if(model==DV_ARK && ratio==0x60140 && match(0x4bab6,27,0xf4129944))root_step=0x4bab6;
         if(model==DV_ARK && wide==0x31d04 && small==0xfedf) {
             if(match(0x113e2,121,0xd1533f2e))channels[0]=0x113e2;
             if(match(0x1203a,99,0xfc5c8a4a))channels[1]=0x1203a;
         }
     }
     void select_bp(U order,U div64) {
-        for(U pc:{parent,append,factors,coord,indices[0],indices[1],
+        for(U pc:{actor,root_step,parent,append,factors,coord,indices[0],indices[1],
                   bright[0],bright[1],effect_cell,transform_args[0],transform_args[1],transform_args[2],
                   init_args,init_flags,dimensions,child,origin,angle,angle_result,skip_fade,shade,
                   walk[0],walk[1],walk[2],ark_scale,ark_fill,ark_search,ark_alloc,ark_desc,ark_zero,
@@ -277,11 +330,14 @@ bool ark_ram_fill(U *r,U &sr,U &ip,U &at,int &cost) {
 // Stop before an iteration that would leave the initial unsigned range.
 __attribute__((noinline))
 U ark_lookup(U *r,H *mem,U &sr,U &sb,const H *code,U &ip,U &at,int &cost,U budget) const {
-    if(r[5]>=RAM-21 || audio_sp || r[3]!=6 || r[4]!=0xf617)return 0;
+    const U start=ip-3;
+    const U table_pc=model==DV_ARK?0x6f617:model==DV_D3?0x5c02a:0x555c6;
+    if(r[5]>=RAM-21 || audio_sp || r[3]!=(table_pc>>16) || r[4]!=H(table_pc))return 0;
     H *p=mem+r[5];
     U lo=p[2],hi=p[4],mid=p[6];
     if(p[3] || p[5] || p[7] || hi>1024 || lo>hi || mid!=(lo+hi)/2 || (p[1]&0x8000))return 0;
-    const H *table=code+(0x6f617-BOOT);
+    const H *table=code+(table_pc-BOOT);
+    const U bank=(table_pc>>16)<<10;
     U used=0;
     for(;;) {
         const U a=table[2*mid],b=table[2*mid+1];
@@ -296,8 +352,8 @@ U ark_lookup(U *r,H *mem,U &sr,U &sb,const H *code,U &ip,U &at,int &cost,U budge
         used+=slots;
         r[1]=0;r[2]=2*mid;p[14]=H(a);p[15]=p[0];
         if(found) {
-            r[3]=r[4]=a;sb=0;sr=0x1944;
-            at=0x4bbb8;ip=0x4bc00;cost=5;
+            r[3]=r[4]=a;sb=0;sr=bank|0x144;
+            at=start+23;ip=start+95;cost=5;
             break;
         }
         p[16]=H(a);p[17]=H(b);p[18]=p[0];p[19]=p[1];
@@ -306,10 +362,10 @@ U ark_lookup(U *r,H *mem,U &sr,U &sb,const H *code,U &ip,U &at,int &cost,U budge
         p[20]=r[3]=r[4]=hi-lo;p[21]=0;
         sb=((lo+hi)&1)<<2;
         if(hi==lo) {
-            sr=0x1944;at=0x4bbfd;ip=0x4bc00;cost=4;
+            sr=bank|0x144;at=start+92;ip=start+95;cost=4;
             break;
         }
-        sr=0x1844;at=0x4bbfe;ip=0x4bba1;cost=5;
+        sr=bank|0x44;at=start+93;ip=start;cost=5;
         if(budget-used<23)break;
     }
     return used;
@@ -363,10 +419,10 @@ U ark_axes(U *r,H *mem,U &sr,U &sb,U &ip,U left) const {
         const U product=(pair(dst)-prev)*gain;
         if(product==0x80000000u)break;
         p[18+2*i]=H(prev>>16);p[19+2*i]=val;p[39]=H(gain);
-        p[-6]=0x101;p[-5]=H(ip+43);
+        p[-6]=H(0x100|(ip>>16));p[-5]=H(ip+43);
         put_pair(p-4,product);put_pair(p-2,100);
         r[0]=bp-7;sb=val>>12;
-        used+=64+ark_ratio(r,mem,6,sb,left-used-64);
+        used+=64+ark_ratio(r,mem,0,sb,left-used-64,draw.ratio);
         r[0]=bp-1;r[3]=val;r[4]=prev>>16;
         U lo=r[1]+val,hi=r[2]+r[4]+(lo>>16);
         sr=nzsc(0,r[2],r[4],hi);
@@ -427,11 +483,11 @@ static U ark_divide(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
     p[0]=0;p[1]=H(cb);p[2]=H(ca);
     p[-4]=H((sr&0xfc00)|0x45);
     if(short_path) {
-        p[-3]=0xffba;p[-2]=H(b);p[-1]=H(a);
-        r[2]=cb;r[4]=b;at=0x5fff8;
+        p[-3]=H(ip+37);p[-2]=H(b);p[-1]=H(a);
+        r[2]=cb;r[4]=b;at=ip+99;
     } else {
-        p[-3]=0xffeb;p[-2]=H((sr&0xfc00)|5);p[-1]=0xfff3;
-        r[2]=0;r[4]=q;at=0x5ffff;
+        p[-3]=H(ip+86);p[-2]=H((sr&0xfc00)|(ip>>16));p[-1]=H(ip+94);
+        r[2]=0;r[4]=q;at=ip+106;
         sb=ca==cb?(sb<<2)&15:0;
     }
     r[0]=bp+5;r[1]=q;r[3]=0;r[5]=p[3];sr=p[4];
@@ -462,7 +518,7 @@ static bool ark_magnitude(U *r,H *mem,U &sr,U ip) {
 // average and the 12-element min/max window. Only take this path for
 // live, distinct buffers and a complete division within the slice.
 __attribute__((noinline))
-static U ark_history(U *r,H *mem,U &sr,U &sb,U left) {
+U ark_history(U *r,H *mem,U &sr,U &sb,U left) const {
     const U bp=r[5];
     if(bp<25 || bp>=RAM-24 || r[0]!=bp-1)return 0;
     H *p=mem+bp;
@@ -484,10 +540,10 @@ static U ark_history(U *r,H *mem,U &sr,U &sb,U left) {
     }
     p[15]=sum&0x8000?0xffff:0;p[16]=m[38]=H(sum);
     put_pair(m+35,total);
-    p[-6]=0x101;p[-5]=0xe551;
+    p[-6]=H(0x100|(draw.history>>16));p[-5]=H(draw.history+114);
     put_pair(p-4,total);put_pair(p-2,3);
     r[0]=bp-7;
-    U used=186+ark_ratio(r,mem,6,sb,left-186);
+    U used=186+ark_ratio(r,mem,0,sb,left-186,draw.ratio);
     m[37]=H(r[1]);m[pos]=H(sum);m[3+slot]=H(r[1]);
     m[34]=m[3];m[25]&=255;
     r[0]=bp-1;r[2]=m[25];r[3]=base+25;r[4]=p[2]=1;
@@ -1285,7 +1341,7 @@ static void put_pair(H *p,U v) {p[0]=H(v);p[1]=H(v>>16);}
 // factors. Cover the common multi-bit path only. Account for the two
 // normalisations, the signed branches and each comparison exactly as
 // the instruction loop does. Never write a partial result at a slice boundary.
-static unsigned ark_ratio(U *r,H *mem,U sr,U &sb,unsigned left) {
+static unsigned ark_ratio(U *r,H *mem,U sr,U &sb,unsigned left,U entry=0x60140) {
     if(r[0]<17 || r[0]>=RAM-6)return 0;
     H *sp=mem+r[0];
     U a=pair(sp+3),b=pair(sp+5);
@@ -1303,8 +1359,8 @@ static unsigned ark_ratio(U *r,H *mem,U sr,U &sb,unsigned left) {
         unsigned used=47+base+(ca!=cb?0:hi==other?13:hi<other?10:11);
         if(used>left)return 0;
         sp[-10]=H(r[0]-3);
-        sp[-9]=H(nz((sr&0xfc00)|6|UNSP_C|(!other && (b&0x8000)?UNSP_S:0),b));
-        sp[-8]=0x017a;
+        sp[-9]=H(nz((sr&0xfc00)|(entry>>16)|UNSP_C|(!other && (b&0x8000)?UNSP_S:0),b));
+        sp[-8]=H(entry+58);
         put_pair(sp-7,b);put_pair(sp-5,a);
         sp[-3]=na!=nb?0x8000:0;sp[-2]=H(cb);sp[-1]=H(ca);sp[0]=H(r[5]);
         if(na)put_pair(sp+3,a);
@@ -1327,7 +1383,7 @@ static unsigned ark_ratio(U *r,H *mem,U sr,U &sb,unsigned left) {
     if(used>left)return 0;
     // Even the invalidated stack cells are visible to later guest code.
     put_pair(sp-13,q);
-    sp[-11]=H(r[0]-3);sp[-10]=H((sr&0xfc00)|0x106);sp[-9]=0x01d2;
+    sp[-11]=H(r[0]-3);sp[-10]=H((sr&0xfc00)|0x100|(entry>>16));sp[-9]=H(entry+146);
     put_pair(sp-8,a);put_pair(sp-6,den);sp[-4]=0xffff;
     sp[-3]=na!=nb?0x8000:0;sp[-2]=H(cb);sp[-1]=H(ca);sp[0]=H(r[5]);
     if(na)put_pair(sp+3,a);
