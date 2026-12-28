@@ -93,7 +93,7 @@ unsigned selector_fields(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
     if(ip==0x1d82e && r[0]==bp-1 && left>=39 && !r[3] && !r[4] &&
        r[1]<65536 && r[2]<128) {
         const U value=(r[1]>>8)|(r[2]<<8);
-        const U level=std::min(value,256u);
+        const U level=std::min<U>(value,256u);
         p[19]=p[21]=value;p[22]=256;p[23]=level;p[24]=level>>2;
         p[17]=H((p[17]&0xfe03)|((level>>2)<<2));
         p[-2]=v[16];p[-1]=v[17];
