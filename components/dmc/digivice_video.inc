@@ -71,6 +71,10 @@ unsigned active_list=0;
 bool repaint=true;
 U texture_version=0;
 U mask_base=0;
+// On the 25th the animated frame and the static black corner mask
+// are two independent display lists. All nine cells must match.
+static constexpr U rim_base=0x2389b0,rim_bytes=9*2048;
+bool rim_verified=false;
 // Optional presentation surface. Never scale the persistent scene in place.
 H *menu_view=nullptr;
 bool menu_visible=false,menu_verified=false,selector_frame=false;
@@ -162,7 +166,20 @@ bool pristine(U base,U bytes=8192) const {
     return true;
 }
 bool bezel(U address,H attr,int x,int y) const {
-    if(!square || (attr&255)!=0xf1 || (x!=0 && x!=64) || (y!=0 && y!=64))return false;
+    if(!square || (attr&255)!=0xf1)return false;
+    // The four pairs slide independently to and from the edges. The
+    // transparent ninth tile is also used outside the frame on other
+    // layers. Never discard those uses or any modified flash content.
+    if(rim_verified && (attr&0xf000)==0x2000 && address-rim_base<rim_bytes &&
+       !((address-rim_base)&2047) && pristine(rim_base,rim_bytes)) {
+        const U cell=(address-rim_base)>>11;
+        if(cell<2)return x==int(cell*64) && y<=0;
+        if(cell==2)return true;
+        if(cell<5)return x>=64 && y==int((cell-3)*64);
+        if(cell<7)return y>=64 && x==int((cell-5)*64);
+        return x<=0 && y==int((cell-7)*64);
+    }
+    if((x!=0 && x!=64) || (y!=0 && y!=64))return false;
     U base=address-U(x*32+y*64);
     // CARD and battle can use the same mask in either CLUT. The expanding
     // rings on card confirmation and the fade cells are separate artwork.

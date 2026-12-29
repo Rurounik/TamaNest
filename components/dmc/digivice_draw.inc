@@ -4,17 +4,18 @@
 // All outputs, including scratch words, are guest state. No texture or
 // palette values are assumed constant between calls.
 struct DrawOps {
+    U tile_size=0,menu_args[2]={};
     U upload=0,settle=0,sum_words=0,glyph[2]={},advance=0;
     U ratio=0,norm64=0,shl64=0,high=0,low=0;
     U parent=0,append=0,factors=0,coord=0,indices[2]={};
-    U fifo=0,bright[2]={},effect_cell=0;
+    U fifo=0,bright[4]={},effect_cell=0;
     U transform_args[3]={},init_args=0,init_flags=0,dimensions=0;
-    U begin[3]={},child=0,origin=0,angle=0,angle_result=0,skip_fade=0,shade=0;
+    U begin[4]={},countdown=0,child=0,origin=0,angle=0,angle_result=0,skip_fade=0,shade=0;
     U ark_fill=0,ark_search=0;
     U window=0,axes=0,bank[3]={},palette_row=0,div16=0;
     U vector=0,opacity=0,descriptor=0;
     U magnitude=0,history=0,length=0,attributes=0;
-    U channels[2]={},actor=0,root_step=0;
+    U channels[3]={},actor=0,root_step=0;
     bool imu=false,selector=false;
     U sensor=0;
     U ark_alloc=0,ark_desc=0,ark_zero=0,ark_map=0;
@@ -35,7 +36,7 @@ struct DrawOps {
     // A collision still requires the full, validated PC below.
     U entries[8]={};
     void select_entries(U mul64,U shift64) {
-        for(U ip:{begin[0],begin[1],begin[2],ratio,cell,point,resize,offset,
+        for(U ip:{begin[0],begin[1],begin[2],begin[3],ratio,cell,point,resize,offset,
                   norm,mul,small,wide,mul64,shift64,shl64,norm64,sensor,sensor+104}) {
             if(ip)entries[bucket(ip)>>5]|=1u<<(bucket(ip)&31);
         }
@@ -379,12 +380,18 @@ struct DrawOps {
             turn_emit=verified(d3?0x2cf7f:0x2e2c8,232,0x94170154,0x94170154);
             if(mul)turn_tile=verified(d3?0x2cf69:0x2e2b2,22,0x60bca9b1,0x60bca9b1);
             turn_effect=verified(d3?0x2cec6:0x2e20f,160,0xb2b30ee6,0x95844854);
+            tile_size=verified(d3?0x2cddc:0x2e125,57,0x17bb5775,0xabf227da);
+            U menu_pc=d3?0x18bc7:0x19480;
+            if(match(menu_pc,31,0x48a2f813))menu_args[0]=menu_pc;
+            if(match(menu_pc+50,31,0xabb4dd8c))menu_args[1]=menu_pc+50;
             turn_init=verified(d3?0x2ce15:0x2e15e,25,0x77d66eb4,0xa8172df0);
             turn_begin=verified(d3?0x2ce2e:0x2e177,38,0xa9b5df96,0x7bdf9093);
             turn_xy=verified(d3?0x2cea0:0x2e1e9,27,0xeb30d0fe,0x5f2fa640);
             turn_end=verified(d3?0x2d067:0x2e3b0,17,0x0038009c,0x497b7090);
             bright[0]=verified(d3?0x3c2b3:0x39780,81,0x7f4d91f0,0xf89bc247);
             bright[1]=verified(d3?0x3c57a:0x39a47,75,0x9f2123a9,0x05a56204);
+            bright[2]=verified(d3?0x3c25a:0x39727,81,0x1dbaac56,0xe4102d56);
+            bright[3]=verified(d3?0x3c3e7:0x398b4,75,0x553acc20,0xab4ce6c7);
             skip_fade=verified(d3?0x3c4dd:0x399aa,20,0x81a09f4e,0xc0f8d854);
             shade=verified(d3?0x3c52f:0x399fc,75,0xb73f823b,0x01b5ec7f);
             effect_cell=verified(d3?0x364a3:0x33ce1,130,0x5b21b94c,0x9a99f424);
@@ -405,13 +412,32 @@ struct DrawOps {
                 if(match(0x17e1b,51,0x9a23a14e))transform_args[0]=0x17e1b;
                 if(match(0x17e4f,29,0x92dd68ed))transform_args[1]=0x17e4f;
                 if(match(0x17e6c,30,0x1127a21b))transform_args[2]=0x17e6c;
+            } else {
+                // The 25th allocator uses a shorter stack frame and a
+                // different live bit table from the other two programs.
+                if(match(0x39594,78,0x8b72b074) && match(0x39638,5,0x6bbfb8be))ark_alloc=0x39594;
+                if(mul && match(0x39522,22,0x01a96874))bank[0]=0x39522;
+                if(mul && match(0x3957e,22,0x4c3655f9))bank[1]=0x3957e;
+                if(bank[0] && match(0x39519,9,0x15132624))begin[1]=0x39519;
+                if(bank[1] && match(0x39561,29,0xe800e756))begin[2]=0x39561;
+                if(match(0x1473f,90,0x775ef23e))parent=0x1473f;
+                if(match(0x13bf3,43,0x846186d8))begin[3]=0x13bf3;
+                if(match(0x13c97,57,0xca1dd428))countdown=0x13c97;
+                if(match(0x14900,51,0x313a43c5))transform_args[0]=0x14900;
+                if(match(0x14934,29,0x1416044e))transform_args[1]=0x14934;
+                if(match(0x14951,30,0x6a5a5203))transform_args[2]=0x14951;
+                if(match(0x14972,48,0x55bc3769))origin=0x14972;
+                if(match(0x13c1e,121,0xb0ae06e2))channels[0]=0x13c1e;
+                if(match(0x147a6,99,0x747e8c66))channels[1]=0x147a6;
             }
         }
         if(match(p.copy,26,0x59d8d5c9))copy=p.copy;
         if(match(p.scale,57,p.scale_id))scale=p.scale;
         if(match(p.small,508,p.small_id))small=p.small+0x170;
         if(match(p.wide,500,p.wide_id))wide=p.wide+0x169;
-        if(!wide || !small)channels[0]=channels[1]=0;
+        if(model==DV_25 && match(0x19009,120,0x84772b0c))channels[2]=0x19009;
+        if(model==DV_D3 && match(0x18750,120,0x1d508ee8))channels[2]=0x18750;
+        if(!wide || !small)channels[0]=channels[1]=channels[2]=0;
         if(model==DV_ARK && ratio==0x60140 && match(0x4bab6,27,0xf4129944))root_step=0x4bab6;
         if(model==DV_ARK && wide==0x31d04 && small==0xfedf) {
             if(match(0x113e2,121,0xd1533f2e))channels[0]=0x113e2;
@@ -421,7 +447,7 @@ struct DrawOps {
     // Resolve the native handler once at cartridge open. The separate
     // tag filter is deliberately unchanged, as it also bounds CPU turns.
     enum class Path : B {
-        None,
+        None,TileSize,
         RootStep,Actor,Walk,TransformArgs,InitArgs,InitFlags,
         Dimensions,Child,Parent,Append,Factors,Coord,
         Indices,Origin,Angle,AngleResult,SkipFade,Bright,
@@ -452,6 +478,7 @@ struct DrawOps {
         handlers[i]=pc|(U(path)<<24);
     }
     void select_bp(U order,U div64) {
+        add(Path::TileSize,tile_size);
         add(Path::SumWords,sum_words);
         add(Path::Glyph,glyph[0]);add(Path::Glyph,glyph[1]);
         add(Path::Advance,advance);
@@ -472,7 +499,7 @@ struct DrawOps {
         add(Path::Angle,angle);
         add(Path::AngleResult,angle_result);
         add(Path::SkipFade,skip_fade);
-        for(U ip:{bright[0],bright[1]})add(Path::Bright,ip);
+        for(U ip:bright)add(Path::Bright,ip);
         add(Path::EffectCell,effect_cell);
         add(Path::Shade,shade);
         add(Path::ArkFill,ark_fill);
@@ -489,7 +516,7 @@ struct DrawOps {
         add(Path::Opacity,opacity);
         add(Path::Descriptor,descriptor);
         add(Path::Attributes,attributes);
-        for(U ip:{channels[0],channels[1]})add(Path::Channels,ip);
+        for(U ip:channels)add(Path::Channels,ip);
         add(Path::ArkScale,ark_scale);
         add(Path::ArkAlloc,ark_alloc);
         for(U ip:{ark_desc,ark_map,ark_xy,ark_pose,copy12[0],copy12[1]})add(Path::ArkDesc,ip);
@@ -655,12 +682,13 @@ U ark_axes(U *r,H *mem,U &sr,U &sb,U &ip,U left) const {
 
 // The two descriptor builders and the palette pass compute a row from
 // the current bank number. Preserve the nested multiply's stack cells.
-static U ark_bank(U *r,H *mem,U &sr,U &sb,U ip,U left,unsigned index_type) {
+U ark_bank(U *r,H *mem,U &sr,U &sb,U ip,U left,unsigned index_type) {
     const bool last=index_type==2,first=index_type==0;
-    const U bp=r[5],src=last?64:first?3:6,offset=last?1:first?0:2;
+    const U small=model==DV_25;
+    const U bp=r[5],src=last?64:first?3:6-small,offset=last?1:first?0:2;
     if(bp<8 || bp>=RAM-(last?65:25) || r[0]!=bp-1 || (last && left<39))return 0;
     H *p=mem+bp;
-    const U index=p[last?0:first?9:25],base=p[src];
+    const U index=p[last?0:first?9-small:25-2*small],base=p[src];
     if(index>1 || p[src+1] || base+321>=RAM)return 0;
     p[-7]=H(bp);p[-6]=H((sr&0xfcc0)|0x103);p[-5]=H(ip+13);
     p[-4]=321;p[-3]=0;p[-2]=H(index);p[-1]=0;
@@ -843,36 +871,43 @@ U ark_attributes(U *r,H *mem,U &sr,U &sb) const {
     return slots;
 }
 
-// Both D-Ark scene passes use the same six transform channels. Fold the
-// argument setup and existing constant-channel helper together. Stop at
-// the first animated channel or short slice, before its first instruction.
-// The first pass enters with BP already raised by 76 words.
+// The two actor passes and the menu share six transform channels.
+// The menu raises BP by 96 and uses a five-word shorter header.
+// On a moving channel, leave the original CALL and time argument live.
 __attribute__((noinline))
-U ark_channels(U *r,H *mem,U &sr,U &sb,const H *code,U &ip,U &at,U left) const {
-    const bool raised=ip==draw.channels[0];
+U ark_channels(U *r,H *mem,U &sr,U &sb,const H *code,U &ip,U &at,int &cost,U left) const {
+    const bool menu=ip==draw.channels[2],raised=menu || ip==draw.channels[0];
     const U sp=r[0],bp=sp+5;
-    if(sp<32 || bp>=RAM-(raised?79:34) || r[5]!=bp+(raised?76:0) || audio_sp)return 0;
+    const U offset=model==DV_25?4:0,slot=menu?96:(raised?76:33)-offset;
+    if(sp<32 || bp>=RAM-(menu?99:raised?79:34) || r[5]!=bp+(raised?slot:0) || audio_sp)return 0;
     const H *p=mem+bp;
-    const H *src=p+(raised?76:33);
+    const H *src=p+slot;
     const U base=src[0];
     if(!base || src[1] || base+112>sp-31)return 0;
-    const H *arg=p+(raised?3:2);
+    const H *arg=p+((menu || offset)?slot+2:(raised?3:2));
     static constexpr U offsets[]={14,33,52,67,82,97};
     U used=0;
     for(unsigned i=0;i<6;i++) {
         const bool wide=i<2;
-        const U ptr=base+offsets[i],target=wide?draw.wide:draw.small;
+        const U ptr=base+offsets[i]-(menu?5:0),target=wide?draw.wide:draw.small;
         const U sub=target-(wide?0x169:0x170);
         const H *program=code+(sub-BOOT);
         U table=program[0x62]|(U(program[0x63]&63)<<16);
         const U setup=13+raised+(raised && i);
-        if(left-used<setup+144 || mem[ptr] || table-BOOT>=PINNED/2-1 ||
+        if(left-used<setup+144 || table-BOOT>=PINNED/2-1 ||
            code[table-BOOT]!=H(sub+0x7c) || code[table-BOOT+1]!=((sub+0x7c)>>16))break;
-        ip+=16+(i>=3)+(raised?(i?4:2):0);
+        if(mem[ptr] && model==DV_ARK)break;
+        ip+=16+(i>=(menu?4u:3u))+(raised?(i?4:2):0);
         sr=(sr&0xfc00)|1;
-        mem[sp-1]=H(sr);mem[sp]=H(ip);
         mem[sp+1]=H(ptr);mem[sp+2]=0;mem[sp+3]=arg[0];mem[sp+4]=arg[1];
-        r[5]=bp;r[0]=sp-2;
+        r[5]=bp;
+        if(mem[ptr]) {
+            r[2]=arg[0];r[3]=arg[1];r[4]=sp+4;
+            ip-=2;at=ip-1;cost=6;
+            return used+setup-1;
+        }
+        mem[sp-1]=H(sr);mem[sp]=H(ip);
+        r[0]=sp-2;cost=10;
         used+=setup+constant_channel(r,mem,code,target,wide,sb);
         r[0]=sp;
         at=target+(wide?138:139);
@@ -919,23 +954,25 @@ unsigned ark_slots(U *r,H *mem,U &sr,U &sb,const H *code,
     const U addr=p[2],limit=p[1];
     if(!addr || addr>=r[5] || p[3] || p[0]>1 || limit>16)return 0;
     U used=0;
-    const U base=(model==DV_D3?0x5f0d4:0x6ff64)+16*p[0],flags=mem[addr],bank=base>>16;
+    H *tmp=p+(model==DV_25?17:19);
+    const U base=(model==DV_D3?0x5f0d4:model==DV_25?0x5898e:0x6ff64)+16*p[0];
+    const U flags=mem[addr],bank=base>>16;
     for(U i=p[4];i<limit && left-used>=42;i++) {
         const U mask=code[base+i-BOOT];
         if(!(flags&mask)) {
             if(left-used<72)break;
-            p[19]=H(i);p[20]=0;p[21]=H(flags);
+            tmp[0]=H(i);tmp[1]=0;tmp[2]=H(flags);
             r[1]=bank;r[2]=addr;r[3]=sb=0;
             mem[addr]=r[4]=flags|mask;
             sr=UNSP_Z; // Last flag-setting load was the zero high word.
             at=ip+77;ip+=78;cost=6;
             return used+72;
         }
-        p[19]=H(flags);p[20]=0;p[21]=H(i);
+        tmp[0]=H(flags);tmp[1]=0;tmp[2]=H(i);
         r[1]=bank;r[2]=H(base+i);r[3]=mask;
         r[4]=p[4]=H(i+1);sb=0;
         sr=nzsc(bank<<10,i,1,i+1);
-        at=ip+0xaf;cost=5;
+        at=ip+(model==DV_25?0xa7:0xaf);cost=5;
         used+=42;
     }
     return used;

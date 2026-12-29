@@ -12,7 +12,21 @@ U ark_begin(U *r,H *mem,U &sr,U &sb,const H *code,
     if(sp<0x1020 || sp>=RAM-25)return 0;
     H *p=mem+sp;
     const bool d3=model==DV_D3;
-    const U flags=d3?0xff1:0xffc;
+    const U small=model==DV_25;
+    const U flags=d3?0xff1:small?0x1244:0xffc;
+    if(small && sp<=flags+22)return 0;
+    if(ip==draw.begin[3]) {
+        // 25th loads a clock and a descriptor, then raises BP for
+        // the first channel. Reject the entire span on stack aliasing.
+        const U ptr=p[3];
+        if(sp>=RAM-6 || !ptr || p[4] || ptr+135>=sp-74)return 0;
+        p[0]=H(r[5]);p[-69]=1000;
+        p[-68]=mem[ptr+134];p[-67]=mem[ptr+135];
+        r[2]=mem[ptr+2]&=0xfffd;
+        r[0]=sp-74;r[5]=sp+3;r[3]=ptr+2;r[4]=0;
+        at=ip+41;ip+=43;cost=4;sr=1;
+        return 33;
+    }
     if(ip==draw.begin[0]) {
         const U bit=mem[flags]&1;
         p[0]=H(r[5]);p[-2]=3-bit;p[-3]=1-bit;
@@ -25,14 +39,14 @@ U ark_begin(U *r,H *mem,U &sr,U &sb,const H *code,
     const bool reserve=ip==draw.begin[2];
     const U index=p[3],used=reserve?62:44;
     if(index>1 || left<used)return 0;
-    const U base=(d3?0xd6f:0xd7a)+!reserve;
+    const U base=(d3?0xd6f:small?0xd40:0xd7a)+!reserve;
     p[0]=H(r[5]);
-    p-=reserve?22:6;
+    p-=reserve?22-2*small:6-small;
     if(reserve) {
         p[0]=mem[flags]>>11;
-        p[1]=code[(d3?0x5f114:0x6ffa4)-BOOT+p[0]];
-        p[6]=H(base);p[7]=0;
-        sr=d3?0x1403:0x1803;
+        p[1]=code[(d3?0x5f114:small?0x589ce:0x6ffa4)-BOOT+p[0]];
+        p[6-small]=H(base);p[7-small]=0;
+        sr=(d3 || small)?0x1403:0x1803;
     } else {
         p[3]=H(base);p[4]=0;sr&=0xfc00;
     }
@@ -89,19 +103,19 @@ static U ark_child(U *r,H *mem,U &sr,U &sb,const H *code,
 
 // Write both translation pairs and the three pointers passed to the
 // affine helper. All four fields may change on every animation tick.
-static bool ark_origin(U *r,H *mem,U &sr,U &ip,U &at) {
+bool ark_origin(U *r,H *mem,U &sr,U &ip,U &at) {
     U bp=r[5];
     if(bp<10 || bp>=RAM-34 || r[0]!=bp-1)return false;
     H *p=mem+bp;
-    U src=p[33];
-    if(p[34] || !src || src+118>=bp-8)return false;
+    U slot=model==DV_25?29:33,src=p[slot];
+    if(p[slot+1] || !src || src+118>=bp-8)return false;
     U dest=src+112;
     mem[dest]=H(r[1]);mem[dest+1]=H(r[2]);
     mem[dest+2]=mem[dest+3]=0;
     p[-6]=p[-2]=H(dest);p[-4]=H(dest+6);
     p[-5]=p[-3]=p[-1]=0;p[-8]=1;p[-7]=H(ip+48);
     r[0]=bp-9;r[1]=r[4]=0;r[2]=bp-1;r[3]=dest;
-    sr=3;at=ip+46;ip=ip==0x12206?0x3581c:0x3a93a;
+    sr=3;at=ip+46;ip=0x30000u|reinterpret_cast<const H *>(boot)[at+1-BOOT];
     return true;
 }
 
@@ -185,13 +199,13 @@ static U ark_shade(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
 
 // Three argument lists built from the same live transform. Preserve the
 // low-word addition carry and the final nibble of the signed 8-bit shift.
-static U ark_transform_args(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
+U ark_transform_args(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
     const U bp=r[5];
-    const bool move=ip==0x12194 || ip==0x17e1b,scale=ip==0x121c8 || ip==0x17e4f;
+    const bool move=ip==draw.transform_args[0],scale=ip==draw.transform_args[1];
     if(bp<10 || bp>=RAM-34 || r[0]+(move?7:5)!=bp)return 0;
     H *p=mem+bp;
-    const U src=p[33];
-    if(!src || src+118>=bp-8 || p[34])return 0;
+    const U slot=model==DV_25?29:33,src=p[slot];
+    if(!src || src+118>=bp-8 || p[slot+1])return 0;
     const H *m=mem+src;
     if(move) {
         if(left<45)return 0;
@@ -275,11 +289,14 @@ static U ark_dimensions(U *r,H *mem,U &sr,U &sb,const H *code) {
 // RGB words and flags as the last completed iteration left them.
 __attribute__((noinline))
 U ark_bright(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
-    const bool copy=ip==draw.bright[0];
-    const U bp=r[5],stride=copy?73:68,tmp=copy?17:53;
+    // The evolution overlays have separate read/modify and copy
+    // passes. Both darken the live 5-bit components with integer shifts.
+    const bool dim=ip==draw.bright[2] || ip==draw.bright[3];
+    const bool copy=ip==draw.bright[0] || ip==draw.bright[2];
+    const U bp=r[5],stride=copy?73:68,tmp=dim?(copy?12:33):(copy?17:53);
     if(bp>=RAM-tmp-3)return 0;
     H *p=mem+bp;
-    const U dst=p[8],gain=p[copy?16:48];
+    const U dst=p[8],gain=p[dim?tmp-1:(copy?16:48)];
     if(!dst || p[9] || dst>=bp || p[10]>bp-dst || gain>32)return 0;
     U n=std::min<U>(p[10],left/stride);
     const H *src=mem+dst;
@@ -295,7 +312,7 @@ U ark_bright(U *r,H *mem,U &sr,U &sb,U &ip,U &at,U left) {
         H v=0;
         for(U j=0;j<n;++j) {
             v=src[j];
-            auto up=[gain](U c) {c&=31;return c+(((31-c)*gain)>>5);};
+            auto up=[gain,dim](U c) {c&=31;return dim?c-((c*gain)>>5):c+(((31-c)*gain)>>5);};
             mem[dst+j]=H((v&0x8000)|(up(v>>10)<<10)|(up(v>>5)<<5)|up(v));
         }
         const U last=mem[dst+n-1];
@@ -402,23 +419,30 @@ static U ark_parent(U *r,H *mem,U &sr,U &ip,U &at,U left) {
     const U bp=r[5];
     if(bp<8 || bp>=RAM-36 || r[0]+1!=bp)return 0;
     H *p=mem+bp;
-    const U base=p[33];
-    if(!base || p[34] || base+137>=bp-6)return 0;
+    const bool compact=ip==0x1473f;
+    const U slot=compact?29:33;
+    const U base=p[slot];
+    if(!base || p[slot+1] || base+137>=bp-6)return 0;
     const H *obj=mem+base;
     const U parent=obj[136];
-    if(obj[137] || (obj[2]&0x8000) || (parent && !(obj[2]&0x0800)))return 0;
-    const U n=parent?72:49;
+    if(obj[137] || (!compact && (obj[2]&0x8000)) || (parent && !(obj[2]&0x0800)))return 0;
+    const U n=(parent?72:49)-(compact?18:0);
     if(left<n || parent>0xffff-118)return 0;
     p[0]=obj[134];p[1]=obj[135];
-    p[2]=p[12]=p[35];p[3]=p[13]=p[36];p[14]=H(parent);
+    if(compact) {
+        p[10]=H(parent);
+        ip-=28; // The 25th passes time directly, with no copy of the four locals.
+    } else {
+        p[2]=p[12]=p[35];p[3]=p[13]=p[36];p[14]=H(parent);
+    }
     r[2]=bp-1;r[4]=0;
     if(parent) {
         r[0]=bp-7;r[3]=p[-2]=H(parent+118);p[-1]=0;
         p[-4]=H(base+118);p[-3]=0;
-        p[-6]=1;p[-5]=H(ip+90);at=ip+88;ip=ip==0x11fb7?0x3546f:0x3a58d;
+        p[-6]=1;p[-5]=H(ip+90);at=ip+88;ip=compact?0x37bbe:ip==0x11fb7?0x3546f:0x3a58d;
     } else {
         r[0]=bp-5;r[3]=p[-2]=H(base+118);p[-1]=0;
-        p[-4]=1;p[-3]=H(ip+118);at=ip+116;ip=ip==0x11fb7?0x35437:0x3a555;
+        p[-4]=1;p[-3]=H(ip+118);at=ip+116;ip=compact?0x37b86:ip==0x11fb7?0x35437:0x3a555;
     }
     sr=3;
     return n;
@@ -708,7 +732,8 @@ static U object_opacity(U *r,H *mem,U &sr,U &sb) {
 // scale call so variations of its implementation are handled normally.
 static U object_descriptor(U *r,H *mem,U &sr,U &sb) {
     U bp=r[5];
-    if(bp<8 || bp>=RAM-55 || r[0]+5!=bp)return 0;
+    const U sp=r[0];
+    if(bp<8 || bp>=RAM-55 || (sp+1!=bp && sp+5!=bp))return 0;
     H *p=mem+bp;
     U obj=p[54];
     if(!obj || p[55] || obj+112>=bp-7)return 0;
@@ -721,7 +746,7 @@ static U object_descriptor(U *r,H *mem,U &sr,U &sb) {
             ((p[11]&127)<<2)|((flags>>11)&3));
     p[27]=H((p[44]<<8)|((p[43]&63)<<2)|((flags>>9)&3));
     p[22]=v[110];p[23]=v[112];
-    r[2]=p[-6]=p[7];r[3]=p[-5]=p[8];r[4]=bp-5;r[1]=v[1];r[0]=bp-7;
+    r[2]=mem[sp-1]=p[7];r[3]=mem[sp]=p[8];r[4]=sp;r[1]=v[1];r[0]=sp-2;
     sb=v[112]>>12;sr=0;
     return 231+6*extra-((v[2]>>8)&1);
 }

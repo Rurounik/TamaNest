@@ -13,6 +13,8 @@ assert not accept(b"[DIGIVICE] R74 blocks 0 us 123 123 123 123 123 name")
 assert not accept(b"[DIGIVICE] R74 blocks 0 us 1 2 3 4")
 assert accept(b"[DIGIVICE] R75 model DIGIVICE 25TH, LCD154")
 assert accept(b"[DIGIVICE] R75 model D-3 PAILDRAMON, AMOLED216")
+assert accept(b"[DIGIVICE] R76 model DIGIVICE 25TH, LCD154")
+assert accept(b"[DIGIVICE] R76 model D-3 PAILDRAMON, AMOLED216")
 rows = []
 reader["evolution_summary"]([10,14], (14, 4, dict(enumerate([1000000]*4))), rows.append)
 assert "20.000 FPS, 2/2" in rows[-1]
@@ -38,9 +40,9 @@ def key(markers, save):
 
 
 monitor = reader["monitor"]
-for version in (b"R74", b"R75"):
+for version in (b"R74", b"R75", b"R76"):
     rows.clear()
     with patch.dict(monitor.__globals__, {"key_stop":key}), patch("time.monotonic", return_value=6.0):
         monitor(Port(version), rows.append)
     assert "16.667 FPS, 0/1" in rows[-1]
-print("Digivice USB block alignment and filtering passed for R74 and R75")
+print("Digivice USB block alignment and filtering passed for R74, R75 and R76")

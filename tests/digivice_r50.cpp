@@ -15,12 +15,12 @@ int main(int argc,char **argv) {
     auto &a=*d->cpu.m_core,&b=*ref->cpu.m_core;
     auto &op=d->draw;
     std::mt19937 rng(500);
-    for(U ip:{op.begin[0],op.begin[1],op.begin[2],op.child,op.origin,op.angle,
+    for(U ip:{d->model==DV_25?op.begin[3]:op.begin[0],op.begin[1],op.begin[2],op.child,op.origin,op.angle,
               op.angle_result,op.skip_fade,op.shade,op.transform_args[0],
               op.transform_args[1],op.transform_args[2],op.init_args,op.init_flags,
               op.dimensions}) {
         if(!ip){assert(d->model!=DV_ARK);continue;}
-        bool enter=ip==op.begin[0] || ip==op.begin[1] || ip==op.begin[2];
+        bool enter=ip==op.begin[0] || ip==op.begin[1] || ip==op.begin[2] || ip==op.begin[3];
         assert(ip && (enter || op.has_bp(ip)));
         U checked=0,refused=0;
         for(U trial=0;trial<12000;trial++) {
@@ -38,7 +38,8 @@ int main(int argc,char **argv) {
             bool reject=false;
             if(enter) {
                 r[0]=bp;r[5]=0x2134;
-                mem[0xffc]=rng();p[3]=rng()%2;
+                mem[d->model==DV_25?0x1244:d->model==DV_D3?0xff1:0xffc]=rng();p[3]=rng()%2;
+                if(ip==op.begin[3])d->put_pair(p+3,0x180);
                 if(trial%13==0){r[0]=0x1002;reject=true;}
             } else if(ip==op.child) {
                 p[11]=0x180;p[12]=0;p[0]=rng()%5;p[1]=0;
@@ -56,11 +57,11 @@ int main(int argc,char **argv) {
                 if(trial%14==0 && ip==op.init_flags){p[7]=bp-10;reject=true;}
             } else if(ip==op.transform_args[0] || ip==op.transform_args[1] || ip==op.transform_args[2]) {
                 r[0]=bp-(ip==op.transform_args[0]?7:5);
-                p[33]=0x180;p[34]=0;
-                if(trial%14==0){p[34]=1;reject=true;}
+                p[d->model==DV_25?29:33]=0x180;p[d->model==DV_25?30:34]=0;
+                if(trial%14==0){p[d->model==DV_25?30:34]=1;reject=true;}
             } else if(ip==op.origin) {
-                p[33]=0x180;p[34]=0;
-                if(trial%15==0){p[33]=H(bp-117);reject=true;}
+                p[d->model==DV_25?29:33]=0x180;p[d->model==DV_25?30:34]=0;
+                if(trial%15==0){p[d->model==DV_25?29:33]=H(bp-117);reject=true;}
             } else if(ip==op.angle) {
                 p[41]=0;p[43]=1+rng()%32767;
                 if(trial%12==0){p[43]=0;reject=true;}
@@ -107,7 +108,7 @@ int main(int argc,char **argv) {
     constexpr U at=0x30000;
     H *q=reinterpret_cast<H *>(d->boot)+(at-BOOT);
     H *qref=reinterpret_cast<H *>(ref->boot)+(at-BOOT);
-    for(U kind=0;kind<3;kind++) {
+    for(U kind=0;kind<7;kind++) {
         for(U trial=0;trial<12000;trial++) {
             U *r=a.m_r;
             for(int j=0;j<5;j++)r[j]=H(rng());
@@ -123,6 +124,22 @@ int main(int argc,char **argv) {
                 len=3;
             } else if(kind==1) {
                 q[0]=0xd600|k;q[1]=q[0]+513;len=2;
+            } else if(kind>=3) {
+                // Far loads with immediate offsets, pair outputs and a
+                // temporarily raised BP. Vary alignment and stack overlap.
+                U sp=r[0]=trial%4?0x20c0:0x2100;
+                H pairArg[]={0x9600,0x9801,0x070b,5,0x1840,0x0508,1,0xd6d2,0xd8c2};
+                H pairLoad[]={0x9600,0x9801,0x070b,5,0x1840,0xf02c,0x94f3,0x98e3};
+                H swapped[]={0x9800,0x9601,0x090c,5,0x1640,0xf02b,0x96f4,0x98e4};
+                H raised[]={0x0b0d,96,0x9800,0x9601,0x2b0d,96,0x090c,5,0x1640,0xf02b,0xd2f4,0xd4e4};
+                U base=kind==6?r[5]+96:r[5];
+                d->put_pair(d->ram+base,trial%3?0x160:sp-5);
+                d->ram[0x165]=H(rng());d->ram[0x166]=H(rng());
+                const H *sequence=kind==3?pairArg:kind==4?pairLoad:kind==5?swapped:raised;
+                U words=kind==3?9:kind==6?12:8;
+                memcpy(q,sequence,words*sizeof(H));
+                len=kind==6?9:7;
+                memcpy(qref,q,words*sizeof(H));
             } else {
                 U dst=rng()%6,src=rng()%6;
                 q[0]=0x9138|(dst<<9)|src;

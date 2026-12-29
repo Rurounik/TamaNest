@@ -221,10 +221,10 @@ unsigned next_channel(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
     if(sp>=RAM-84 || sp+5!=bp || left<14)return 0;
     H *p=ram+bp;
     const bool first=ip<0x12000;
-    const H *args=p+(first?76:33);
+    const H *args=p+(ip==draw.countdown?72:first?76:33);
     const U ptr=args[0];
     if(!ptr || args[1] || ptr+112>=sp)return 0;
-    if(ip==0x1145b) {
+    if(ip==0x1145b || ip==draw.countdown) {
         // Frame countdown. Zero and the permanent marker have distinct
         // paths. Do not consume another guest tick on a short slice.
         if(left<47)return 0;
@@ -234,7 +234,7 @@ unsigned next_channel(U *r,U &sr,U &sb,U &ip,U &at,int &cost,U left) {
         if(active){--timer;r[2]=ptr+8;}
         r[0]=sp+4;r[3]=ptr+8;r[4]=timer;
         sr=nzsc(0,timer,65535,timer+65536u);
-        at=0x11491;ip=timer?0x11492:0x11494;cost=timer?2:4;
+        at=ip+54;ip+=timer?55:57;cost=timer?2:4;
         return used;
     }
     U offset;

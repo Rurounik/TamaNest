@@ -229,6 +229,26 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
     // Only visit the matching span. The inner checks still verify the
     // complete word PC, opcode, slice and data, including hash collisions.
     switch(draw.route(ip)) {
+    case DrawOps::Path::TileSize:
+        // Cell stride from the live texture descriptor. Read the actual
+        // dimension table in the mounted program, including custom tables.
+        if(ip==draw.tile_size && r[5]<RAM-47 && budget>=56) {
+            H *p=mem+r[5];
+            const U src=pair(p)+3;
+            if((src<RAM && src>=3 && (src<r[5] || src>r[5]+47)) ||
+               (src-BOOT<PINNED/2 && H(src)>=3)) {
+                U flags=src<RAM?mem[src]:code[src-BOOT];
+                const U table=0x50000|code[ip-BOOT+25],index=(flags>>4)&15;
+                const U width=code[table-BOOT+index];
+                if(width>0xfff)return 0;
+                p[45]=2*((flags&3)+1);p[46]=0;p[47]=index&3;
+                r[1]=5;r[2]=H(table+index);r[3]=s.m_sb=0;
+                p[14]=r[4]=H(p[45]*width);p[15]=0;
+                sr=(sr&63)|0x1400|UNSP_Z;
+                budget-=56;at=ip+56;ip+=57;cost=6;break;
+            }
+        }
+        return 0;
     case DrawOps::Path::RootStep:
         if(ip==draw.root_step && !audio_sp && budget>=94) {
             U used=ark_root_step(r,mem,sr,s.m_sb,budget);
@@ -278,7 +298,7 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
         }
         return 0;
     case DrawOps::Path::Parent:
-        if(ip==draw.parent && budget>=49 && !audio_sp) {
+        if(ip==draw.parent && budget>=31 && !audio_sp) {
             U used=ark_parent(r,mem,sr,ip,at,budget);
             if(used){budget-=used;cost=9;break;}
         }
@@ -354,7 +374,7 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
         }
         return 0;
     case DrawOps::Path::Bright:
-        if(word==0x980a && (ip==draw.bright[0] || ip==draw.bright[1]) && budget>=8) {
+        if(word==0x980a && budget>=8) {
             U used=ark_bright(r,mem,sr,s.m_sb,ip,at,budget);
             if(used){budget-=used;cost=5;break;}
         }
@@ -448,9 +468,9 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
         }
         return 0;
     case DrawOps::Path::Channels:
-        if((ip==draw.channels[0] || ip==draw.channels[1]) && budget>=157) {
-            U used=ark_channels(r,mem,sr,s.m_sb,code,ip,at,budget);
-            if(used){budget-=used;cost=10;break;}
+        if((ip==draw.channels[0] || ip==draw.channels[1] || ip==draw.channels[2]) && budget>=157) {
+            U used=ark_channels(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
+            if(used){budget-=used;break;}
         }
         return 0;
     case DrawOps::Path::ArkScale:
@@ -590,8 +610,14 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
                 budget-=8*n;at=ip+7;cost=4;break;
             }
             if(ip==order_loop && budget>=130) {
-                unsigned slots=order_pair(r,mem,sr,s.m_sb);
-                if(slots) {budget-=slots;at=ip+147;cost=5;break;}
+                // Each comparison updates the live cursor and any swapped
+                // entries. Stop before the first partial or aliasing pair.
+                do {
+                    unsigned slots=order_pair(r,mem,sr,s.m_sb);
+                    if(!slots)break;
+                    budget-=slots;at=ip+147;cost=5;
+                } while(budget>=130);
+                if(cost)break;
             }
             if((ip==hw.div64 || ip+0x17e==hw.div64) &&
                budget>=63 && r[5]<RAM-15) {
@@ -797,23 +823,24 @@ unsigned local_run(unsigned budget) {
                 // register halves for a two-word fetch. Fuse only loads
                 // wholly within local RAM or the immutable program window.
                 if(!trace && (word&0xffc0)==0x9800 &&
-                   budget>=5 && ip-BOOT<PINNED/2-7) {
+                   budget>=5 && ip-BOOT<PINNED/2-8) {
                     const H *q=code+(ip-BOOT);
                     if((q[1]&0xffc0)==0x9600) {
-                        const bool add=(q[2]&0xffc0)==0x0840 && q[3]==0x1640;
-                        const U off=add?4:2;
+                        const bool extra=q[2]==0x090c && q[4]==0x1640;
+                        const bool add=extra || ((q[2]&0xffc0)==0x0840 && q[3]==0x1640);
+                        const U off=add?4+extra:2;
                         U hi_addr=H(r[5]+(q[1]&63));
-                        if(hi_addr<RAM && budget>=off+3 && q[off]==0xf02b &&
+                        if(hi_addr<RAM && budget>=off+3-extra && q[off]==0xf02b &&
                            q[off+1]==0x96f4 && q[off+2]==0x98e4 && ip+off+2!=hw.poll &&
                            ip+off!=draw.transfer) {
-                            U lo=mem[addr]+(add?q[2]&63:0),hi=mem[hi_addr]+(lo>>16);
+                            U lo=mem[addr]+(extra?q[3]:add?q[2]&63:0),hi=mem[hi_addr]+(lo>>16);
                             U src=((hi&63)<<16)|H(lo);
                             if(H(lo)!=0xffff && (src<RAM-1 || src-BOOT<PINNED/2-1)) {
                                 const H *pair_words=src<RAM?mem+src:code+(src-BOOT);
                                 r[3]=pair_words[0];r[4]=pair_words[1];
                                 if(add)sr=nzsc(sr,mem[hi_addr],0,hi);
                                 sr=nz((sr&0x3ff)|((hi&63)<<10),r[4]);
-                                at=ip+off+2;ip+=off+3;budget-=off+3;cost=6;break;
+                                at=ip+off+2;ip+=off+3;budget-=off+3-extra;cost=6;break;
                             }
                         }
                     }
@@ -921,7 +948,24 @@ unsigned local_run(unsigned budget) {
                             r[3]=H(sum);r[4]=H(high);
                             U field=((high&63)<<16)|H(sum);
                             U n=4+extra;
-                            if(q[n]==0xf02c && (q[n+1]&0xffef)==0x98e3 &&
+                            // Outgoing pointer argument. Both halves are already
+                            // latched, so an overlap with the input pair is valid.
+                            if(q[n]==0x0508 && budget>=7 && ip-BOOT<PINNED/2-9 &&
+                               q[n+2]==0xd6d2 && q[n+3]==0xd8c2 && r[0]<RAM &&
+                               r[0]+q[n+1]<RAM-1) {
+                                U dst=r[0]+q[n+1];
+                                sr=nzsc(sr,r[0],q[n+1],dst);
+                                mem[dst]=H(sum);mem[dst+1]=H(high);r[2]=dst+1;
+                                at=ip+n+3;ip+=n+4;budget-=7;cost=6;break;
+                            }
+                            if(q[n]==0xf02c && q[n+1]==0x94f3 && q[n+2]==0x98e3 &&
+                               budget>=7 && (field<RAM-1 || field-BOOT<PINNED/2-1) &&
+                               H(sum)!=65535 && ip+n!=draw.transfer) {
+                                const H *pair=field<RAM?mem+field:code+(field-BOOT);
+                                r[2]=pair[0];r[3]++;r[4]=pair[1];
+                                sr=nz((sr&0x3ff)|((high&63)<<10),r[4]);
+                                n+=3;cost=6;
+                            } else if(q[n]==0xf02c && (q[n+1]&0xffef)==0x98e3 &&
                                budget>=6 && (field<RAM || field-BOOT<PINNED/2) &&
                                (!(q[n+1]&16) || H(sum)!=65535)) {
                                 r[3]+=(q[n+1]>>4)&1;
@@ -968,6 +1012,10 @@ unsigned local_run(unsigned budget) {
             if(jump) next=(next+(mode?-k:k))&0x3fffff;
             cost=jump?4:2;
         } else if((op&0xf1c0)==0x0040 && a<6) {
+            if(!trace && op==0x0044 && ip==draw.countdown && !audio_sp) {
+                U used=next_channel(r,sr,s.m_sb,ip,at,cost,budget);
+                if(used){budget-=used;continue;}
+            }
             if(!trace && op==0x0043 && ip==draw.group && budget>=159) {
                 unsigned slots=setup_group(r,mem,sr,s.m_sb,code+(ip-BOOT));
                 if(slots) {
@@ -1078,7 +1126,7 @@ unsigned local_run(unsigned budget) {
             }
             if(draw.special_entry(ip)) {
                 if(!trace && budget>=39 && !audio_sp &&
-                   (ip==draw.begin[0] || ip==draw.begin[1] || ip==draw.begin[2])) {
+                   (ip==draw.begin[0] || ip==draw.begin[1] || ip==draw.begin[2] || ip==draw.begin[3])) {
                     U used=ark_begin(r,mem,sr,s.m_sb,code,ip,at,cost,budget);
                     if(used){budget-=used;continue;}
                 }
@@ -1247,6 +1295,38 @@ unsigned local_run(unsigned budget) {
                 }
                 // A temporary BP extension is paired with its exact
                 // inverse. Verify both words and avoid wrap at either end.
+                // Convert a signed menu coordinate into the fixed-point
+                // argument of the guest transform. Stop before the CALL.
+                if(op==0x0b0d && (ip==draw.menu_args[0] || ip==draw.menu_args[1]) &&
+                   budget>=26 && r[5]<RAM-97 && r[0]>0 && r[0]+5==r[5]) {
+                    const U ptr=mem[r[5]+96],sp=r[0];
+                    if(ptr && !mem[r[5]+97] && ptr+117<sp) {
+                        H v=mem[ptr+(ip==draw.menu_args[0]?63:48)];
+                        mem[sp+1]=H(ptr+117);mem[sp+2]=0;
+                        r[2]=mem[sp+3]=H(v<<8);r[3]=mem[sp+4]=H(int16_t(v)>>8);
+                        s.m_sb=v&0x8000?15:0;
+                        r[4]=sp+4;sr=nzsc(sr&0x3ff,sp,3,sp+3);
+                        at=ip+30;ip+=31;budget-=26;cost=6;continue;
+                    }
+                }
+                // D-3 menu writes a pair through a far pointer just
+                // beyond the normal BP window. Preserve the segment,
+                // the postincrement, and the flags from the high ADD.
+                if(op==0x0b0d && budget>=9 && ip-BOOT<PINNED/2-12 &&
+                   q[2]==0x9800 && q[3]==0x9601 && q[4]==0x2b0d &&
+                   q[5]==q[1] && q[6]==0x090c && q[8]==0x1640 &&
+                   q[9]==0xf02b && q[10]==0xd2f4 && q[11]==0xd4e4 &&
+                   r[5]<RAM && r[5]+q[1]<RAM-1 && ip+2!=hw.delay) {
+                    const H *pair=mem+r[5]+q[1];
+                    U sum=pair[0]+q[7],high=pair[1]+(sum>>16);
+                    U dst=((high&63)<<16)|H(sum);
+                    if(dst<RAM-1) {
+                        sr=(nzsc(sr,pair[1],0,high)&0x3ff)|((high&63)<<10);
+                        r[3]=H(high);r[4]=dst+1;
+                        mem[dst]=H(r[1]);mem[dst+1]=H(r[2]);
+                        at=ip+11;ip+=12;budget-=9;cost=6;continue;
+                    }
+                }
                 if(op==0x0b0d && budget>=4 && ip-BOOT<PINNED/2-6 &&
                    q[2]==0x9600 && q[3]==0x9801 && q[4]==0x2b0d &&
                    q[5]==q[1] && r[5]<RAM && r[5]+q[1]<RAM-1 &&

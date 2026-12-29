@@ -15,8 +15,11 @@ int main(int argc,char **argv) {
     auto &a=*d->cpu.m_core,&b=*ref->cpu.m_core;
     auto &op=d->draw;
     std::mt19937 rng(5100);
-    for(U ip:{op.fifo,op.bright[0],op.bright[1],op.effect_cell,op.parent,
+    const U optional=~0u;
+    for(U ip:{op.fifo,op.bright[0],op.bright[1],d->model==DV_ARK?optional:op.bright[2],
+              d->model==DV_ARK?optional:op.bright[3],op.effect_cell,op.parent,
               op.append,op.factors,op.coord,op.indices[0],op.indices[1]}) {
+        if(ip==optional)continue;
         if(!ip){assert(d->model!=DV_ARK);continue;}
         const bool fifo=ip==op.fifo;
         assert(ip && (fifo || op.has_bp(ip)));
@@ -46,15 +49,15 @@ int main(int argc,char **argv) {
                 if(trial%17==3){d->audio_sp=0;reject=true;}
                 if(trial%17==4){a.m_irq=0;reject=true;}
                 if(trial%17==5){r[14]=9;reject=true;}
-            } else if(ip==op.bright[0] || ip==op.bright[1]) {
+            } else if(ip==op.bright[0] || ip==op.bright[1] || ip==op.bright[2] || ip==op.bright[3]) {
                 U src=(trial%2?0x15d55b:0x10b00)+(rng()%64);
                 if(trial%11==0)src=0x15d7fe;
                 d->put_pair(p+6,src);p[8]=0x180;p[9]=0;
-                p[10]=rng()%33;p[16]=p[48]=rng()%33;
+                p[10]=rng()%33;p[11]=p[32]=p[16]=p[48]=rng()%33;
                 budget=1+rng()%2500;
                 if(trial%17==0){p[8]=bp+1;reject=true;}
                 if(trial%17==1){p[9]=1;reject=true;}
-                if(trial%17==2){p[16]=p[48]=33;reject=true;}
+                if(trial%17==2){p[11]=p[32]=p[16]=p[48]=33;reject=true;}
                 if(trial%17==3){r[5]=RAM-1;reject=true;}
             } else if(ip==op.parent || ip==op.append || ip==op.factors || ip==op.coord) {
                 p[12]=p[33]=0x180;p[13]=p[34]=0;
@@ -67,6 +70,7 @@ int main(int argc,char **argv) {
                 if(trial%17==0){p[12]=p[33]=bp-1;reject=true;}
                 if(trial%17==1){p[13]=p[34]=1;reject=true;}
                 if(trial%17==2){r[5]=RAM-10;reject=true;}
+                if(ip==op.parent && d->model==DV_25){p[29]=p[33];p[30]=p[34];}
                 if(trial%17==3 && ip==op.append){mem[0x182]=0;mem[0x272]=bp-1;reject=true;}
             } else if(ip==op.indices[0] || ip==op.indices[1]) {
                 U slot=ip==op.indices[1]?7:d->model==DV_25?16:15;

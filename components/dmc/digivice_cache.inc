@@ -91,6 +91,10 @@ unsigned reuse(U target,U status,unsigned left) {
     // Hashing selects a set only. A hit requires every input to match.
     U sp=r[0],key=target^(sp*97);
     if(sp<RAM-6)key^=U(ram[sp+3])*41+U(ram[sp+4])*19;
+    // The three menu calls often use the same SP and leading words.
+    // Spread their different return PCs across sets. The loop has no
+    // return PC in this position, and retains its dedicated hash below.
+    if(model!=DV_ARK && sp<RAM-6 && target!=math_loop)key^=ram[sp+2]*(model==DV_25?67u:29u);
     const bool inner=target==inner_math;
     if(target==math_loop && sp<RAM-3)key^=ram[sp+1]*59u+ram[sp+2]*79u;
     if(inner)key^=r[3]*41+r[4]*19;

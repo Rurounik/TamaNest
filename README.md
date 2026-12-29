@@ -1,29 +1,29 @@
-# Rurounik R75 · Test firmware for AMOLED 2.16″ and LCD 1.54″
+# Rurounik R76 · Test firmware for AMOLED 2.16″ and LCD 1.54″
 
 Based on WavieGotchi's TamaNest 1.18.0 and the [R69 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69).
-R75 brings the D-Ark worker, display pipeline, timing and verified CPU
-shortcuts to Digivice 25th and D-3 Daisuke, Ken and Paildramon. Each version
-keeps its own input lines, ROM clock, motion protocol and sprite layout.
+R76 targets the evolution animations of Digivice 25th and D-3, as well as
+the D-3 menu. Square mode hides the sliding bezel on the 25th clock and menus.
+Round mode keeps the original frame. The ROM handles animation timing.
 The original sample rate, volume and save format are unchanged.
 It includes the
 devices and automatic ROM organization restored in R70. ON / Meets keeps
 the R69 T18 core, frame handoff, M!X audio timing, item saves, DLC handling, Bluetooth
 and ESP-NOW. The link can buffer up to 8 KiB while waiting for the peer to join.
 
-The [R75 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
+The [R76 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
 builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
 or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
 because the generated configuration now limits routine logs to warnings and errors.
 The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
 
-## Guia rápido da R75
+## Guia rápido da R76
 
-O [relatório do Digivice](docs/R75_DIGIVICE.md) explica os testes de desempenho
-e como medir o 25th e o D-3 no aparelho. O incremental da R75 parte da R74 completa.
+O [relatório do Digivice](docs/R76_DIGIVICE.md) explica os testes de desempenho
+e como medir o 25th e o D-3 no aparelho. O incremental da R76 parte da R75 completa.
 
-Extraia o incremental sobre a pasta do projeto R74, com o projeto fechado. Use o CMD
+Extraia o incremental sobre a pasta do projeto R75, com o projeto fechado. Use o CMD
 da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
-aplicativo em uma placa já configurada com a R74, use `FAST_UPDATE.cmd` no AMOLED
+aplicativo em uma placa já configurada com a R75, use `FAST_UPDATE.cmd` no AMOLED
 ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
 `0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
 antes do primeiro teste, em especial de `saves/` e do Bank.
@@ -71,7 +71,7 @@ continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhe
 conexão e gerenciamento do Bank, veja o [guia dos aparelhos](docs/R70_DEVICES.md).
 Use apenas ROMs dos seus próprios aparelhos.
 
-Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R75 está
+Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R76 está
 em teste nesta branch.
 
 ---

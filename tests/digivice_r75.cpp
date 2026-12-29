@@ -15,9 +15,29 @@ int main(int argc,char **argv) {
     const auto &op=d->draw;
     assert(op.upload && op.settle && op.glyph[0] && op.glyph[1] && op.advance);
     assert(d->model!=DV_25 || op.sum_words);
+    if(d->model==DV_25) {
+        assert(d->rim_verified && op.countdown && op.begin[3] && op.parent);
+        U base=d->rim_base;
+        dv_square(d,false);
+        assert(!d->bezel(base,0x20f1,0,0));
+        dv_square(d,true);
+        assert(d->bezel(base,0x20f1,0,-16));
+        assert(d->bezel(base+3*2048,0x21f1,90,0));
+        assert(d->bezel(base+6*2048,0x20f1,64,85));
+        assert(d->bezel(base+8*2048,0x20f1,-1,64));
+        assert(!d->bezel(base,0x20f1,17,17));
+        assert(!d->bezel(base,0x20f2,0,0));
+        assert(!d->bezel(base,0x30f1,0,0));
+        assert(!d->bezel(base+16,0x20f1,0,0));
+        assert(!d->state->sectors);
+        d->state->sectors=1;d->state->index[0]=base/BLOCK;
+        assert(!d->bezel(base,0x20f1,0,0));
+        d->state->sectors=0;d->state->index[0]=0;
+    }
+    assert(op.tile_size && op.menu_args[0] && op.menu_args[1] && op.channels[2]);
     std::mt19937 rng(750);
-    for(U ip:{0x1efu,op.settle,op.glyph[0],op.glyph[1],op.advance,op.indices[0],op.indices[1],op.sum_words,op.ark_alloc,op.ark_zero,
-              op.length,op.attributes,op.vector,op.opacity,op.descriptor}) {
+    for(U ip:{op.tile_size,op.menu_args[0],op.menu_args[1],op.countdown,0x1efu,op.settle,op.glyph[0],op.glyph[1],op.advance,op.indices[0],op.indices[1],op.sum_words,op.ark_alloc,op.ark_zero,
+              op.length,op.attributes,op.vector,op.opacity,op.descriptor,op.channels[0],op.channels[1],op.channels[2]}) {
         if(!ip)continue;
         U executed=0,declined=0;
         for(int i=0;i<2400;i++) {
@@ -30,7 +50,15 @@ int main(int argc,char **argv) {
             r[0]=bp-1;r[5]=bp;r[6]=(rng()&0xffc0)|(ip>>16);r[7]=H(ip);
             a.m_sb=rng()&15;
             U budget=1+rng()%600;
-            if(ip==0x1ef) {
+            if(ip==op.tile_size) {
+                d->put_pair(p,i%3==1?0x18000+rng()%0x900:i%3==2?0x511:bp+42);
+            } else if(ip==op.menu_args[0] || ip==op.menu_args[1] || ip==op.countdown) {
+                bool timer=ip==op.countdown;
+                r[0]=bp-5;
+                d->put_pair(p+(timer?72:96),0x511);
+                mem[0x519]=i%3==0?0:i%3==1?0x7fff:rng();
+                budget=timer?47:1+i%26;
+            } else if(ip==0x1ef) {
                 memcpy(mem+ip,d->boot+2*(op.upload-BOOT),56);
                 r[2]=0x511;r[5]=1+rng()%64;
                 d->reg(0x7b41)=0x12;
@@ -51,8 +79,16 @@ int main(int argc,char **argv) {
             } else if(ip==op.length || ip==op.attributes || ip==op.vector ||
                       ip==op.opacity || ip==op.descriptor) {
                 d->put_pair(p+(ip==op.length || ip==op.attributes?49:54),0x511);
-                if(ip==op.descriptor)r[0]=bp-5;
+                if(ip==op.descriptor && i%2)r[0]=bp-5;
                 for(U j=118;j<128;j++)mem[0x511+j]=i%4?rng():0;
+            } else if(ip==op.channels[0] || ip==op.channels[1] || ip==op.channels[2]) {
+                bool menu=ip==op.channels[2],raised=menu || ip==op.channels[0];
+                U slot=menu?96:(raised?76:33)-(d->model==DV_25?4:0);
+                r[0]=bp-5;r[5]=bp+(raised?slot:0);
+                d->put_pair(p+slot,0x511);
+                p[slot+2]=rng();p[slot+3]=rng();
+                for(U k:{14,33,52,67,82,97})mem[0x511+k-(menu?5:0)]=rng()%8==0?1:0;
+                budget=i%2?1200:rng()%1024;
             } else if(ip==op.ark_alloc) {
                 p[0]=i%2;p[1]=16;p[2]=0x511;p[3]=0;p[4]=rng()%17;
             } else if(ip==op.ark_zero) {
@@ -67,7 +103,11 @@ int main(int argc,char **argv) {
             b=a;
             U used;
             if(ip==0x1ef)used=d->upload_pairs(budget);
-            else if(ip==op.settle)used=budget-d->local_run(budget);
+            else if(ip==op.countdown) {
+                U to=ip,sr=r[6];int cost=0;
+                used=d->next_channel(r,sr,a.m_sb,to,d->pc,cost,budget);
+                if(used){r[6]=(sr&0xffc0)|(to>>16);r[7]=H(to);a.m_icount=100-cost;}
+            } else if(ip==op.settle || ip==op.menu_args[0] || ip==op.menu_args[1])used=budget-d->local_run(budget);
             else used=d->native_bp(ip,r[6],d->word(ip),budget);
             assert(used<=budget);
             if(ip==0x1ef && !(i%7))assert(!used);

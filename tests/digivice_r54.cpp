@@ -35,9 +35,10 @@ static void spans(Digivice *d,Digivice *ref) {
                 p[38]=t%13?bp+50:bp;p[39]=0;
                 d->put_pair(p,BOOT+rng()%0x60000);
             } else if(ip==op.bank[0] || ip==op.bank[1] || ip==op.bank[2]) {
-                U src=ip==op.bank[0]?3:ip==op.bank[1]?6:64;
+                U small=d->model==DV_25;
+                U src=ip==op.bank[0]?3:ip==op.bank[1]?6-small:64;
                 p[src]=1+rng()%0x1fff;p[src+1]=0;
-                p[ip==op.bank[0]?9:ip==op.bank[1]?25:0]=t%3;
+                p[ip==op.bank[0]?9-small:ip==op.bank[1]?25-2*small:0]=t%3;
             } else if(ip==op.palette_row) {
                 p[1]=0x180;p[2]=0;p[3]=rng()%18;p[4]=0x181;p[5]=0;
             } else if(ip==op.high || ip==op.low) {

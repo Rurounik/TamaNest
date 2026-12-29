@@ -656,6 +656,8 @@ Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,si
             return ok;
         };
         if(quad(address,expected))d->mask_base=address;
+        if(d->model==DV_25 && d->mask_base)
+            d->rim_verified=quad(Digivice::rim_base,0x2488d9cb,Digivice::rim_bytes);
         if(d->model==DV_ARK && d->mask_base) {
             d->boot_verified=quad(Digivice::boot_base,0x86a67361);
             d->menu_verified=quad(Digivice::menu_base,0x6f340ce1);

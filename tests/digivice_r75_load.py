@@ -2,6 +2,8 @@
 """Repeat a D-3 or Digivice 25th input sequence under synthetic CPU load.
 Linux with g++. Use the same ROM and cost on both checkouts.
 python3 tests/digivice_r75_load.py . /path/to/own.bin 1700
+Append "evolution" to run the R76 menu and evolution routes from a fresh boot.
+Run the same script on either tree. Use a 25th White or D-3 Color image.
 Use -1 to compare video, audio and checkpoint digests under fixed slices.
 Only the temporary checkout is instrumented. No writes to the input file.
 """
@@ -28,7 +30,12 @@ int main(int argc,char**argv){
  const char*why=nullptr;auto fp=test_fingerprint(argv[1]);
  auto d=dv_open_fast(argv[1],fp,&why,&scratch,sizeof(scratch));assert(d);
  int ns=atoi(argv[2]);assert(ns==-1 || (ns>0 && ns<=4000));
- constexpr unsigned end=2450;
+ const bool evolution=argc>4 && std::string(argv[4])=="evolution";
+ const bool white=d->model==DV_25;
+ assert(!evolution || white || d->model==DV_D3);
+ const unsigned menu=white?187:167,select=white?397:330,play=white?608:465;
+ const unsigned end=evolution?(white?1050:1260):2450;
+ uint64_t work=0;
  dv_square(d,true);
  unsigned frac=0,calls=0,late=0,f=0,motion=0;uint64_t wall=0,sim=0,start=0,prev=0,yield=18000; unsigned first=0,checksum=0,over100=0,peak=0;
  int prevkey=-1;clock_t t=clock();
@@ -38,13 +45,21 @@ int main(int argc,char**argv){
   if(prevkey!=(int)f){
    // Navigate, then alternate buttons and inject a motion FIFO.
    if(f==100||f==110||f==120)key=DV_OK;
-   if(f>165 && f<885 && f%9==5)key=DV_NEXT;
-   if(f>=885 && f%41==1)key=f%492<92?DV_BACK:f%492<164?DV_NEXT:DV_OK;
+   if(!evolution) {
+     if(f>165 && f<885 && f%9==5)key=DV_NEXT;
+     if(f>=885 && f%41==1)key=f%492<92?DV_BACK:f%492<164?DV_NEXT:DV_OK;
+   } else if(white) {
+     if(f==186 || f==397 || f==434 || f==608)key=DV_OK;
+     if((f>=267 && f<=372 && (f-267)%35==0) || f==557 || f==585)key=DV_NEXT;
+   } else {
+     if(f==330 || f==372 || f==465)key=DV_OK;
+     if((f>=167 && f<=320 && (f-167)%9==0) || f==417 || f==442)key=DV_NEXT;
+   }
    prevkey=f;
   }
   dispatches=0;
   int result=ns<0?dv_run(d,dt,key,4096):dv_work(d,dt,key,nullptr);
-  ++calls;
+  ++calls;work+=dispatches;
   if(result>=DV_OFF||calls>3000000){fprintf(stderr,"err %d f %d pc %x\n",result,f,d->cpu.pc());return 1;}
   frac+=dt*32; if(frac>=1000)dv_audio(d,frac/1000,audio);frac%=1000;sim+=dt;
   // The metric counts dispatches. It does not model device I/O or cache latency.
@@ -56,13 +71,17 @@ int main(int argc,char**argv){
   }else wall=sim;
   if(result!=DV_FRAME)continue;
   checksum=(checksum+fnv(dv_display(d),32768))*16777619;
-  if(f>970 && f%10==0){
+  if(!evolution && f>970 && f%10==0){
    int16_t xyz[DV_FIFO][3]={};for(int j=0;j<DV_FIFO;j++){double t=j*6.283185307179586/double(DV_FIFO); xyz[j][1]=int(3000*std::sin(t+1));xyz[j][2]=8192+int(4000*std::sin(t));}
    motion+=dv_motion_live(d,xyz);
   }
   if(f==first)start=wall;else {late+=wall-prev>55000;over100+=wall-prev>100000;peak=std::max(peak,unsigned(wall-prev));}
   prev=wall;++f;
-  if(f==165||f==885||f==end){
+  if((evolution?(f==menu||f==select||f==play):(f==165||f==885))||f==end){
+   if(evolution)printf("%s %u frames, %llu weighted dispatches, %u intervals >55ms\n",
+       first==menu?"Menu":first==play?"Evolution":first==select?"Selection":"Boot",
+       f-first,(unsigned long long)work,late);
+   work=0;
    auto stats=dv_stats(d);auto tm=dv_timing(d);
    printf("%s %d %d %.4f %d %d max %d ticks %d/%d turns %d mot %d DAC %d/%d hash %08x PCM %08x time %ld\n",dv_title(d->model,d->edition),ns,f,(f-first-1)*1e6/(wall-start),late,over100,peak,tm.periods,tm.repaid_ticks,calls,motion,stats.stream_gap[0],stats.stream_gap[1],checksum,pcm,clock()-t);
    fflush(stdout);
@@ -94,7 +113,7 @@ with tempfile.TemporaryDirectory() as target:
                     out / 'probe.cpp', root / 'isa/unsp_amalgam.cpp',
                     '-o', out / 'probe'],check=True)
     checkpoint = out / 'fixed.sav'
-    subprocess.run([out / 'probe',rom,sys.argv[3],checkpoint],check=True)
+    subprocess.run([out / 'probe',rom,sys.argv[3],checkpoint,*sys.argv[4:]],check=True)
     if checkpoint.exists():
         from hashlib import sha256
         print('checkpoint', sha256(checkpoint.read_bytes()).hexdigest())
