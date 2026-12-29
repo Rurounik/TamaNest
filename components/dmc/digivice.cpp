@@ -137,6 +137,7 @@ struct Digivice final : UnspBus {
     }
     #include "digivice_pages.inc"
     Registers *state=nullptr;
+    bool fast_registers=false;
     unsigned held=0,sample=0,scan=0;
     // The ROMs read their own four to six pins once per scan. Queue edges
     // in order instead of OR-ing fast taps into a single chord.
@@ -563,6 +564,7 @@ Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,si
                        sizeof(Registers)+48u*1024;
 #endif
     d->state=static_cast<Registers *>(memory(sizeof(Registers),internal));
+    d->fast_registers=internal;
     d->dirty=static_cast<B *>(memory(MAX_DIRTY*BLOCK));
     d->boot=static_cast<B *>(memory(PINNED));
     d->pixels=d->fast?d->fast->pixels:static_cast<H *>(memory(DV_SIDE*DV_SIDE*2));
@@ -784,6 +786,15 @@ void dv_radio_memory(Digivice *d,bool contact) {
     // page cache, flash overlays, device registers and DAC queues stay put.
     // Rebind both RAM access paths only after a successful relocation.
 #ifdef ESP_PLATFORM
+    // R72+ uses the launcher's fixed FastMemory, so the old RAM loan
+    // was a no-op. Move the separate register file at this quiescent
+    // boundary. The CPU RAM, SD staging area and DMA buffers stay pinned.
+    // No register pointer survives join_video(). A failed move is safe.
+    if(d->fast_registers) {
+        auto *next=static_cast<Registers *>(heap_caps_realloc(d->state,sizeof(Registers),
+                    MALLOC_CAP_8BIT|(contact?MALLOC_CAP_SPIRAM:MALLOC_CAP_INTERNAL)));
+        if(next)d->state=next;
+    }
     auto *ram=d->fast?nullptr:static_cast<H *>(heap_caps_realloc(d->ram,RAM*sizeof(H),
                   MALLOC_CAP_8BIT|(contact?MALLOC_CAP_SPIRAM:MALLOC_CAP_INTERNAL)));
     if(contact && !d->fast) {

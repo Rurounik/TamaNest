@@ -427,27 +427,27 @@ static void dv_worker(void *unused)
                 dv_meter_text(load0,cpu0);
                 dv_meter_text(load1,cpu1);
 #if CONFIG_TAMANEST_BOARD_LCD154
-                DV_USB("[DIGIVICE] R77 model %s, LCD154",dvh.title);
+                DV_USB("[DIGIVICE] R78 model %s, LCD154",dvh.title);
 #else
-                DV_USB("[DIGIVICE] R77 model %s, AMOLED216",dvh.title);
+                DV_USB("[DIGIVICE] R78 model %s, AMOLED216",dvh.title);
 #endif
                 if(previous && cadence.block_count && nest_usb_online()) {
                     // The PC anchors markers to this pause. Leave incomplete
                     // blocks out of FPS counts, but include them in the age.
                     uint64_t age=(uint64_t)(esp_timer_get_time()-previous)+dv_tail(&cadence);
-                    DV_USB("[DIGIVICE] R77 blocks age %u us count %u",
+                    DV_USB("[DIGIVICE] R78 blocks age %u us count %u",
                         (unsigned)(age>UINT32_MAX?UINT32_MAX:age),(unsigned)cadence.block_count);
                     for(unsigned j=0;j<cadence.block_count;j+=6)
-                        DV_USB("[DIGIVICE] R77 blocks %u us %u %u %u %u %u %u",j,
+                        DV_USB("[DIGIVICE] R78 blocks %u us %u %u %u %u %u %u",j,
                             dv_block(&cadence,j),dv_block(&cadence,j+1),dv_block(&cadence,j+2),
                             dv_block(&cadence,j+3),dv_block(&cadence,j+4),dv_block(&cadence,j+5));
                 }
-                DV_USB("[DIGIVICE] R77 video %s zoom %d shape %s fx %d LCD %d sat %d rows R77",
+                DV_USB("[DIGIVICE] R78 video %s zoom %d shape %s fx %d LCD %d sat %d rows R78",
                     dvh.build?"Smooth":"Native",dc_zoom,dvh.square?"Square":"Round",dc_effect,(int)dc_lcd,dc_sat);
-                DV_USB("[DIGIVICE] R77 CPU0 %s CPU1 %s (estimated, %u/%u task samples)",
+                DV_USB("[DIGIVICE] R78 CPU0 %s CPU1 %s (estimated, %u/%u task samples)",
                          load0,load1,(unsigned)(cpu0.busy+cpu0.idle),(unsigned)(cpu1.busy+cpu1.idle));
 #if defined(ESP_PLATFORM) && INCLUDE_uxTaskGetStackHighWaterMark
-                DV_USB("[DIGIVICE] R77 stack free minimum UI %u, worker %u",
+                DV_USB("[DIGIVICE] R78 stack free minimum UI %u, worker %u",
                          (unsigned)uxTaskGetStackHighWaterMark(s_ui_task_h),
                          (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
@@ -457,54 +457,54 @@ static void dv_worker(void *unused)
                          stats.cache_kib,stats.page_reads,stats.hits,stats.misses,stats.voice,stats.music);
                 DV_USB("[DIGIVICE] DMA staging %u KiB, total page IO %u ms, slowest %u us",
                          stats.dma_kib,stats.io_ms,stats.io_peak_us);
-                DV_USB("[DIGIVICE] R77 worker peak %u us, %u splits, total DAC gaps (samples) voice %u music %u",
+                DV_USB("[DIGIVICE] R78 worker peak %u us, %u splits, total DAC gaps (samples) voice %u music %u",
                          peak_due,splits,stats.stream_gap[0],stats.stream_gap[1]);
-                DV_USB("[DIGIVICE] R77 total DAC samples recovered %u",stats.recovered);
-                DV_USB("[DIGIVICE] R77 waits already due %u",expired_waits);
-                DV_USB("[DIGIVICE] R77 SD ahead %u pages peak %u us",stats.warm_count,stats.warm_peak);
+                DV_USB("[DIGIVICE] R78 total DAC samples recovered %u",stats.recovered);
+                DV_USB("[DIGIVICE] R78 waits already due %u",expired_waits);
+                DV_USB("[DIGIVICE] R78 SD ahead %u pages peak %u us",stats.warm_count,stats.warm_peak);
                 {
                     const DvTiming t=dv_timing(dvh.core);
-                    DV_USB("[DIGIVICE] R77 internal workspace %u",dv_fast_memory(dvh.core)?1u:0u);
-                    DV_USB("[DIGIVICE] R77 periods %u late %u recovered ticks %u turns %u capped %u",
+                    DV_USB("[DIGIVICE] R78 internal workspace %u",dv_fast_memory(dvh.core)?1u:0u);
+                    DV_USB("[DIGIVICE] R78 periods %u late %u recovered ticks %u turns %u capped %u",
                         t.periods-baseline.periods,t.overruns-baseline.overruns,
                         t.repaid_ticks-baseline.repaid_ticks,t.turns-baseline.turns,t.limited-baseline.limited);
-                    if(selector_gaps)DV_USB("[DIGIVICE] R77 selector %u gaps avg %u us peak %u us late50 %u late55 %u work %u us over50 %u",
+                    if(selector_gaps)DV_USB("[DIGIVICE] R78 selector %u gaps avg %u us peak %u us late50 %u late55 %u work %u us over50 %u",
                         selector_gaps,(unsigned)(selector_time/selector_gaps),selector_peak,selector_overdue,selector_late,
                         (unsigned)(selector_work/selector_gaps),selector_over);
-                    if(frames>1)DV_USB("[DIGIVICE] R77 core work avg %u us peak %u us over50 %u of %u",
+                    if(frames>1)DV_USB("[DIGIVICE] R78 core work avg %u us peak %u us over50 %u of %u",
                         (unsigned)(work_total/(frames-1)),work_peak,work_over,frames-1);
                 }
-                DV_USB("[DIGIVICE] R77 PCM joins %u, restored silence %u samples",pcm.joins,pcm.restored);
-                DV_USB("[DIGIVICE] R77 late poses %u, slow poses %u, full retries %u",
+                DV_USB("[DIGIVICE] R78 PCM joins %u, restored silence %u samples",pcm.joins,pcm.restored);
+                DV_USB("[DIGIVICE] R78 late poses %u, slow poses %u, full retries %u",
                          dvh.late,dvh.slow_pose,dvh.redraws);
                 if(frames) {
-                    DV_USB("[DIGIVICE] R77 CPU1 compose avg %u us, peak %u us over %u frames (includes tile reads)",
+                    DV_USB("[DIGIVICE] R78 CPU1 compose avg %u us, peak %u us over %u frames (includes tile reads)",
                              (unsigned)(render_sum/frames),render_peak,frames);
                 }
                 if(frames>1) {
                     unsigned rate=dv_cadence_milli(&cadence,frames-1);
-                    DV_USB("[DIGIVICE] R77 ROM cadence %u.%03u fps over %u gaps, <=50000us %u",
+                    DV_USB("[DIGIVICE] R78 ROM cadence %u.%03u fps over %u gaps, <=50000us %u",
                              rate/1000,rate%1000,frames-1,cadence.within_frame);
-                    DV_USB("[DIGIVICE] R77 ROM gaps us <=55000 %u <=75000 %u <=100000 %u over %u",
+                    DV_USB("[DIGIVICE] R78 ROM gaps us <=55000 %u <=75000 %u <=100000 %u over %u",
                              cadence.bins[0],cadence.bins[1],cadence.bins[2],cadence.bins[3]);
-                    DV_USB("[DIGIVICE] R77 above 55ms: SD only %u, motion only %u, both %u, neither %u",
+                    DV_USB("[DIGIVICE] R78 above 55ms: SD only %u, motion only %u, both %u, neither %u",
                              cadence.sd,cadence.motion,cadence.both,cadence.bins[1]+cadence.bins[2]+cadence.bins[3]-
                              cadence.sd-cadence.motion-cadence.both);
-                    DV_USB("[DIGIVICE] R77 longest gap %u us, compose %u us, page IO %u ms, motion %u",
+                    DV_USB("[DIGIVICE] R78 longest gap %u us, compose %u us, page IO %u ms, motion %u",
                              cadence.peak_gap,cadence.peak_render,cadence.peak_io,cadence.peak_motion);
-                    if(cadence.spans)DV_USB("[DIGIVICE] R77 20-frame spans <=1000ms %u, next 50ms %u, over %u, worst %llu us",
+                    if(cadence.spans)DV_USB("[DIGIVICE] R78 20-frame spans <=1000ms %u, next 50ms %u, over %u, worst %llu us",
                              cadence.on_time,cadence.near_target,cadence.spans-cadence.on_time-cadence.near_target,
                              (unsigned long long)cadence.worst_us);
-                    if(cadence.spans)DV_USB("[DIGIVICE] R77 spans <=1010ms %u, >1250ms %u, longest run >55ms %u gaps",
+                    if(cadence.spans)DV_USB("[DIGIVICE] R78 spans <=1010ms %u, >1250ms %u, longest run >55ms %u gaps",
                              cadence.within_1010,cadence.over_1250,cadence.longest_run);
                 }
-                DV_USB("[DIGIVICE] R77 CPU0 compose %u frames avg %u us peak %u us, CPU1 assists %u, waits %u total %llu us",
+                DV_USB("[DIGIVICE] R78 CPU0 compose %u frames avg %u us peak %u us, CPU1 assists %u, waits %u total %llu us",
                          dvh.handed,dvh.handed?(unsigned)(dvh.draw_sum/dvh.handed):0,
                          dvh.draw_peak,dvh.worker_draws,dvh.joins,(unsigned long long)dvh.join_sum);
-                if(dvh.handed)DV_USB("[DIGIVICE] R77 CPU0 queue to ready avg %u us peak %u us",
+                if(dvh.handed)DV_USB("[DIGIVICE] R78 CPU0 queue to ready avg %u us peak %u us",
                          (unsigned)(dvh.latency_sum/dvh.handed),dvh.latency_peak);
                 if(dvh.posted_frames) {
-                    DV_USB("[DIGIVICE] R77 CPU0 panel avg %u us, peak %u us in %u posts",
+                    DV_USB("[DIGIVICE] R78 CPU0 panel avg %u us, peak %u us in %u posts",
                              (unsigned)(dvh.panel_sum/dvh.posted_frames),dvh.panel_peak,dvh.posted_frames);
                 }
                 unsigned fps10=(unsigned)((frames*10000000LL+elapsed/2)/elapsed);
@@ -916,21 +916,21 @@ static bool dv_restore_file(const char *file)
         save_path(path,sizeof path,file,ext[i]);
         if(stat(path,&st)) {
             if(errno==ENOENT)continue;
-            ESP_LOGE(TAG,"[%s] R77 save stat %s failed, errno %d",dvh.nano?"NANO":"DIGIVICE",ext[i],errno);
+            ESP_LOGE(TAG,"[%s] R78 save stat %s failed, errno %d",dvh.nano?"NANO":"DIGIVICE",ext[i],errno);
             return false;
         }
         found=true;
         if(dvh.nano?nano_load(dvh.nano,path):dv_load(dvh.core,path)) {
-            DV_USB("[%s] R77 restored %s",dvh.nano?"NANO":"DIGIVICE",ext[i]);
+            DV_USB("[%s] R78 restored %s",dvh.nano?"NANO":"DIGIVICE",ext[i]);
             if(!dvh.nano && dv_video_pending(dvh.core))
-                DV_USB("[DIGIVICE] R77 pending palette on restore, waiting for completed frame");
+                DV_USB("[DIGIVICE] R78 pending palette on restore, waiting for completed frame");
             if(!i) return true;
             char target[160];
             save_path(target,sizeof target,file,ext[0]);
             if(remove(target) && errno!=ENOENT) return false;
             return rename(path,target)==0;
         }
-        ESP_LOGE(TAG,"[%s] R77 cannot restore %s (%lu bytes)",dvh.nano?"NANO":"DIGIVICE",ext[i],(unsigned long)st.st_size);
+        ESP_LOGE(TAG,"[%s] R78 cannot restore %s (%lu bytes)",dvh.nano?"NANO":"DIGIVICE",ext[i],(unsigned long)st.st_size);
     }
     return !found;
 }
@@ -1056,9 +1056,9 @@ static void digivice_session(const char *file)
     // Reserve the required frame before the core tries its optional caches.
     dvh.mail=heap_caps_malloc(DV_SIDE*DV_SIDE*2,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
 #if CONFIG_TAMANEST_BOARD_LCD154
-    DV_USB("[DIGIVICE] R77 open %s, LCD154",dv_title(model,ri->rv));
+    DV_USB("[DIGIVICE] R78 open %s, LCD154",dv_title(model,ri->rv));
 #else
-    DV_USB("[DIGIVICE] R77 open %s, AMOLED216",dv_title(model,ri->rv));
+    DV_USB("[DIGIVICE] R78 open %s, AMOLED216",dv_title(model,ri->rv));
 #endif
     if(!dvh.mail)err="LOW MEMORY";
     else {
@@ -1070,7 +1070,7 @@ static void digivice_session(const char *file)
                         ? (void *)s_emu_buf : NULL;
         dvh.core=dv_open_fast(path,ri->fp,&err,scratch,scratch?sizeof(Emu):0);
         if(dvh.core)
-            DV_USB("[DIGIVICE] R77 internal workspace %u",dv_fast_memory(dvh.core)?1u:0u);
+            DV_USB("[DIGIVICE] R78 internal workspace %u",dv_fast_memory(dvh.core)?1u:0u);
     }
     bool smooth=false;
     if(dvh.core) {
@@ -1081,7 +1081,7 @@ static void digivice_session(const char *file)
     }
     loading_finish();
     if(err) {
-        ESP_LOGE(TAG,"[DIGIVICE] R77 launch failed: %s",err);
+        ESP_LOGE(TAG,"[DIGIVICE] R78 launch failed: %s",err);
         free(dvh.mail);dv_close(dvh.core);
         dc_release_keys();
         show_error("DIGIVICE",err);
@@ -1113,7 +1113,7 @@ static void digivice_session(const char *file)
     }
     if(dc_extra)dv_extra_bytes=DV_WIDE_STRIP;
     else dc_extra=game_second_strip();
-    DV_USB("[DIGIVICE] R77 DMA strips %u + %u KiB",(unsigned)STRIP_BYTES/1024,
+    DV_USB("[DIGIVICE] R78 DMA strips %u + %u KiB",(unsigned)STRIP_BYTES/1024,
              dc_extra?dv_extra_bytes/1024:0u);
 #endif
     audio_mode_load(file);
@@ -1127,6 +1127,7 @@ static void digivice_session(const char *file)
     s_touch_game=true;
     touch_enable(true);
     esp_lv_adapter_set_dummy_draw(s_disp,true);
+    MENU_BAND(false);  // Direct panel mode. Return the launcher DMA band to the system.
     panel_fill_black(0,0,SCR_W,SCR_H);
     dv_present(dv_display(dvh.core));
     dv_meter_reset();
@@ -1178,7 +1179,7 @@ static void digivice_session(const char *file)
         dv_screen_tick(esp_timer_get_time());
         if(first && dvh.shown) {
             first=false;
-            DV_USB("[DIGIVICE] R77 first panel update");
+            DV_USB("[DIGIVICE] R78 first panel update");
         }
         battery_update();
         if(s_bat_pct>8 || s_bat_chg)s_low_ack=false;
@@ -1207,7 +1208,7 @@ static void digivice_session(const char *file)
             if(reset_input)dv_sensor_stop(&sensor);
             if(menu && !quit && dv_drain()) {
 #if !CONFIG_TAMANEST_BOARD_LCD154
-                DV_USB("[DIGIVICE] R77 SPI strips single %u dual %u, drain errors %u",
+                DV_USB("[DIGIVICE] R78 SPI strips single %u dual %u, drain errors %u",
                                      dv_strip_posts[0],dv_strip_posts[1],dv_drain_errors);
 #endif
                 s_vlcd_direct=true;
@@ -1278,7 +1279,7 @@ static void digivice_session(const char *file)
         dv_signal(TG_STOP);
         while(tg_get(&dvh.state)!=TG_DONE)vTaskDelay(1);
         if(tg_get(&dvh.error)) {
-            ESP_LOGE(TAG,"[DIGIVICE] R77 %s at %06lx, save kept",
+            ESP_LOGE(TAG,"[DIGIVICE] R78 %s at %06lx, save kept",
                      tg_get(&dvh.error)==2?"MOTION TIMEOUT":dv_stop_reason(dvh.core),(unsigned long)dv_pc(dvh.core));
             err="STOPPED - SAVE KEPT";
         }
@@ -1305,7 +1306,7 @@ static void digivice_session(const char *file)
     dvh=(DvHost){0};
     s_ui_poke=esp_timer_get_time();
     if(err) {
-        ESP_LOGE(TAG,"[DIGIVICE] R77 session failed: %s",err);
+        ESP_LOGE(TAG,"[DIGIVICE] R78 session failed: %s",err);
         dc_release_keys();
         show_error("DIGIVICE",err);
     }

@@ -1,33 +1,33 @@
-# Rurounik R77 · Test firmware for AMOLED 2.16″ and LCD 1.54″
+# Rurounik R78 · ESP-NOW test firmware for AMOLED 2.16″ and LCD 1.54″
 
-Based on WavieGotchi's TamaNest 1.18.0 and the [R69 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69).
-R77 reduces cold storage stalls and speeds up the Digivice interpreter.
-The 25th and D-3 use the same A/B buttons and C combinations as D-Ark.
-Square mode hides the sliding bezel on the 25th clock and menus.
-Round mode keeps the original frame. The ROM handles animation timing.
-The original sample rate, volume and save format are unchanged.
-It includes the
-devices and automatic ROM organization restored in R70. ON / Meets keeps
-the R69 T18 core, frame handoff, M!X audio timing, item saves, DLC handling, Bluetooth
-and ESP-NOW. The link can buffer up to 8 KiB while waiting for the peer to join.
+Based on [R77](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77).
+R78 frees internal memory for ESP-NOW, retries failed radio startup before
+pairing and accommodates a later second player on the battle screen.
+The R77 Digivice optimizations, button layout and save formats are retained.
 
-The [R77 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
+The [R78 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
 builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
 or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
 because the generated configuration now limits routine logs to warnings and errors.
 The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
 
-## Guia rápido da R77
+## Guia rápido da R78
 
 O [relatório do Digivice](docs/R77_DIGIVICE.md) explica os testes de desempenho
-e como medir o 25th e o D-3 no aparelho. O incremental da R77 parte da R76 completa.
+e como medir o 25th e o D-3 no aparelho. O incremental da R78 parte da R77 completa.
 
-Extraia o incremental sobre a pasta do projeto R76, com o projeto fechado. Use o CMD
+Extraia o incremental sobre a pasta do projeto R77, com o projeto fechado. Use o CMD
 da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
-aplicativo em uma placa já configurada com a R76, use `FAST_UPDATE.cmd` no AMOLED
+aplicativo em uma placa já configurada com a R77, use `FAST_UPDATE.cmd` no AMOLED
 ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
 `0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
 antes do primeiro teste, em especial de `saves/` e do Bank.
+
+Para batalhar com o Pendulum Color, selecione **LINK → VS OTHERS** no Digivice
+e **BATTLE → CONNECT → DIGIMON** no Pendulum. Quando os dois mostrarem
+**BATTLE**, aperte **B** em um deles. A opção **PENDULUM** usa outro protocolo.
+O [guia de conexões](docs/R70_DEVICES.md#esp-now-battles) inclui os outros modos.
+O monitor `tests/DIGIVICE_USB.cmd` também aceita os eventos do rádio do Tamagezi.
 
 Em **Settings → ROMs → ROM Folders**, o padrão é **AUTO**. Se você já usava
 **OFF**, essa escolha continua valendo. AUTO procura as ROMs reconhecidas na raiz do
@@ -72,7 +72,7 @@ continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhe
 conexão e gerenciamento do Bank, veja o [guia dos aparelhos](docs/R70_DEVICES.md).
 Use apenas ROMs dos seus próprios aparelhos.
 
-Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R77 está
+Os downloads da seção abaixo correspondem à **R77 publicada**. A R78 está
 em teste nesta branch.
 
 ---
@@ -89,23 +89,23 @@ em teste nesta branch.
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [Rurounik R69](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69)
+## Latest · [Rurounik R77](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77)
 
-**ON / Meets · AMOLED 2.16″ and LCD 1.54″** &nbsp; · &nbsp; 28 December 2026
+**Digivice · AMOLED 2.16″ and LCD 1.54″** &nbsp; · &nbsp; 28 December 2026
 
-This modified edition is based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). R69 focuses on ON / Meets. For Pix and Digimon Bank builds, see [previous editions](#previous-editions).
+This modified edition is based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). R77 includes Digivice and Tamagezi along with the R69 ON / Meets improvements. For Pix and Digimon Bank builds, see [previous editions](#previous-editions).
 
 ## Choose your board
 
 | Waveshare ESP32-S3 | Full USB image for ESPConnect | Incremental build | App-only update |
 | --- | --- | --- | --- |
-| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
-| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
+| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
+| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-[R69 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_R69_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r69)
+[R77 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_R77_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r77)
 
 > [!IMPORTANT]
-> Back up your microSD saves before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset settings. Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R69.
+> Back up your microSD saves before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset settings. Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R77.
 
 ### ON / Meets changes
 
@@ -266,7 +266,7 @@ their radios (no Wi-Fi network needed).
 
 | Toy | Notes |
 |---|---|
-| Digimon Color (Digital Monster Color), Pendulum Color (incl. Ver. 8 and 9) | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. Pendulum Color: shake the device for the pendulum (motion sensor). The connection to a second TamaNest is still untested |
+| Digimon Color (Digital Monster Color), Pendulum Color (incl. Ver. 8 and 9) | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. Pendulum Color: shake the device for the pendulum (motion sensor). [ESP-NOW battle modes](docs/R70_DEVICES.md#esp-now-battles) |
 
 Each game ROM is a `.bin` in `roms/` like the other games. The toy's own internal ROM (BIOS) is needed too, in a `bios/`
 folder on the card: `bios/internal_rom_221017A.bin` for the Digimon Color and `bios/internal_rom_231024A.bin` for the

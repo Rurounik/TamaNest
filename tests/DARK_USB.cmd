@@ -130,6 +130,7 @@ ANSI=re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 OPEN=re.compile(r"(R\d{1,3}) open (D-ARK (?:RED|BLUE|COLOR)|D-3 [A-Z0-9]+|DIGIVICE(?: 25TH)?), (LCD154|AMOLED216)")
 PAUSE=re.compile(r"ROM \d+\.\d+ fps, panel \d+\.\d+ updates/s \(\d+ extra\), \d+ motion IRQs in \d+s, max gap \d+ms, panel busy \d+, PCM underruns \d+, dropped samples \d+")
 METRICS=[
+    r"ESP-NOW service \d{1,3} (?:start free \d+ largest \d+|stage (?:network|wifi_init|station|channel|esp_now_init|broadcast|callbacks) result -?\d+|paired [01]|TX \d+ RX \d+ retries \d+ rejected \d+|worker unavailable attempt [1-3])",
     r"blocks age \d+ us count \d+",
     r"blocks \d+ us(?: \d+){6}",
     r"model (?:D-ARK (?:RED|BLUE|COLOR)|D-3 (?:DAISUKE|KEN|PAILDRAMON|COLOR)|DIGIVICE(?: 25TH)?), (?:LCD154|AMOLED216)",
@@ -242,7 +243,7 @@ def monitor(stream,save,seconds=240):
     print("\n[USB] ESCUTANDO. Abra o Digivice do jeito que costuma jogar.")
     print("Jogue ate a cena com defeito. Segure C por 2 segundos para abrir o menu do Nest.")
     print("O TXT fecha apos o resumo do menu. Enter encerra antes. Limite de 4 minutos.")
-    print("Opcional na R74, R75, R76 e R77. Aperte D no PC no inicio e no fim de cada digievolucao.")
+    print("Opcional na R74, R75, R76, R77 e R78. Aperte D no PC no inicio e no fim de cada digievolucao.")
     print("Abra o menu do Nest logo depois. O resumo usa os ultimos 96 blocos.")
     markers=[]
     series=None
@@ -262,10 +263,10 @@ def monitor(stream,save,seconds=240):
             value=filter_line(line)
             if not value:
                 continue
-            if value.startswith(("R74 blocks age ", "R75 blocks age ", "R76 blocks age ", "R77 blocks age ")):
+            if value.startswith(("R74 blocks age ", "R75 blocks age ", "R76 blocks age ", "R77 blocks age ", "R78 blocks age ")):
                 parts=value.split()
                 series=(time.monotonic()-int(parts[3])/1e6,int(parts[6]),{})
-            elif series and value.startswith(("R74 blocks ", "R75 blocks ", "R76 blocks ", "R77 blocks ")):
+            elif series and value.startswith(("R74 blocks ", "R75 blocks ", "R76 blocks ", "R77 blocks ", "R78 blocks ")):
                 parts=value.split()
                 for i,dt in enumerate(parts[4:],int(parts[2])):
                     series[2][i]=int(dt)

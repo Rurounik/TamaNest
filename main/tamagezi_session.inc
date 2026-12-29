@@ -612,6 +612,7 @@ static void tgz_session(const char *file)
 #endif
     play_add(file,1);
     esp_lv_adapter_set_dummy_draw(s_disp,true);
+    MENU_BAND(false);  // Direct panel mode. Return the launcher DMA band to the system.
     pm_hold(s_pm_ui,false);
     DcHostKeys host = {0};
     bool quit = false, force = true, power = false;

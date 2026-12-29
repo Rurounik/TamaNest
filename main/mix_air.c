@@ -14,15 +14,27 @@ static uint32_t get32(const uint8_t *p) {return get16(p)|((uint32_t)get16(p+2)<<
 static void put16(uint8_t *p,uint16_t v) {p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8);}
 static void put32(uint8_t *p,uint32_t v) {put16(p,(uint16_t)v);put16(p+2,(uint16_t)(v>>16));}
 
-void mix_air_init(MixAir *a,uint8_t *storage,uint32_t session)
+static void air_reset(MixAir *a,uint8_t *storage,uint32_t session,uint8_t service,uint32_t capacity)
 {
     memset(a,0,sizeof *a);
     nest_ir_init(&a->tx,storage);
-    nest_ir_init(&a->rx,storage+NEST_IR_CAP);
+    nest_ir_init(&a->rx,storage+capacity);
+    a->tx.capacity=a->rx.capacity=capacity;
     a->local=session ? session : 1;
-    a->service=tag[2];
+    a->service=service;
     a->next=1;
     a->hello_ms=29u+session%17u;
+}
+
+void mix_air_init(MixAir *a,uint8_t *storage,uint32_t session)
+{
+    air_reset(a,storage,session,tag[2],NEST_IR_CAP);
+}
+void mix_air_init_contact(MixAir *a,uint8_t *storage,uint32_t session,uint8_t service)
+{
+    _Static_assert(!(MIX_CONTACT_CAP & (MIX_CONTACT_CAP-1)) && (unsigned)MIX_CONTACT_CAP >= MIX_DATA,
+                   "contact queue needs a power of two and at least one frame");
+    air_reset(a,storage,session,service,MIX_CONTACT_CAP);
 }
 
 void mix_air_input(MixAir *a,const uint8_t mac[6],const uint8_t *p,unsigned n,uint32_t now)
