@@ -23,7 +23,7 @@ def run(main, tmp, roms):
         if sym == 'g_wram':
             stubs.append('unsigned char g_wram[8192];')
     (tmp / 'other_cores.c').write_text('\n'.join(stubs))
-    subprocess.run([*flags, 'test.o', 'other_cores.c', '-lm', '-o', 'check'], check=True, cwd=tmp)
+    subprocess.run([*flags, 'test.o', 'other_cores.c', str(main/'classic/splb20.c'), '-lm', '-o', 'check'], check=True, cwd=tmp)
     subprocess.run([tmp / 'check', *roms], check=True, cwd=tmp)
 
 if __name__ == '__main__':

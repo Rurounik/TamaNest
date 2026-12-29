@@ -5093,7 +5093,6 @@ static uint32_t played_at(const char *file)
     save_path(path, sizeof path, file, ".sav");
     return stat(path, &st) == 0 && st.st_mtime > 0 ? (uint32_t)st.st_mtime : 0;
 }
-#pragma GCC pop_options
 static void play_add(const char *file, uint32_t secs)
 {
     if (!file[0] || !secs) return;
@@ -5298,6 +5297,7 @@ static bool rom_store_load(const char *filepath, const char *filename, size_t ro
 /* (2026-12-06) content signature of the loaded ROM (FNV of its 64 KB block hashes): saves remember it, so a save made
  * with another ROM file under the same name is noticed. 0 = not known (old-style mapped ROM). */
 static uint32_t s_rom_sig;
+#pragma GCC pop_options
 static void rom_sig_compute(uint32_t rom_size)
 {
     s_rom_sig = 0;
@@ -6032,6 +6032,8 @@ static bool pet_load(const char *romfile, PetPic *p, time_t *mtime)
  * clearly turned frame (least like its own mirror image) is the reference; every other frame is mirrored if that
  * overlaps the reference better (feet-centre aligned). Which way the set faces is not known (a pixel guess at "eyes
  * left or right" failed on real pets), so it walks the way that frame faced. */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void pet_mirror(PetPic *p)
 {
     for (int y = 0; y < p->h; y++) {
@@ -6728,6 +6730,7 @@ static bool save_load_file(const char *romfile, Emu *e)
 static volatile uint32_t s_rtc_wr_seen;          /* g_tc_rtc_wr already handled (game clock writes) */
 static uint8_t *volatile s_date;    /* the game's date copy, NULL = not known */
 
+#pragma GCC pop_options
 static bool date_plausible(const uint8_t *d)
 {
     return d[0] >= 1 && d[0] <= 12 && d[1] >= 1 && d[1] <= 31 && d[2] <= 23 && d[3] <= 59;
@@ -8539,6 +8542,9 @@ static void t18_restart(void)                      /* RESTART ROM: the toy's res
 /* ---- CLASSIC TMGC (2026-12-06): the 1990s toys (E0C6200 core, classic_game.c). A tiny ROM (12-16 KB) read
  * from the SD card into internal RAM; the game runs in 2 ms steps of its own time like the others, its LCD is
  * drawn as a 128x128 picture so the shell, sizes, screenshots, battery and clock all work as for colour games. */
+#include "classic/vpet_input.h"
+static bool s_prince_chinese;
+static volatile uint8_t s_vp_touch;
 static uint8_t *s_cls_rom;
 static const ClsInfo *s_cls_info;
 /* (QUICK KEYS, a CPU boost after key presses for P1-style toys, was tried 2026-12-06/07 and removed for now:
@@ -8554,14 +8560,15 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
 {
     /* SCREEN OFF: a press while blanked only wakes the screen; any press counts as activity */
     static uint8_t prev;
-    const uint8_t b = s_btn_mask;
+    const uint8_t touch=s_vp_touch;
+    const uint8_t b=touch ? (uint8_t)(0x80|touch) : s_btn_mask;
     s_cls_wake_hide &= b;                         /* (forgotten once released) */
     if (b & ~prev) {
         s_cls_act = esp_timer_get_time();
         if (s_cls_dark) {
             s_cls_dark = false;
             /* If the toy itself is asleep too, let it see its wake key. */
-            if (!cls_pocket_kind(s_cls_info->kind) || cls_screen_on()) s_cls_wake_hide |= b;
+            if ((!cls_pocket_kind(s_cls_info->kind) && !cls_vpet(s_cls_info->kind)) || cls_screen_on()) s_cls_wake_hide |= b;
             ESP_LOGI(TAG, "SCREEN OFF: woken by a button");
         }
     }
@@ -8576,6 +8583,7 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
      * finished after 3 ms without drawing (at most 18 ms), shown at most every 25 ms (40 per second), the newest. */
     const uint64_t gt = cls_time_ns();
     /* (2026-12-16) not while SCREEN OFF has blanked it: building the picture was ~20% of the work (Uratama, Mac) */
+    const bool vp=cls_vpet(s_cls_info->kind);
     const bool ch = !s_cls_dark && cls_picture(&s_gram[0][0]);
     bool r02_publish=false;
     if (ch) { if (!s_cpic_pend) s_cpic_since = gt; s_cpic_pend = true; s_cpic_last = gt; }
@@ -8585,6 +8593,8 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
     if (s_cpic_pend && !s_cpic_fluid && gt - s_cpic_since >= 100000000ULL && gt - s_cpic_last < 25000000ULL) s_cpic_fluid = true;
     if (s_cpic_fluid && !s_cpic_pend && gt - s_cpic_last >= 120000000ULL) s_cpic_fluid = false;
     if (s_cpic_pend && (cls_is_pmini() || s_cls_info->kind == CLS_PIKA2    /* complete frames */
+                        || (vp && (gt-s_cpic_last>=4000000ULL || gt-s_cpic_since>=20000000ULL)
+                            && gt-s_cpic_shown>=16000000ULL)
                         || gt - s_cpic_last >= 25000000ULL
                         || (s_cpic_fluid && (gt - s_cpic_last >= 3000000ULL || gt - s_cpic_since >= 18000000ULL)
                             && gt - s_cpic_shown >= 25000000ULL))) {
@@ -8909,21 +8919,20 @@ static void cls_emu_task(void *arg)
 #endif
             st_t0 = now; st_g0 = g; st_busy = 0;
         }
-#if CLS_NAPS
-        /* POWER SAVING (2026-12-08, TEST - developer builds only until measured on battery; after Rurounik's R3k
-         * idea): while SCREEN OFF has blanked the classic (low_power already allows light sleep), nap up to
-         * CLS_NAP_MS and then catch the game time up in one burst, like Meets/On. A key (key_isr), a job or a
-         * snapshot wakes it at once; a sound during the burst wakes the screen. Not for the D-Tector (its step
-         * counter samples the motion sensor all the time) or while a Digimon battle is on. */
-        if (s_pet_asleep && s_cls_dark && s_cls_info->motion != CLS_MOT_DTECT && s_cls_info->motion != CLS_MOT_STEP && s_cls_info->kind != CLS_PMINI && cls_dm_status() != 2
+        /* Extra Classic pets have no motion or link polling. The existing power
+         * manager drops the light-sleep lock on battery. Wake for input, jobs,
+         * or a short RTC deadline and account elapsed time exactly once above. */
+        const bool vpet=cls_vpet(s_cls_info->kind);
+        if ((CLS_NAPS || vpet) && s_pet_asleep && (s_cls_dark || (vpet && !s_cls_scr_on))
+            && !s_btn_mask && !s_vp_touch && !cls_tone_hz() && s_time_warp==1
+            && s_cls_info->motion != CLS_MOT_DTECT && s_cls_info->motion != CLS_MOT_STEP && s_cls_info->kind != CLS_PMINI && cls_dm_status() != 2
             && owed < 2000000LL && !s_emu_job && !s_snap_req && !s_dm_ready && s_emu_running) {
             int64_t n0_ = esp_timer_get_time();
             pm_hold(s_pm_emu, false);
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(CLS_NAP_MS));
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(vpet ? 250 : CLS_NAP_MS));
             s_nap_n++; s_nap_ms += (uint32_t)((esp_timer_get_time() - n0_) / 1000);
             continue;
         }
-#endif
         vTaskDelay(1);
     }
     motion_off();
@@ -8965,7 +8974,10 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
     pad_reset();
     s_dt_touch = 0;
     s_fig_name[0] = 0;                            /* (a new game starts without a figure) */
-    if (cls_pad_count() || ci->motion == CLS_MOT_DTECT || ci->motion == CLS_MOT_DPOW || cls_pm_pad(ci->kind)
+    s_vp_touch=0;
+    s_cls_info=ci;
+    if (ci->kind==CLS_PRINCE) cls_prince_chinese(s_prince_chinese);
+    if (cls_vpet(ci->kind) || cls_pad_count() || ci->motion == CLS_MOT_DTECT || ci->motion == CLS_MOT_DPOW || cls_pm_pad(ci->kind)
         || ci->kind == CLS_DIGI || (ci->kind == CLS_T7 && ci->size == 786432 && !cls_friends_link())) {
         s_touch_game = true;
         touch_enable(true);
@@ -8975,7 +8987,7 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
                                                    * has before the classic pictures below are made) */
     skin_classic_load(filename);                  /* the player's own screen / icons pictures, if any */
     s_emu = NULL;
-    s_cls = true; s_cls_info = ci;
+    s_cls = true;
     size_tables();                                /* (Pokemon mini: its own whole-number scale) */
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     char sp[160]; save_path(sp, sizeof sp, filename, ".sav");
@@ -9052,6 +9064,7 @@ static void cls_restart(void)                      /* RESTART ROM: the toy's res
 {
     s_emu_running = false;
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
+    if (s_cls_info && s_cls_info->kind==CLS_PRINCE) cls_prince_chinese(s_prince_chinese);
     if (s_cls_info && (s_cls_info->kind == CLS_V3 || s_cls_info->kind == CLS_URA)) {
         /* (2026-12-08, after Rurounik's V3SaveFix / Enhanced08) Connection V3 keeps its pet in its EEPROM: after the
          * toy's reset it shows the egg, B gives DOWNLOAD / RESET, and DOWNLOAD brings the pet back (Mac test
@@ -9367,6 +9380,7 @@ static void game_stop(void)
     }
     skin_shell_free();
     skin_classic_free();
+    s_vp_touch=0;
     if (s_touch_game) { touch_enable(false); s_touch_game = false; }
     if (s_shotbar_on) { s_shotbar_on = false; s_shotbar_state = 0; touch_enable(false); }
     shotbar_free();
@@ -9891,6 +9905,16 @@ static void game_loop_run(void)
                 cls_dp_touch(down && !cls_dp_reader() && !sw.blocked && !sw.crossed ? dp_touch_mask(x, y) : 0);
             }
         }
+        if (s_cls && s_cls_info && cls_vpet(s_cls_info->kind)) {
+            static int64_t vp_next;
+            if (now>=vp_next) {
+                vp_next=now+8000;
+                int px,py;
+                s_vp_touch=s_cls_scr_on && !s_btn_mask && touch_panel(&px,&py)
+                          ? vp_touch(s_cls_info->kind,px,py,SCR_W) : 0;
+            }
+            if (s_pet_asleep && (s_btn_mask || s_vp_touch) && s_emu_task_h) xTaskNotifyGive(s_emu_task_h);
+        }
         if (s_cls && s_cls_info && cls_pm_pad(s_cls_info->kind)) {
             static int64_t pm_next;
             if (now >= pm_next) {
@@ -9999,7 +10023,7 @@ static void game_loop_run(void)
                 c_last_down = c_down_since = now;
             } else if (now - c_down_since >= MENU_HOLD_MS * 1000LL) {
                 if (c_double) break;                      /* back to the ROM menu (saves) */
-                if (s_cls) { pad_reset(); cls_pm_touch(0); pm_from_edge = false; }
+                if (s_cls) { pad_reset(); cls_pm_touch(0); s_vp_touch=0; pm_from_edge = false; }
                 if (tc_ps_state) { ps_reset_keys(); s_btn_mask=0; }
                 const bool scr_was_on = game_scr_on();
                 quick_menu();
@@ -11121,6 +11145,7 @@ static void brightness_load_apply(void)
 #else
         s_lcd_colours = nvs_get_i32(nvs, "lcdcol", &v) == ESP_OK ? v != 0 : s_lcd_fx != FX_OFF;
 #endif
+        if (nvs_get_i32(nvs, "prince_ch", &v)==ESP_OK) s_prince_chinese=v!=0;
         if (nvs_get_i32(nvs, "gclock", &v) == ESP_OK) s_game_clock = v != 0;
         if (nvs_get_i32(nvs, "fastmix", &v) == ESP_OK) mix_fast = v != 0;
         if (nvs_get_i32(nvs, "fastmenu", &v) == ESP_OK) s_fast_menus = v != 0;
@@ -11455,10 +11480,10 @@ static void skin_hi_build(void)                    /* the classic screen picture
     heap_caps_free(s_skin_icm);
     s_skin_icm = heap_caps_calloc(1, (size_t)n * n, MALLOC_CAP_SPIRAM);
     if (s_skin_icm) {                              /* each icon's coverage scaled into its cell (16x16 / 20x20 game pixels) */
-        int16_t cells[10][4];
+        int16_t cells[CLS_ICON_MAX][4];
         const int nic = cls_icon_cells(cells);
         const bool skin = s_skin_ic64 && !s_dev_icons_off && s_skin_ic_n == nic;
-        for (int k = 0; k < nic && (skin || nic == 8); k++) {   /* (V3/Uratama without icons.png: no keyed cells) */
+        for (int k = 0; k < nic && (skin || nic == 8 || (s_cls_info && cls_spl(s_cls_info->kind))); k++) {   /* (V3/Uratama without icons.png: no keyed cells) */
             const int gx = cells[k][0], gy = cells[k][1], cw = cells[k][2], ch = cells[k][3];
             const int x0 = gx * n / 128, x1 = (gx + cw) * n / 128, y0 = gy * n / 128, y1 = (gy + ch) * n / 128;
             for (int y = y0 < 0 ? 0 : y0; y < y1 && y < n; y++)
@@ -11517,7 +11542,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
     if (!skin_dir(filename, dir, sizeof dir)) return;
     const int64_t t0 = esp_timer_get_time();
     int iw = 0, ih = 0;
-    int16_t cells[10][4];
+    int16_t cells[CLS_ICON_MAX][4];
     const int nic = cls_icon_cells(cells);         /* 8 (E0C6200 toys) or 10 (V3, Uratama: 2026-12-15) icons, 0 = none */
     if (nic && !(s_skin_off & 4) && skin_file(dir, "icons", fn, sizeof fn) && img_size(fn, &iw, &ih) && ih > 0) {
         /* read with 64x64 pixels per icon: coverage for the full-resolution icons, and bit masks (screenshots) */
@@ -11538,7 +11563,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                         s_skin_ic64[k * 4096 + y * 64 + x] = (uint8_t)(ia[(oy + y) * W + ox + x] * dark / 255);
                     }
             }
-            const int cw = cells[0][2];            /* the masks: one bit per game pixel of the cell (16 or 20) */
+            /* Each glass can have a different cell size along its sides. */
             if (nic == 8) {
                 uint16_t icons[8][16];
                 memset(icons, 0, sizeof icons);
@@ -11551,9 +11576,10 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                         }
                 cls_set_skin(NULL, NULL, (const uint16_t (*)[16])icons);
             } else {
-                EXT_RAM_BSS_ATTR static uint32_t icons20[10][20];
+                EXT_RAM_BSS_ATTR static uint32_t icons20[CLS_ICON_MAX][20];
                 memset(icons20, 0, sizeof icons20);
-                for (int k = 0; k < 10; k++)
+                for (int k = 0; k < nic; k++) {
+                    const int cw=cells[k][2];
                     for (int y = 0; y < cw; y++)
                         for (int x = 0; x < cw; x++) {
                             const int x0 = x * 64 / cw, x1 = (x + 1) * 64 / cw, y0 = y * 64 / cw, y1 = (y + 1) * 64 / cw;
@@ -11561,6 +11587,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                             for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++, cnt++) sum += s_skin_ic64[k * 4096 + j * 64 + i];
                             if (cnt && sum >= 128 * cnt) icons20[k][y] |= 0x80000u >> x;
                         }
+                }
                 cls_set_skin_icons20((const uint32_t (*)[20])icons20);
             }
             s_skin_ic_n = nic;
@@ -12447,7 +12474,7 @@ static bool cls_is_digimon(const ClsInfo *ci) { return ci->kind == CLS_DIGI || c
 static int cls_group(const ClsInfo *ci)
 {
     if (cls_is_digimon(ci)) return 1;
-    if (cls_pm_pad(ci->kind)) return 2;
+    if (cls_pm_pad(ci->kind) || cls_vpet(ci->kind)) return 2;
     return 0;
 }
 /* (2026-12-22, owner: classic lists slow to open) the classic ROM scan is kept until files may have changed (the home
@@ -15055,7 +15082,7 @@ static void shot_grab(void)                        /* call while nothing is pres
             else if (k == CLS_KEY_GH) *q = blend565(cls_ink(), s_skin_scr128[i], 4);
             else if (k == CLS_KEY_ION || k == CLS_KEY_IOFF) {   /* icon cell: the icon's mask (16x16, V3/Uratama 20x20) */
                 const int x = i % GRAM_W, y = i / GRAM_W;
-                int16_t cells[10][4];
+                int16_t cells[CLS_ICON_MAX][4];
                 const int nic = cls_icon_cells(cells);
                 bool px = false;
                 for (int c = 0; c < nic; c++)
@@ -15371,7 +15398,7 @@ static void quick_menu_body(void)
         const char *rs = restart_armed ? IC_RESTART " RESTART: B AGAIN" : IC_RESTART " RESTART ROM";
         const char *xp = export_armed ? IC_EXPORT " EXPORT: B AGAIN" : IC_EXPORT " EXPORT SAVE";
         /* item list built per pass: ids, so optional items (points, test items) can come and go */
-        enum { Q_POWEROFF = 100, Q_PS_HELP, Q_PD_LANG };
+        enum { Q_POWEROFF = 100, Q_PS_HELP, Q_PD_LANG, Q_VP_HELP, Q_VP_LANG };
         enum { Q_BRIGHT, Q_SOUND, Q_SCREEN, Q_BORDER, Q_EXTRAS, Q_POINTS, Q_DLC, Q_BUMP, Q_GMENU, Q_SHOT, Q_GIF, Q_HEART, Q_SNAP5, Q_SNAP10, Q_DMCHILD, Q_QUIT, Q_RESTART, Q_EXPORT, Q_INFO };
         const char *items[22]; int ids[22], n = 0;
         items[n] = b;  ids[n++] = Q_BRIGHT;
@@ -15384,6 +15411,13 @@ static void quick_menu_body(void)
         if (tc_ps_state && s_emu->dev.ps_unit==TC_PS_DESIGNER) {
             list_item(language, sizeof language, IC_EXTRAS " LANGUAGE", s_designer_english ? "EN" : "JP");
             items[n] = language; ids[n++] = Q_PD_LANG;
+        }
+        if (s_cls && s_cls_info && cls_vpet(s_cls_info->kind)) {
+            items[n]=IC_ABOUT " CONTROLS"; ids[n++]=Q_VP_HELP;
+            if (s_cls_info->kind==CLS_PRINCE) {
+                list_item(language,sizeof language,IC_EXTRAS " NEXT RESET",s_prince_chinese?"CH":"EN");
+                items[n]=language; ids[n++]=Q_VP_LANG;
+            }
         }
         if (tc_ps_state) { items[n] = IC_ABOUT " CONTROLS & LINK"; ids[n++] = Q_PS_HELP; }
         if (care) { items[n] = gp; ids[n++] = Q_POINTS; }
@@ -15426,6 +15460,20 @@ static void quick_menu_body(void)
         else if (id == Q_PD_LANG) {
             if (emu_call(designer_language_job,(void *)(uintptr_t)!s_designer_english))
                 save_flag("pd_en",s_designer_english);
+        }
+        else if (id==Q_VP_LANG) {
+            s_prince_chinese=!s_prince_chinese;
+            save_flag("prince_ch",s_prince_chinese);
+        }
+        else if (id==Q_VP_HELP) {
+            unsigned k=s_cls_info->kind;
+            const char *hint=k==CLS_TWINS ? "A LEFT   B ENTER\nC RIGHT  A+C ESC\nA+B UP   B+C DOWN\nA+B+C CLOCK\nTOUCH TOP ROW\nESC   UP   CLOCK\nBOTTOM ROW DOWN"
+                : k==CLS_PRINCE || k==CLS_AP8 ? "A LEFT   B ENTER\nC RIGHT  A+C MODE\nTOUCH TOP FOR MODE"
+                : k==CLS_AP2 ? "A MODE   B ENTER\nC EXIT   A+C REV\nTOUCH TOP FOR REV"
+                : k==CLS_CAT ? "A   B   C\nA+C FOR D\nTOUCH TOP FOR D"
+                : k==CLS_NIKKO ? "A LEFT   B CENTER\nC RIGHT\nOR TAP THE SCREEN"
+                : "A CHANGE   B ENTER\nC CLOCK / BACK\nA+B+C HISTORY";
+            tool_msg(IC_ABOUT " CONTROLS",hint,NULL);
         }
         else if (id == Q_PS_HELP) {
             if (s_emu->dev.ps_unit==TC_PS_DESIGNER)
@@ -15937,7 +15985,7 @@ static void menus_menu(void)
 }
 
 /* Quick menu > BORDER: what is drawn around the game (shell, status bars, border clock, battery). */
-static int16_t s_cells_tmp[10][4];                 /* (border_menu: does this classic have icons at all) */
+static int16_t s_cells_tmp[CLS_ICON_MAX][4];                 /* (border_menu: does this classic have icons at all) */
 static void border_menu(void)
 {
     int sel = 0;
@@ -17108,7 +17156,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R78 / %.12s", now);
+        snprintf(vv, sizeof vv, "R79 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -17119,7 +17167,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R78 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R79 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -17882,11 +17930,11 @@ static void about_screen(void)
     /* four pages (owner 2026-11-23, page 4 2026-12-06): 1 free + link, 2 QR code of the link, 3 credits, 4 thanks to
      * Rurounik (the owner's promise; main work only). A or C go to the next page; C on the last page leaves, so nothing
      * is skipped; B goes back a page. */
-    static const char title[] = IC_ABOUT " RUROUNIK R78";
+    static const char title[] = IC_ABOUT " RUROUNIK R79";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.18.0",
-                                      "FREE SOFTWARE  -  GPL-3.0", "R78 SOURCE CODE",
+                                      "FREE SOFTWARE  -  GPL-3.0", "R79 SOURCE CODE",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/",
-                                      "TEST-R70-RESTORE", "NEVER PAY FOR TAMANEST" };
+                                      "Classics", "NEVER PAY FOR TAMANEST" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
                                       "", "FONTS: PRESS START 2P,", "SILKSCREEN (OFL)", "",
                                       "NOT AFFILIATED WITH BANDAI" };
@@ -17915,7 +17963,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR ORIGINAL SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R78 LINK ON PAGE 1", 2);
+            vlcd_text_small_center(y0 + w + 18, "R79 LINK ON PAGE 1", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -18106,6 +18154,7 @@ static void settings_menu(void)
 #include "digivice_session.inc"
 #include "nano_session.inc"
 
+#pragma GCC optimize ("Os")
 static void ui_task(void *arg)
 {
     keys_init();
@@ -18284,7 +18333,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R78", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R79", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

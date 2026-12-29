@@ -34,7 +34,12 @@ enum { CLS_TAMA = 0, CLS_TAMA_ALT = 1, CLS_DIGI = 2,   /* LCD wiring: icon segme
         * M37520 model, CC0); 36x30 dots, five digits and three indicators; 4 MHz; steps from the motion sensor */
        CLS_PIKA = 12,
        /* Pocket Pikachu Color, 40x31 four-color LCD plus segment row */
-       CLS_PIKA2 = 13 };
+       CLS_PIKA2 = 13,
+       CLS_GYA, CLS_CAT, CLS_AP2, CLS_AP8, CLS_PRINCE, CLS_TWINS, CLS_NIKKO };
+#define CLS_ICON_MAX 26
+static inline bool cls_spl(unsigned k) { return k>=CLS_GYA && k<=CLS_TWINS; }
+static inline bool cls_vpet(unsigned k) { return cls_spl(k) || k==CLS_NIKKO; }
+void cls_prince_chinese(bool on); /* hardware strap sampled during startup */
 /* where the game keeps its clock in RAM (nibbles; found on the Mac 2026-12-07, scratchpad clk/):
  * CLK_24 at 0x010: sec ones, tens, min ones, tens, hour 0..23 as low nibble + high bit (P1, P1J, P2, Angel, Morino)
  * CLK_12 at 0x01a: sec ones, tens, min ones, tens, hour 1..12, PM flag (Genjintchi, Mothra, Digimon V1-V4)
@@ -188,7 +193,7 @@ void cls_set_skin(const uint16_t *bg, const uint8_t *alpha, const uint16_t (*ico
 /* (2026-12-15) Connection V3 / Uratama: the skin's 10 icons as 20x20 masks (bit 0x80000 = left), NULL = built-in */
 void cls_set_skin_icons20(const uint32_t (*icons)[20]);
 /* the icon cells on the 128x128 picture (game px, x y w h; may reach past its edges): 8 (E0C6200 toys, Devilgotchi),
- * 10 (V3, Uratama) or 0 (no skin icons); cls_icon_px = whether pixel (x, y) of icon k's cell is ink */
+ * 10 (V3, Uratama), up to CLS_ICON_MAX (SPLB20) or 0 (no skin icons); cls_icon_px = whether pixel (x, y) of icon k's cell is ink */
 int cls_icon_cells(int16_t (*cell)[4]);
 /* (2026-12-15) the dot matrix as last shown, shades 0 (off) .. 3, w x h dots into out (max bytes); 0 = this toy has
  * none to look at (Pokemon mini, D-Power, Yasashii). cls_dot_colour = the colour of shade v (1..3). */

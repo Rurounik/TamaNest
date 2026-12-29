@@ -2,7 +2,13 @@
  * The core (classic/epson6200.h) is Rurounik's native C E0C6200, written after azya52's BrickEmuPy hardware
  * model (CC0); TamaNest only drives it: time, buttons, buzzer, the LCD picture and saves. */
 #include "classic_game.h"
+#include "classic/splb20.h"
+#include "classic/vpet_input.h"
+#include "classic/vpet_lcd.inc"
+#pragma GCC push_options
+#pragma GCC optimize ("O2")
 #include "classic/epson6200.h"
+#pragma GCC pop_options
 #include "classic/classic_dm_link.h"   /* (Digimon battles: a second copy of the core, Rurounik) */
 #include "classic/classic_eztools.h"   /* (classic EZTOOLS: Rurounik R45, exact dumps only) */
 #include "classic/classic_ez_splb.h"
@@ -17,8 +23,11 @@ static void ez_forget(void);
 #include "classic/t7/tn_t7_port.h"
 #include "classic/friends_link.h"   /* (Friends: the local link, after Rurounik's Friends V8) */
 #include "classic/dpower/dpower_port.h"   /* (D-Power: Rurounik's core, C++) */
+#pragma GCC push_options
+#pragma GCC optimize ("O2")
 #include "classic/pikachu_m37520.h"       /* (Pocket Pikachu: Rurounik's M37520 core) */
 #include "classic/pikachu2.h"
+#pragma GCC pop_options
 #include "classic/dpower/dpower_input.h"
 #include "classic/pokemini/pmmini_core.h"   /* (Pokemon mini: PokeMini by JustBurn through Rurounik's wrapper) */
 /* (from classic/t7/t7.h; not included whole: its FLAG_* names would clash) */
@@ -92,6 +101,13 @@ static const ClsInfo KNOWN[] = {
     /* (2026-12-22) Pocket Pikachu (1998, beta): Rurounik's M37520 core; a pedometer (steps from the motion sensor) */
     { "POCKET PIKACHU", "1998", PP_ROM_CRC, PP_ROM_SIZE, PP_HZ, CLS_PIKA, false, 246, 214, 96, CLS_CLK_NONE, CLS_ICO_TAMA, CLS_MOT_STEP, 0 },
     { "POCKET PIKACHU 2", "1999", PK2_ROM_CRC, PK2_ROM_SIZE, PK2_HZ, CLS_PIKA2, false, 171, 190, 216, CLS_CLK_NONE, CLS_ICO_TAMA, CLS_MOT_STEP, 0 },
+    { "SUPER GYAOPPI 9IN1","",0xc000fce7u,32768,1100000,CLS_GYA,   false, 98,197,171,CLS_CLK_NONE,0,0,0 },
+    { "BIG CAT 9IN1",     "",0x45298004u,32768,1100000,CLS_CAT,   false,244,177, 82,CLS_CLK_NONE,0,0,0 },
+    { "APOLLO 2IN1",      "",0xf5febe97u,32768, 360000,CLS_AP2,   false, 75,163,227,CLS_CLK_NONE,0,0,0 },
+    { "APOLLO 8IN1",      "",0x00f3994bu,32768, 360000,CLS_AP8,   false,227,159,191,CLS_CLK_NONE,0,0,0 },
+    { "PRINCE & PRINCESS","",0x9ee37f2du,32768, 500000,CLS_PRINCE,false,193,151,222,CLS_CLK_NONE,0,0,0 },
+    { "ELFIN TWINS",      "",0xc0d2d738u,32768, 560000,CLS_TWINS, false, 96,184,228,CLS_CLK_NONE,0,0,0 },
+    { "NIKKO",            "",0x2228b081u,12288,  32768,CLS_NIKKO, false,251,205,110,CLS_CLK_NONE,0,0,0 },
 };
 #define NKNOWN ((int)(sizeof KNOWN / sizeof KNOWN[0]))
 int cls_known_count(void) { return NKNOWN; }
@@ -128,6 +144,9 @@ static const struct { uint32_t crc, fnv; } STOCK[] = {
     { 0xe9b7ab38u, 0x09a215b9u }, { 0x57401bedu, 0x76c1f15bu },                                 /* Friends, Tama-Go */
     { 0x44ac8f7cu, 0xe1caaba3u },                                                               /* D-Power EU 1.01 */
     { 0xce2dbaf4u, 0xa48aa6ceu },   /* Uratama (Japanese dump; the English patch keeps the same CRC-32) - 2026-12-22 */
+    { 0xc000fce7u, 0x6d445389u }, { 0x45298004u, 0x50ea2123u }, { 0xf5febe97u, 0x7fd2fe70u },
+    { 0x00f3994bu, 0x0bef2962u }, { 0x9ee37f2du, 0x91eacdd1u }, { 0xc0d2d738u, 0x7618dc30u },
+    { 0x2228b081u, 0x646f8d59u },
 };
 #define NMOD 32
 static ClsInfo s_mod[NMOD]; static char s_mod_name[NMOD][20]; static int s_nmod;
@@ -244,17 +263,28 @@ const ClsInfo *cls_identify(uint32_t crc, uint32_t size)
     return NULL;
 }
 
+static const ClsInfo *s_ci;
+static SplCore *s_spl;
+static SplState *s_splsnap;
+static VpKeys s_vkeys;
+static bool s_chinese;
+static uint8_t s_vplcd[160], s_vpon;
+static uint32_t s_vprows[20];
+void cls_prince_chinese(bool on)
+{
+    s_chinese=on;
+    if (s_spl && s_ci && s_ci->kind==CLS_PRINCE) s_spl->pullup=on ? 62 : 60;
+}
 static ep_cpu *s_c;                 /* internal RAM: touched by every instruction */
 static cl_dm_link *s_dm;            /* Digimon battles (see cls_dm_make): internal RAM if it fits */
 static ep_state *s_snap;            /* PSRAM: copy for saving while the game runs */
-static const ClsInfo *s_ci;
 static const uint8_t *s_rom;
 static uint64_t s_base, s_us;       /* ticks at the start, game microseconds run since */
 static unsigned s_hz;
 static uint32_t s_rows[16]; static uint8_t s_icons; static bool s_force = true;
 static uint16_t *s_sk_bg;                       /* PSRAM: the player's screen picture (NULL = plain) */
 static uint16_t s_sk_icons[8][16]; static bool s_sk_has_icons, s_keyed;
-static uint32_t s_sk_icons20[10][20]; static bool s_sk_has_icons20;   /* (2026-12-15) V3/Uratama skin icons, 20x20 (bit 0x80000 = left) */
+static uint32_t s_sk_icons20[CLS_ICON_MAX][20]; static bool s_sk_has_icons20;   /* (2026-12-15) V3/Uratama skin icons, 20x20 (bit 0x80000 = left) */
 /* Devilgotchi (CLS_DEVIL): Rurounik's session keeps its state; s_dvsnap = its checkpoint for saving */
 static devil_session *s_dv;
 static uint8_t *s_dvsnap;
@@ -390,7 +420,18 @@ static void cls_rebase(void);
 static void dt_reset_inputs(void);
 bool cls_open(const ClsInfo *ci, const uint8_t *rom)
 {
+    if (!ci || !rom) return false;
     cls_close();
+    if (cls_spl(ci->kind)) {
+        if (ci->size!=SPL_ROM_BYTES) return false;
+        s_spl=CLS_ALLOC_FAST(sizeof *s_spl);
+        if (!s_spl) s_spl=CLS_ALLOC_BIG(sizeof *s_spl);
+        s_splsnap=CLS_ALLOC_BIG(sizeof *s_splsnap);
+        if (!s_spl || !s_splsnap) { cls_close(); return false; }
+        s_ci=ci; s_rom=rom;
+        cls_reset();
+        return true;
+    }
     if (v3kind(ci)) {
         s_vc = ci->kind == CLS_URA ? &URAC : &V3C;
         s_vsnap = CLS_ALLOC_BIG(s_vc->state_size());
@@ -480,6 +521,9 @@ void cls_close(void)
     CLS_FREE(s_sk_bg); s_sk_bg = NULL; s_sk_has_icons = false; s_sk_has_icons20 = false; s_keyed = false;
     CLS_FREE(s_pad_art); s_pad_art = NULL; CLS_FREE(s_pad_a); s_pad_a = NULL;
     CLS_FREE(s_dm); s_dm = NULL;
+    CLS_FREE(s_spl); s_spl=NULL;
+    CLS_FREE(s_splsnap); s_splsnap=NULL;
+    s_chinese=false;
     CLS_FREE(s_c); s_c = NULL;
     CLS_FREE(s_snap); s_snap = NULL;
     CLS_FREE(s_gsnap); s_gsnap = NULL; s_g = false;
@@ -597,9 +641,10 @@ static void cls_rebase(void)
     if (s_dv) s_dvbase = devil_cycles(s_dv);
     if (s_dm && s_dm->active) cl_dm_end(s_dm, s_c, false);
     s_dm_req = 0;
-    s_base = s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
+    s_base = s_spl || s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
     s_pk_step_end = s_pk_step_next = 0; s_pk_keys = 0xFFFF; s_pm_touch = 0; s_pk_user = s_pk_lat = 0;
-    s_hz = s_pk2 ? pk2_tone(&s_pk2->s) : s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
+    s_vkeys=(VpKeys){0};
+    s_hz = s_spl ? spl_hz(s_spl) : s_pk2 ? pk2_tone(&s_pk2->s) : s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
     s_pm_frames = 0; s_pm_keys = 0xff;
     dp_reset_inputs();
     s_force = true; s_sh_left = 0; s_keys_prev = 0; s_ct_req = 0; s_ct_until = 0; s_gkeys = 0; cls_clock_follow_reset(); dt_reset_inputs();
@@ -610,6 +655,12 @@ static void cls_rebase(void)
 static void hb_lcd_on(void) { if (s_c && cls_is_homebrew(s_ci)) s_c->s.io[0x71] &= (uint8_t)~8; }
 void cls_reset(void)
 {
+    if (s_spl) {
+        unsigned k=s_ci->kind;
+        spl_reset(s_spl,s_rom,s_ci->osc3,k==CLS_PRINCE && s_chinese ? 62 : vp_layout(k)->pull);
+        cls_rebase();
+        return;
+    }
     ez_forget();
     if (s_pk2) { pk2_init(s_pk2, s_rom); cls_rebase(); return; }
     if (s_pk) { pp_init(s_pk, s_rom); pp_input(s_pk, 0, false); cls_rebase(); return; }
@@ -688,6 +739,8 @@ void cls_set_pad_art(const uint16_t *rgb, const uint8_t *alpha)
 }
 static unsigned map_keys(uint8_t k)
 {
+    if (s_ci->kind==CLS_NIKKO)
+        return (unsigned)(((k&1)<<2)|(k&2)|((k&4)>>2))<<4; /* K12, K11, K10 */
     if (s_ci->kind == CLS_YAS) {                  /* A is the cursor (main.c); B Select, C Cancel, plus the buttons */
         unsigned v = ((k & 2) ? 2u : 0u) | ((k & 4) ? 1u : 0u);
         const uint8_t pad = s_pad;
@@ -704,6 +757,8 @@ static unsigned map_keys(uint8_t k)
 /* GPL191X: the core counts time in ticks of 1/1024 oscillator cycle. Run in pieces of GPL_PIECE_US so buzzer
  * changes get a time to within that. */
 #define GPL_PIECE_US 125
+#pragma GCC push_options
+#pragma GCC optimize ("O2")
 static uint64_t gpl_ticks(uint64_t us)          /* game microseconds -> core ticks */
 {
     const uint64_t per_s = (uint64_t)s_ci->osc3 * 1024u;
@@ -1032,6 +1087,13 @@ static void pk_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsig
 }
 void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
 {
+    if (s_spl) {
+        uint8_t pa=vp_buttons(&s_vkeys,s_ci->kind,keys,us);
+        spl_run(s_spl,us,pa,s_us*1000,tone);
+        s_us+=us;
+        s_hz=spl_hz(s_spl);
+        return;
+    }
     if (s_pk2) { pk2_run_us(us, keys, tone); return; }
     if (s_pk) { if (!s_pk->s.illegal) pk_run_us(us, keys, tone); return; }
     if (s_pm) { pm_run_us(us, keys); return; }
@@ -1098,7 +1160,7 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
         if (s_c->s.illegal) break;
     }
 }
-uint64_t cls_time_ns(void) { return s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? s_us * 1000u : s_c ? ep_profile_ns(s_c->s.ticks - s_base, s_ci->osc3) : 0; }
+uint64_t cls_time_ns(void) { return s_spl || s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? s_us * 1000u : s_c ? ep_profile_ns(s_c->s.ticks - s_base, s_ci->osc3) : 0; }
 unsigned cls_tone_hz(void) { return s_hz; }
 
 /* ---- The game's own clock (see CLS_CLK_* in classic_game.h) ---- */
@@ -1290,7 +1352,7 @@ bool cls_clock_follow(int board, int *was)
     return true;
 }
 static bool v3_screen_on(void) { int m; s_vc->vram(&m); return m != 0; }
-bool cls_screen_on(void) { return s_pk2 ? s_pk2->s.on : s_pk ? (s_pk->s.io[0x39] & 8) != 0 : s_dv ? true : s_pm ? true : s_dp ? dp_lcd_on() : s_t7 ? true : s_v3 ? v3_screen_on() : s_g ? dt_lcd_on() : s_c && !(s_c->s.io[0x71] & 8); }
+bool cls_screen_on(void) { return s_spl ? (s_spl->s.io[10]&4)!=0 : s_pk2 ? s_pk2->s.on : s_pk ? (s_pk->s.io[0x39] & 8) != 0 : s_dv ? true : s_pm ? true : s_dp ? dp_lcd_on() : s_t7 ? true : s_v3 ? v3_screen_on() : s_g ? dt_lcd_on() : s_c && !(s_c->s.io[0x71] & 8); }
 
 /* ---- The picture: the toy's LCD drawn on the 128x128 game screen. 32x16 dots at a 4 px pitch (3x3 dot,
  * 1 px gap) in the middle (y 32..95), four icons above and four below (16x16, our own art). Dots and icons
@@ -1366,7 +1428,7 @@ void cls_set_skin(const uint16_t *bg, const uint8_t *alpha, const uint16_t (*ico
 void cls_set_skin_icons20(const uint32_t (*icons)[20])
 {
     s_sk_has_icons20 = icons != NULL;
-    if (icons) memcpy(s_sk_icons20, icons, sizeof s_sk_icons20);
+    if (icons) memcpy(s_sk_icons20,icons,(s_spl ? vp_layout(s_ci->kind)->count : 10)*sizeof s_sk_icons20[0]);
     s_force = true;
 }
 /* Yasashii's buttons as 64x64 sprites for the panel's full resolution (owner 2026-12-07: smoother, and outside the
@@ -1629,6 +1691,14 @@ bool cls_has_pet(void)                                /* the menus show a pet pi
 int cls_dots(uint8_t *out, int max, int *w, int *h)
 {
     if (!cls_has_pet()) return 0;
+    if (cls_vpet(s_ci->kind)) {
+        *w=s_spl ? vp_layout(s_ci->kind)->width : 32;
+        *h=s_spl ? 16 : 20;
+        if (max < *w * *h) return 0;
+        for (int y=0;y<*h;y++) for (int x=0;x<*w;x++)
+            *out++=(s_vprows[y]>>x)&1 ? 3 : 0;
+        return 1;
+    }
     if (s_pk) {                                       /* Pocket Pikachu: its 36x30 dots */
         if (max < 36 * 30) return 0;
         *w = 36; *h = 30;
@@ -1661,6 +1731,12 @@ int cls_dots(uint8_t *out, int max, int *w, int *h)
 uint16_t cls_dot_colour(int v) { return v >= 3 ? INK : shade(v, PAPER); }
 int cls_icon_cells(int16_t (*cell)[4])
 {
+    if (s_ci && s_ci->kind==CLS_NIKKO) return 0;
+    if (s_spl) {
+        const VpGlass *g=vp_layout(s_ci->kind);
+        for (int i=0;i<g->count;i++) vp_cell(g,i,cell[i]);
+        return g->count;
+    }
     if (s_v3) {                                  /* V3 / Uratama: 2 rows of 5, 20x20, rows partly above / below the picture */
         for (int k = 0; k < 10; k++) { cell[k][0] = (int16_t)PX_IX(k); cell[k][1] = (int16_t)(k < 5 ? -2 : 109); cell[k][2] = cell[k][3] = 20; }
         return 10;
@@ -1673,6 +1749,14 @@ int cls_icon_cells(int16_t (*cell)[4])
 }
 bool cls_icon_px(int k, int x, int y)
 {
+    if (s_spl) {
+        const VpGlass *g=vp_layout(s_ci->kind);
+        if ((unsigned)k>=g->count) return false;
+        int16_t p[4]; vp_cell(g,k,p);
+        if (x<0 || x>=p[2] || y<0 || y>=p[3]) return false;
+        if (s_sk_has_icons20 && !s_sk_icons_off) return (s_sk_icons20[k][y] & (0x80000u>>x))!=0;
+        return (vp_symbols[g->lamp[k].symbol][y*8/p[3]] & (128u>>(x*8/p[2])))!=0;
+    }
     if (s_v3) {
         if (k < 0 || k >= 10 || x < 0 || x >= 20 || y < 0 || y >= 20) return false;
         return s_sk_has_icons20 && !s_sk_icons_off ? (s_sk_icons20[k][y] & (0x80000u >> x)) != 0 : (CLS_PX_V3[k][y] & (0x80000u >> x)) != 0;
@@ -1832,8 +1916,54 @@ static bool pk2_picture(uint16_t *pic)
     for (int i = 0; i < 3; ++i) pk_icon(pic, 6 + 16*i, 9, i, pk2_pixel(s, i, 0) != 0);
     return true;
 }
+static inline void vp_pixel(uint16_t *p,bool on)
+{
+    *p=on ? INK : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK,*p,3,64) : GHOST;
+}
+static bool vp_picture(uint16_t *pic)
+{
+    const VpGlass *g=s_spl ? vp_layout(s_ci->kind) : NULL;
+    const uint8_t *ram=g ? s_spl->s.lcd : s_c->s.vram;
+    int len=g ? 64 : 160;
+    unsigned mode=g ? s_spl->s.io[10]&4 : s_c->s.io[0x71]&12;
+    if (!s_force && s_vpon==mode && !memcmp(s_vplcd,ram,len)) return false;
+    s_force=false;
+    memcpy(s_vplcd,ram,len);
+    s_vpon=mode;
+    if (!s_keyed && s_sk_bg) memcpy(pic,s_sk_bg,128*128*2);
+    else fill(pic,0,0,128,128,s_keyed ? CLS_KEY_BG : PAPER);
+    const int w=g ? g->width : 32, h=g ? 16 : 20;
+    const int pitch=g && g->count>=16 ? 3 : 4;
+    const int ox=(128-w*pitch+1)/2, oy=(128-h*pitch+1)/2;
+    for (int y=0;y<h;y++) {
+        uint32_t row=0;
+        for (int x=0;x<w;x++) {
+            bool on;
+            if (g) {
+                int bit=vp_wire(g,x,y);
+                if (bit<0) continue; /* reserved positions drive Apollo 2's icons */
+                on=mode && ((ram[bit>>3]>>(bit&7))&1);
+            } else on=ep_lcd(&s_c->s,vp_nikko(x,y),x&3);
+            if (on) row|=1u<<x;
+            for (int j=0;j<pitch-1;j++) for (int i=0;i<pitch-1;i++)
+                vp_pixel(pic+(oy+y*pitch+j)*128+ox+x*pitch+i,on);
+        }
+        s_vprows[y]=row;
+    }
+    if (g) for (int k=0;k<g->count;k++) {
+        int16_t box[4]; vp_cell(g,k,box);
+        unsigned bit=g->lamp[k].bit;
+        bool on=mode && ((ram[bit>>3]>>(bit&7))&1);
+        if (s_keyed) fill(pic,box[0],box[1],box[2],box[3],on?CLS_KEY_ION:CLS_KEY_IOFF);
+        else for (int y=0;y<box[3];y++) for (int x=0;x<box[2];x++)
+            if (cls_icon_px(k,x,y)) vp_pixel(pic+(box[1]+y)*128+box[0]+x,on);
+    }
+    return true;
+}
+
 bool cls_picture(uint16_t *pic)
 {
+    if (s_ci && cls_vpet(s_ci->kind)) return vp_picture(pic);
     if (s_pk2) return pk2_picture(pic);
     if (s_pk) return pk_picture(pic);
     if (s_pm) return pm_picture(pic);
@@ -1890,12 +2020,18 @@ bool cls_picture(uint16_t *pic)
     return true;
 }
 
+#pragma GCC pop_options
 /* ---- Saves: "TNC1", version, ROM CRC-32, state size, the core's state, CRC-32 of the state. Written to a .tmp
  * file first, then renamed, so a power cut never leaves half a save. */
 typedef struct { uint32_t magic, version, rom_crc, size; } ClsHdr;
 #define CLS_MAGIC 0x31434E54u   /* "TNC1" */
 bool cls_snapshot(void)
 {
+    if (s_spl) {
+        if (!spl_valid(&s_spl->s,s_spl->clock)) return false;
+        *s_splsnap=s_spl->s;
+        return true;
+    }
     if (s_pk2) {
         if (!s_pk2snap || !pk2_valid(&s_pk2->s)) return false;
         *s_pk2snap = s_pk2->s;
@@ -1931,8 +2067,8 @@ bool cls_write_snapshot(const char *path)
     if (!s_ci) return false;
     const bool g = gpl(s_ci), v = v3kind(s_ci), t = s_ci->kind == CLS_T7, d = s_ci->kind == CLS_DPOW, m = s_ci->kind == CLS_PMINI,
                dv = s_ci->kind == CLS_DEVIL;
-    const void *data = s_pk2 ? (const void *)s_pk2snap : s_pk ? (const void *)s_pksnap : dv ? (const void *)s_dvsnap : m ? (const void *)s_pmsnap : d ? (const void *)s_dsnap : t ? (const void *)s_tsnap : v ? (const void *)s_vsnap : g ? (const void *)s_gsnap : (const void *)s_snap;
-    const uint32_t size = s_pk2 ? (uint32_t)sizeof *s_pk2snap : s_pk ? (uint32_t)sizeof(pp_state) : dv ? DEVIL_SAVE_BYTES : m ? PMM_STATE_SIZE : d ? dp_state_size() : t ? T7_SAVE_SIZE : v ? s_vc->state_size() : g ? mini_state_size() : (uint32_t)sizeof(ep_state);
+    const void *data = s_spl ? (const void *)s_splsnap : s_pk2 ? (const void *)s_pk2snap : s_pk ? (const void *)s_pksnap : dv ? (const void *)s_dvsnap : m ? (const void *)s_pmsnap : d ? (const void *)s_dsnap : t ? (const void *)s_tsnap : v ? (const void *)s_vsnap : g ? (const void *)s_gsnap : (const void *)s_snap;
+    const uint32_t size = s_spl ? (uint32_t)sizeof *s_splsnap : s_pk2 ? (uint32_t)sizeof *s_pk2snap : s_pk ? (uint32_t)sizeof(pp_state) : dv ? DEVIL_SAVE_BYTES : m ? PMM_STATE_SIZE : d ? dp_state_size() : t ? T7_SAVE_SIZE : v ? s_vc->state_size() : g ? mini_state_size() : (uint32_t)sizeof(ep_state);
     if (!data) return false;
     char tmp[200];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -1946,10 +2082,10 @@ bool cls_write_snapshot(const char *path)
     remove(path);
     return rename(tmp, path) == 0;
 }
-static bool pk_load_file(const char *path)
+static bool small_load_file(const char *path)
 {
-    void *data = s_pk2 ? (void *)s_pk2snap : (void *)s_pksnap;
-    const uint32_t size = s_pk2 ? sizeof *s_pk2snap : sizeof *s_pksnap;
+    void *data = s_spl ? (void *)s_splsnap : s_pk2 ? (void *)s_pk2snap : (void *)s_pksnap;
+    const uint32_t size = s_spl ? sizeof *s_splsnap : s_pk2 ? sizeof *s_pk2snap : sizeof *s_pksnap;
     if (!data) return false;
     FILE *f = fopen(path, "rb");
     if (!f) return false;
@@ -1959,7 +2095,10 @@ static bool pk_load_file(const char *path)
               && crc == cls_crc32(data, size);
     fclose(f);
     if (!ok) return false;
-    if (s_pk2) {
+    if (s_spl) {
+        if (!spl_valid(s_splsnap,s_spl->clock)) return false;
+        s_spl->s=*s_splsnap;
+    } else if (s_pk2) {
         if (!pk2_valid(s_pk2snap)) return false;
         pk2_init(s_pk2, s_rom);
         s_pk2->s = *s_pk2snap;
@@ -2082,7 +2221,7 @@ bool cls_load(const char *path)
     if (s_v3) return v3_load(path);
     if (s_g) return gpl_load(path);
     if (s_dp) return dp_load_file(path);
-    if (s_pk || s_pk2) return pk_load_file(path);
+    if (s_spl || s_pk || s_pk2) return small_load_file(path);
     if (s_dv) return dv_load_file(path);
     if (s_pm) return pm_load_file(path);
     if (!s_c || !s_snap) return false;
