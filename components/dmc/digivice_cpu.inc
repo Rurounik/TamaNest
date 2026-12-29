@@ -237,7 +237,7 @@ unsigned native_bp(U ip,U sr,H word,unsigned budget) {
         H *p=mem+bp+(word&63);
         U pos=pair(p+4),left=p[6];
         if(!left || p[7])return 0;
-        U n=std::min(left,budget/33);
+        U n=std::min<U>(left,budget/33);
         U src=(pair(p)+pos)&0x3fffff,dst=(pair(p+2)+pos)&0x3fffff;
         if(dst+n>bp || (src+n>bp && (src<BOOT || src+n>BOOT+PINNED/2)))return 0;
         const H *in=src<BOOT?mem+src:code+(src-BOOT);
@@ -895,16 +895,26 @@ unsigned local_run(unsigned budget) {
                         const U off=add?4+extra:2;
                         U hi_addr=H(r[5]+(q[1]&63));
                         if(hi_addr<RAM && budget>=off+3-extra && q[off]==0xf02b &&
-                           q[off+1]==0x96f4 && q[off+2]==0x98e4 && ip+off+2!=hw.poll &&
-                           ip+off!=draw.transfer) {
+                           ip+off!=draw.transfer && ip+off!=draw.stream_copy &&
+                           ip+1!=hw.delay && ip+off+1!=hw.poll && ip+off+2!=hw.poll) {
                             U lo=mem[addr]+(extra?q[3]:add?q[2]&63:0),hi=mem[hi_addr]+(lo>>16);
                             U src=((hi&63)<<16)|H(lo);
                             if(H(lo)!=0xffff && (src<RAM-1 || src-BOOT<PINNED/2-1)) {
-                                const H *pair_words=src<RAM?mem+src:code+(src-BOOT);
-                                r[3]=pair_words[0];r[4]=pair_words[1];
-                                if(add)sr=nzsc(sr,mem[hi_addr],0,hi);
-                                sr=nz((sr&0x3ff)|((hi&63)<<10),r[4]);
-                                at=ip+off+2;ip+=off+3;budget-=off+3-extra;cost=6;break;
+                                const H *field=src<RAM?mem+src:code+(src-BOOT);
+                                U reg=q[off+1],last=q[off+2],n=off+3;
+                                if(reg==0x96f4 && last==0x98e4) {
+                                    r[3]=field[0];r[4]=field[1];
+                                } else if(reg==0x92f4 && last==0x94e4) {
+                                    r[1]=field[0];r[2]=field[1];r[3]=H(hi);r[4]=H(lo+1);
+                                } else if(reg==0x98e4) {
+                                    r[3]=H(hi);r[4]=field[0];--n;
+                                } else n=0;
+                                if(n) {
+                                    if(add)sr=nzsc(sr,mem[hi_addr],0,hi);
+                                    U v=reg==0x92f4?r[2]:r[4];
+                                    sr=nz((sr&0x3ff)|((hi&63)<<10),v);
+                                    ip+=n;at=ip-1;budget-=n-extra;cost=6;break;
+                                }
                             }
                         }
                     }
@@ -1058,6 +1068,10 @@ unsigned local_run(unsigned budget) {
                                     r[4]=field<RAM?mem[field+1]:code[field+1-BOOT];
                                     sr=nz(sr,r[4]);n+=2;
                                 }
+                            } else if(q[n]==0xf02c && field<RAM && budget>=6 &&
+                                      (q[n+1]==0xd2e3 || q[n+1]==0xd4e3)) {
+                                mem[field]=H(r[(q[n+1]>>9)&7]);sr&=0x3ff;
+                                n+=2;cost=6;
                             } else cost=2;
                             // The second immediate word shares the ADD slot.
                             ip+=n;at=ip-1;budget-=n-extra;break;
@@ -1636,7 +1650,7 @@ enter_function:
             next++;
             store(sp,H(next));store(sp-1,(sr&0xffc0)|(next>>16));
             r[0]=sp-2;next=(k<<16)|code[ip-BOOT+1];cost=9;
-            if constexpr(!trace) {
+            if(!trace) {
                 if(memo && budget>180 && candidates[next&255]==(next>>8) && next>=BOOT) {
                     U used=reuse(next,sr,budget-1);
                     if(used) {

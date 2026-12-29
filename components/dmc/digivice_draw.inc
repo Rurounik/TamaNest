@@ -68,7 +68,7 @@ struct DrawOps {
     }
     bool fast_site(U pc) const {return hot_key(pc)!=0;}
     template<class Match>
-    void setup(DvModel model,Match match) {
+    __attribute__((optimize("Os"),noinline)) void setup(DvModel model,Match match) {
         const U copy_loop=model==DV_D3?0x56420:model==DV_25?0x51982:0x5f91a;
         if(match(copy_loop,19,0x8299aa71))stream_copy=copy_loop;
         // All three use the same compiler. Only register exact, complete
@@ -495,7 +495,7 @@ struct DrawOps {
         while(handlers[i] && (handlers[i]&0xffffff)!=pc)i=(i+1)&255;
         handlers[i]=pc|(U(path)<<24);
     }
-    void select_bp(U order,U div64) {
+    __attribute__((optimize("Os"),noinline)) void select_bp(U order,U div64) {
         for(U ip:row_copy)add(Path::RowCopy,ip);
         add(Path::TileSize,tile_size);
         add(Path::SumWords,sum_words);

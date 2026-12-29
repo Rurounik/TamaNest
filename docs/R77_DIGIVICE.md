@@ -51,10 +51,10 @@ board will have different CPU, memory and card timings.
 
 | Scripted section | Gaps | R76 → R77 FPS | Gaps above 55 ms | R77 max gap |
 | --- | ---: | ---: | ---: | ---: |
-| 25th menu | 209 | 19.77 → 20.06 | 11 → 7 | 74 ms |
-| 25th evolution | 441 | 19.35 → 19.98 | 64 → 9 | 134 ms |
-| D-3 menu | 162 | 19.77 → 19.85 | 28 → 2 | 111 ms |
-| D-3 evolution | 794 | 19.91 → 19.97 | 54 → 2 | 102 ms |
+| 25th menu | 209 | 19.77 → 20.07 | 11 → 3 | 72 ms |
+| 25th evolution | 441 | 19.35 → 19.99 | 64 → 9 | 107 ms |
+| D-3 menu | 162 | 19.77 → 19.85 | 28 → 2 | 110 ms |
+| D-3 evolution | 794 | 19.91 → 19.97 | 54 → 2 | 100.3 ms |
 
 These are simulations on 25th White and D-3 Paildramon. The page list was
 profiled on these routes. Other sequences, restores and cards can differ.

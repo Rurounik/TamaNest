@@ -32,7 +32,7 @@ struct Memo {
     Entry *log;
     bool overflow;
     unsigned hand[sets];
-    H seen[512];
+    H seen[512],period[512];
 
     void read(U index,H value) {
         if(touched[index]>=stamp)return;
@@ -121,13 +121,15 @@ unsigned reuse(U target,U status,unsigned left) {
     }
     // Do not evict useful records to learn the end of a short slice.
     if(left<(inner?300u:900u))return 0;
-    // First sightings during a scene change are often one-shot sprite
-    // allocations. Execute them directly with the normal native helpers.
+    // First sightings and requests after six idle periods often represent
+    // one-shot allocations. Execute them directly with the normal native helpers.
     // A tag only permits recording next time. It never permits playback.
     if(target==0x394c1 || target==0x3ae46 || target==0x38477) {
         U v=key*2654435769u;
-        H &tag=m.seen[v>>23];
-        if(tag!=H(v)){tag=H(v);return 0;}
+        U i=v>>23;
+        H age=H(pace.periods-m.period[i]);
+        m.period[i]=H(pace.periods);
+        if(m.seen[i]!=H(v) || age>6){m.seen[i]=H(v);return 0;}
     }
     unsigned &hand=m.hand[set];
     auto &e=m.slots[set][hand];

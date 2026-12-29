@@ -548,6 +548,7 @@ struct Digivice final : UnspBus {
 Digivice *dv_open(const char *path,U fp,const char **why) {
     return dv_open_fast(path,fp,why,nullptr,0);
 }
+__attribute__((optimize("Os"),noinline))
 Digivice *dv_open_fast(const char *path,U fp,const char **why,void *workspace,size_t bytes) {
     *why="LOW MEMORY";
     void *p=memory(sizeof(Digivice),true);
@@ -865,7 +866,7 @@ bool dv_prefetch(Digivice *d,unsigned elapsed) {
     if(d->warm_cursor==~0u || d->warm_period==d->pace.periods || !d->fast ||
        !d->accelerated() || !d->staging || d->single || d->irq || d->audio_sp ||
        d->io_error || d->off || elapsed>3500 || d->warm_peak>=30000)return false;
-    U reserve=elapsed+std::max(13500u,2*d->warm_avg+3000);
+    U reserve=elapsed+std::max<U>(13500u,2*d->warm_avg+3000);
     reserve=(reserve+249)/250*250;
     if(dv_wait_us(d)<reserve || dv_slice_us(d,reserve)<reserve)return false;
     d->warm_period=d->pace.periods;

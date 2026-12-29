@@ -140,7 +140,7 @@ const B *page(U a) {
 // describe cold-start, selector and evolution working sets. They are never
 // used to decide what the guest reads. Each cartridge owns its own cache.
 U warm_cursor=0,warm_period=~0u,warm_count=0,warm_peak=0,warm_avg=0;
-bool warm_page() {
+__attribute__((optimize("Os"),noinline)) bool warm_page() {
     static constexpr H white[]={
             0x9bc,0x0b6,0x0b8,0x0d0,0x14b,0x14c,0x14d,0x14e,0x0f1,0x0e5,0x0e6,0x9bd,
             0x1f2,0x0bf,0x0d4,0x0c5,0x0c2,0x0c0,0x0cd,0x0e3,0x0d6,0x292,0x853,0x854,
