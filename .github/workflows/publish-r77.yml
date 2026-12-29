@@ -1,0 +1,87 @@
+name: Publish verified Rurounik R77 firmware
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-r77.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tamanest-r77-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == 'fe4fb91ac1fda958ffdff42b1ec2ff45a984280a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: Rurounik/TamaNest
+      TAG: wavie-1.18.0-r77
+      REV: fe4fb91ac1fda958ffdff42b1ec2ff45a984280a
+    steps:
+      - name: Package the tested source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "https://github.com/$GH_REPO.git"
+          git -C src fetch --no-tags --depth=1 origin "$REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$REV"
+          mkdir dist
+          git -C src archive --format=zip --prefix=Rurounik_R77/ "$REV" -- . ':!web' ':!.github' >dist/TamaNest_R77_Source.zip
+          unzip -tq dist/TamaNest_R77_Source.zip
+          unzip -Z1 dist/TamaNest_R77_Source.zip > files.txt
+          if grep -Ei '\.(bin|rom|sav|mp4)$' files.txt; then exit 1; fi
+      - name: Retrieve and verify both full images from the successful R77 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/52422956209" --jq '.head_sha + ":" + .conclusion')" = "$REV:success"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18102643581/zip" -o amoled.zip
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18102129822/zip" -o lcd.zip
+          echo '74d1a4c8ef20971ec6bd0e340d7e43a1717cca5c29e02fc43afa74c69904462b  amoled.zip' | sha256sum -c -
+          echo '7033fbcf2c0b4ad1ec996dfc9df917d72042d773cbcdda363e7587af93c8498b  lcd.zip' | sha256sum -c -
+          unzip -p amoled.zip R77_TamaNest_AMOLED216.bin >dist/TamaNest_AMOLED216.bin
+          unzip -p lcd.zip R77_TamaNest_LCD154.bin >dist/TamaNest_LCD154.bin
+          echo '614091821aab08bd4a4c7c4b850689c904629ab6542e656c88812d1460e18a77  dist/TamaNest_AMOLED216.bin' | sha256sum -c -
+          echo '304e4053979fb1aff774aef0c1ff92d9ac77b6dccf1c21414fb74bac97c492ac  dist/TamaNest_LCD154.bin' | sha256sum -c -
+          (cd dist && sha256sum TamaNest* >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Verify the uploaded assets before publishing the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "wavie-1.18.0-r69"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          Modified edition based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). Both full USB images were built for ESP32-S3 with ESP-IDF 6.1.
+
+          | Board | ESPConnect USB firmware |
+          | --- | --- |
+          | Waveshare AMOLED 2.16″ | [TamaNest_AMOLED216.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_AMOLED216.bin) |
+          | Waveshare LCD 1.54″ | [TamaNest_LCD154.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_LCD154.bin) |
+
+          **Instalação** · Faça uma cópia dos saves. Escolha apenas o BIN da sua placa e grave por USB no ESPConnect em **`0x0`**. A imagem completa pode redefinir configurações. Use o BIN completo apenas via USB, fora da pasta de atualização do cartão SD.
+
+          **Installation** · Back up your saves, then flash one matching image over USB at **`0x0`**. This resets OTA selection and may reset settings. Do not put a full image in the SD update folder.
+
+          ### Digivice and Tamagezi
+
+          - Restores support for Digivice 25th Color Evolution (D-2), D-3, D-Ark and Tamagezi, with automatic ROM detection and organization.
+          - Reduces CPU and storage work during Digivice menus, battles and evolution sequences. The target is 20 FPS. Performance can vary by scene.
+          - Updates D-2 square display handling and aligns D-2 and D-3 button behavior with D-Ark.
+          - Retains the R69 ON / Meets improvements.
+
+          [Source package](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_R77_Source.zip) · [SHA-256 checksums](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/SHA256SUMS) · [Firmware build](https://github.com/Rurounik/TamaNest/actions/runs/52422956209)
+          NOTES
+          gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R77_Source.zip dist/SHA256SUMS --target "$REV" --title "Rurounik R77 · Digivice · AMOLED 2.16 + LCD 1.54" --notes-file notes.md --draft
+          gh release download "$TAG" --dir verified
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
