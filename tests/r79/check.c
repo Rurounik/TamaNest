@@ -80,7 +80,7 @@ static void matrix(unsigned k)
         const uint8_t *p=actions[k-CLS_GYA];
         assert(vp_touch(k,0,mid,side)==p[0] && vp_touch(k,side-1,mid,side)==p[1]);
         assert(vp_touch(k,mid,0,side)==p[2] && vp_touch(k,mid,side-1,side)==p[3]);
-        assert(vp_action(k,1)==p[4] && vp_action(k,2)==p[5] && !vp_action(k,4));
+        assert(vp_action(k,1)==p[4] && vp_action(k,2)==p[5] && vp_action(k,4)==p[5]);
         if (k==CLS_TWINS) {
             assert(vp_pins(k,p[0])==2 && vp_pins(k,p[1])==4);
             assert(vp_pins(k,p[2])==6 && vp_pins(k,p[3])==12);
@@ -97,7 +97,17 @@ static void matrix(unsigned k)
             VpKeys b={0};
             if (k!=CLS_GYA) assert(!vp_buttons(&b,k,i&-i,14000));
             assert(vp_buttons(&b,k,i,38000)==vp_pins(k,i));
-            assert(vp_buttons(&b,k,0,54000)==0);
+            if (k==CLS_AP8 || k==CLS_PRINCE) {
+                assert(vp_buttons(&b,k,0,54000)==vp_pins(k,i));
+                assert(!vp_buttons(&b,k,0,92000));
+                b=(VpKeys){0};
+                assert(vp_buttons(&b,k,128|i,22000)==vp_pins(k,i));
+                assert(vp_buttons(&b,k,0,98000)==vp_pins(k,i));
+                assert(vp_buttons(&b,k,0,16000)==vp_pins(k,i));
+                assert(!vp_buttons(&b,k,0,2000));
+                assert(vp_buttons(&b,k,129,2000)==vp_pins(k,1));
+                assert(vp_buttons(&b,k,130,2000)==vp_pins(k,2));
+            } else assert(!vp_buttons(&b,k,0,54000));
         }
     } else assert(map_keys(1)==64 && map_keys(2)==32 && map_keys(4)==16);
 }
@@ -146,6 +156,24 @@ static void frame_test(void)
         }
         memset(v,3,len);s_us+=2000;
         assert(!cls_vp_frame(image,&lo,&hi));
+        if (s_ci->kind==CLS_PRINCE || s_ci->kind==CLS_AP8) {
+            /* Retain the old picture across long redraws, even if the
+             * first part has more than three non-zero bytes. */
+            uint8_t stopped=s_spl->s.stopped;
+            s_spl->s.stopped=0;
+            for (int j=0;j<106;j++) {
+                s_us+=2000;
+                v[j%64]=(uint8_t)(4+j);
+                assert(!cls_vp_frame(image,&lo,&hi));
+                assert(!memcmp(image,panel,sizeof image));
+            }
+            s_us+=12000;
+            assert(cls_vp_frame(image,&lo,&hi));
+            memcpy(panel+lo*128,image+lo*128,(hi-lo)*128*sizeof *image);
+            cls_force_picture();
+            assert(cls_picture(ref) && !memcmp(panel,ref,sizeof ref));
+            s_spl->s.stopped=stopped;
+        }
         uint32_t seed=535;
         for (unsigned i=0;i<256;i++) {
             seed=seed*1664525u+1013904223u;
@@ -257,6 +285,64 @@ static void care(unsigned k)
     s_spl->s=before;
 }
 
+static void back_test(void)
+{
+    VpBack p={0};
+    const int64_t hold=2000000;
+    assert(!vp_game_keys(&p,4,true,10000,hold));
+    assert(vp_game_keys(&p,0,true,24000,hold)==4);
+    assert(vp_game_keys(&p,0,true,60000,hold)==4);
+    assert(!vp_game_keys(&p,0,true,120000,hold));
+    assert(!vp_game_keys(&p,4,true,200000,hold));
+    assert(!vp_game_keys(&p,4,true,2200000,hold));
+    assert(!vp_game_keys(&p,0,true,2200001,hold));
+    assert(vp_game_keys(&p,4,false,2400000,hold)==4);
+    assert(vp_game_keys(&p,4,true,2440000,hold)==4);
+    assert(!vp_game_keys(&p,0,true,2480000,hold));
+    assert(!vp_game_keys(&p,5,true,2600000,hold));
+    assert(!vp_game_keys(&p,4,true,2640000,hold));
+    assert(!vp_game_keys(&p,0,true,2700000,hold));
+    assert(!vp_game_keys(&p,4,true,2800000,hold));
+    assert(vp_game_keys(&p,0,true,2820000,hold)==4);
+    assert(vp_game_keys(&p,1,true,2840000,hold)==1);
+    assert(!vp_game_keys(&p,0,true,2850000,hold));
+}
+/* Optional test with a local stock ROM. Open food with short taps,
+ * select a meal, wait until the food menu returns, then leave it with C.
+ * No graphics, ROM, or save data needed in the repository. */
+static void feeding(unsigned k)
+{
+    cls_reset();reset_time();
+    boot(k);
+    run_ms(330200,0);
+    for (int j=0;j<3;j++) {
+        run_ms(32,0x80|(j<2?4:2));
+        run_ms(718,0);
+    }
+    int lo,hi;
+    cls_force_picture();
+    assert(cls_vp_frame(image,&lo,&hi));
+    const VpGlass *g=vp_layout(k);
+    const unsigned bit=g->lamp[1].bit;
+    assert(s_spl->s.lcd[bit>>3]&(1u<<(bit&7)));
+    uint8_t *food=s_spl->s.data+(k==CLS_PRINCE?0x52:0x47);
+    unsigned initial=*food,frames=0,last=0;
+    for (unsigned ms=2;ms<=7800;ms+=2) {
+        run_ms(2,ms<=32?130:0);
+        if (!cls_vp_frame(image,&lo,&hi)) continue;
+        assert(!frames || ms-last>=300);
+        frames++;
+        last=ms;
+    }
+    assert(frames==7 && *food==initial+1 && !s_spl->s.stopped);
+    VpBack back={0};
+    for (int ms=0;ms<1000;ms+=2) {
+        uint8_t raw=vp_game_keys(&back,ms<32?4:0,true,ms*1000,2000000);
+        run_ms(2,128|vp_action(k,raw));
+    }
+    assert(s_spl->s.stopped && *food==initial+1);
+    printf("Meal + C, %u complete poses including return to menu, game still active\n",frames);
+}
 static void check(unsigned k,const char *path)
 {
     const ClsInfo *ci=NULL;
@@ -288,6 +374,7 @@ static void check(unsigned k,const char *path)
         assert(cls_screen_on() && edges>=2 && !s_spl->s.illegal);
     } else s_c->s.io[0x71]=0;
     if (!path && !s_spl) screen(k); else save_test(k);
+    if (path && (k==CLS_PRINCE || k==CLS_AP8)) feeding(k);
     if (k==CLS_PRINCE) {
         cls_prince_chinese(true);
         cls_reset(); reset_time();
@@ -352,6 +439,7 @@ static void cpu_test(void)
 
 int main(int argc,char **argv)
 {
+    back_test();
     cpu_test();
     memset(cart,0,sizeof cart);
     setbuf(stdout,NULL);
@@ -363,5 +451,5 @@ int main(int argc,char **argv)
         0xa9,0xac,0x85,0x7a};
     memcpy(cart,probe,sizeof probe); cart[0x7ffd]=0x80;
     for (unsigned k=CLS_GYA;k<=CLS_NIKKO;k++) check(k,argc>1?argv[1+k-CLS_GYA]:NULL);
-    puts("R80 profiles, touch, complete frames, LCD glass, timing and state checks OK");
+    puts("R81 profiles, touch, complete frames, LCD glass, timing and state checks OK");
 }

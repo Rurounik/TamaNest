@@ -9839,7 +9839,9 @@ static void game_loop_run(void)
     int64_t c_down_since = 0, c_last_up = 0, c_last_down = 0;
     const bool vp_live=s_cls && s_cls_info && cls_vpet(s_cls_info->kind);
     VpTouch vp_hold={0};
-    bool vp_exit_pending=false;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    VpBack vp_back={0};
+#endif
     bool c_double = false, c_block = true;          /* C may still be held from the menu */
     if (s_bat_pct != -2) xSemaphoreGive(s_present_req);   /* draw the known level at once */
     int64_t low_since = 0;
@@ -9880,9 +9882,9 @@ static void game_loop_run(void)
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
         keys_game &= (uint8_t)~qm_hold;
 #if !CONFIG_TAMANEST_BOARD_LCD154
-        /* Capture whether C was a wake press before the emulator sees it. */
-        if (vp_live && !c_block && keys_game==4 && !c_down_since)
-            vp_exit_pending=s_cls_scr_on && !s_cls_dark;
+        if (vp_live && !c_block)
+            keys_game=vp_game_keys(&vp_back,keys_game,s_cls_scr_on && !s_cls_dark,
+                                   now,MENU_HOLD_MS*1000LL);
 #endif
         if (tc_ps_state) s_btn_mask=ps_buttons(now,c_block ? (keys_game&~4) : keys_game,now<wake_until);
         else s_btn_mask = (uint8_t)((c_block ? (keys_game & ~4) : keys_game) | (now < wake_until ? 1 : 0)
@@ -9929,7 +9931,7 @@ static void game_loop_run(void)
         }
         if (vp_live) {
             static int64_t vp_next;
-            if (!s_touch_game || !s_cls_scr_on || s_btn_mask) {
+            if (!s_touch_game || !s_cls_scr_on || s_btn_mask || (s_keys&4)) {
                 vp_hold=(VpTouch){0}; s_vp_touch=0;
             } else if (now>=vp_next) {
                 int px,py;
@@ -10047,7 +10049,9 @@ static void game_loop_run(void)
                 c_last_down = c_down_since = now;
             } else if (now - c_down_since >= MENU_HOLD_MS * 1000LL) {
                 if (c_double) break;                      /* back to the ROM menu (saves) */
-                vp_exit_pending=false;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+                vp_back=(VpBack){0};
+#endif
                 vp_hold=(VpTouch){0};
                 if (s_cls) { pad_reset(); cls_pm_touch(0); s_vp_touch=0; pm_from_edge = false; }
                 if (tc_ps_state) { ps_reset_keys(); s_btn_mask=0; }
@@ -10070,9 +10074,6 @@ static void game_loop_run(void)
                 continue;
             }
         } else if (c_down_since) {
-            if (vp_exit_pending && !s_keys && now-c_down_since<MENU_HOLD_MS*1000LL)
-                break; /* same save-and-exit path as the existing double hold */
-            vp_exit_pending=false;
             c_last_up = now; c_down_since = 0;
         }
 
@@ -15516,8 +15517,8 @@ static void quick_menu_body(void)
                 : k==CLS_AP2 ? "RIGHT/DOWN MODE\nLEFT/UP REV"
                 : k==CLS_NIKKO ? "RIGHT/DOWN LEFT KEY\nLEFT/UP CENTER"
                 : "LEFT/UP PREVIOUS\nRIGHT/DOWN NEXT";
-            snprintf(hint,sizeof hint,"A OK   B %s\nC SAVE AND EXIT\nHOLD C FOR MENU\n%s",
-                (k==CLS_AP8 || k==CLS_PRINCE) ? "MODE" : "BACK",pad);
+            snprintf(hint,sizeof hint,"A OK   B/C %s\nHOLD C FOR MENU\nTAP+HOLD C TO QUIT\n%s",
+                (k==CLS_AP8 || k==CLS_PRINCE) ? "MODE" : k==CLS_NIKKO ? "CENTER" : "BACK",pad);
 #endif
             tool_msg(IC_ABOUT " CONTROLS",hint,NULL);
         }
@@ -17202,7 +17203,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R80 / %.12s", now);
+        snprintf(vv, sizeof vv, "R81 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -17213,7 +17214,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R80 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R81 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -17976,9 +17977,9 @@ static void about_screen(void)
     /* four pages (owner 2026-11-23, page 4 2026-12-06): 1 free + link, 2 QR code of the link, 3 credits, 4 thanks to
      * Rurounik (the owner's promise; main work only). A or C go to the next page; C on the last page leaves, so nothing
      * is skipped; B goes back a page. */
-    static const char title[] = IC_ABOUT " RUROUNIK R80";
+    static const char title[] = IC_ABOUT " RUROUNIK R81";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.18.0",
-                                      "FREE SOFTWARE  -  GPL-3.0", "R80 SOURCE CODE",
+                                      "FREE SOFTWARE  -  GPL-3.0", "R81 SOURCE CODE",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/",
                                       "Classics", "NEVER PAY FOR TAMANEST" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
@@ -18009,7 +18010,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR ORIGINAL SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R80 LINK ON PAGE 1", 2);
+            vlcd_text_small_center(y0 + w + 18, "R81 LINK ON PAGE 1", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -18379,7 +18380,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R80", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R81", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

@@ -2040,7 +2040,12 @@ bool cls_vp_frame(uint16_t *pic,int *lo,int *hi)
         bool finished=s_spl ? s_spl->s.stopped!=0 : s_c->s.halt!=0;
         bool ap=s_ci->kind==CLS_AP8 || s_ci->kind==CLS_PRINCE;
         unsigned quiet=!s_spl ? 16000 : ap ? 12000 : 6000;
-        unsigned deadline=!s_spl ? 128000 : ap ? 48000 : 32000;
+        /* Apollo erases and rebuilds individual columns for a single pose.
+         * Measured bursts reach 122 ms while feeding Prince, 179 ms on
+         * Apollo 8 and over 200 ms on some returns. The continuous-write
+         * fallback must outlast one redraw. STOP and the normal 12 ms
+         * quiet interval still release a complete frame immediately. */
+        unsigned deadline=!s_spl ? 128000 : ap ? 250000 : 32000;
         if (!finished && now-s_vpstage.last<quiet && now-s_vpstage.since<deadline) return false;
         if (now-s_vpstage.since<64000) {
             unsigned changed=0;

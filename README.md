@@ -1,3 +1,9 @@
+# Rurounik R81 · Classics
+
+The [R81 guide](docs/R81_CLASSICS.md) covers the in-game C command on
+AMOLED and the display and button timing fixes for Prince & Princess
+and Apollo 8 on both boards. The R79 saves and R80 skins still work.
+
 # Rurounik R80 · Classics
 
 The [R80 guide](docs/R80_CLASSICS.md) covers the new AMOLED controls,

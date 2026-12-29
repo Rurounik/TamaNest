@@ -2,7 +2,7 @@
  * 0x80 denotes an already resolved AMOLED action. On LCD collect chords. */
 #pragma once
 #include "../classic_game.h"
-typedef struct { uint8_t collecting, sent; uint32_t wait_us, pulse_us; } VpKeys;
+typedef struct { uint8_t collecting, sent, direct; uint32_t wait_us, pulse_us; } VpKeys;
 
 static inline uint8_t vp_pins(unsigned kind, unsigned k)
 {
@@ -18,9 +18,18 @@ static inline uint8_t vp_pins(unsigned kind, unsigned k)
 }
 static inline uint8_t vp_buttons(VpKeys *b,unsigned kind,unsigned mask,uint32_t us)
 {
-    if (mask&0x80 || kind==CLS_GYA) {
-        *b=(VpKeys){0};
-        return vp_pins(kind,mask);
+    /* Both Apollo ROMs re-read the pins about 124 ms after the first
+     * edge. Extend short taps in toy time, never delay the first edge.
+     * A different direct key always wins over an old pulse. */
+    bool ap=kind==CLS_PRINCE || kind==CLS_AP8;
+    if (mask&0x80 || kind==CLS_GYA || b->direct) {
+        uint8_t key=mask&7;
+        if (ap && key && key!=b->direct)
+            *b=(VpKeys){.direct=key,.pulse_us=136000};
+        uint8_t out=key ? key : b->pulse_us ? b->direct : 0;
+        if (!ap || b->pulse_us<=us) *b=(VpKeys){.direct=ap ? key : 0};
+        else b->pulse_us-=us;
+        return vp_pins(kind,out);
     }
     mask&=7;
     if (b->sent) {
@@ -33,7 +42,7 @@ static inline uint8_t vp_buttons(VpKeys *b,unsigned kind,unsigned mask,uint32_t 
     b->wait_us+=us;
     if (mask && b->wait_us<22000 && b->collecting!=7) return 0;
     b->sent=b->collecting;
-    b->pulse_us=36000;
+    b->pulse_us=ap ? 136000 : 36000;
     return vp_pins(kind,b->sent);
 }
 /* Closest edge, no painted overlay. A dead zone keeps taps on the pet
@@ -64,9 +73,30 @@ static inline uint8_t vp_action(unsigned kind,uint8_t keys)
         if (kind==CLS_CAT || kind==CLS_AP2) return 5;
     }
     if (keys==1) return kind==CLS_NIKKO ? 4 : 2;
-    if (keys==2) return kind==CLS_NIKKO ? 2 :
+    /* There is only one back/Mode command on these toys. */
+    if (keys==2 || keys==4) return kind==CLS_NIKKO ? 2 :
         (kind==CLS_AP8 || kind==CLS_PRINCE || kind==CLS_TWINS) ? 5 : 4;
-    return 0; /* C is handled by the launcher */
+    return 0;
+}
+
+/* AMOLED only. Keep a held C for the Nest menu, then send one native
+ * Back on a short release. A press that wakes the screen stays a wake
+ * press even if the screen lights up before the key is released. */
+typedef struct { int64_t start, until; bool held, wake, chord; } VpBack;
+static inline uint8_t vp_game_keys(VpBack *p,uint8_t keys,bool lit,int64_t now,int64_t hold)
+{
+    if (keys&4) {
+        if (!p->held) *p=(VpBack){.start=now,.held=true,.wake=!lit};
+        if (keys!=4) p->chord=true;
+        return p->wake && !p->chord ? 4 : 0;
+    }
+    if (p->held) {
+        if (!keys && !p->chord && !p->wake && lit && now-p->start<hold)
+            p->until=now+96000;
+        p->held=false;
+    }
+    if (keys || !lit) p->until=0;
+    return now<p->until ? 4 : keys;
 }
 typedef struct { uint8_t active; int64_t began; } VpTouch;
 static inline uint8_t vp_touch_hold(VpTouch *t,uint8_t k,int64_t now)
