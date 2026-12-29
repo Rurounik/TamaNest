@@ -1,8 +1,9 @@
-/* Internal keys 1,2,4 are the toy's R79 matrix, not the board buttons.
- * 0x80 denotes an already resolved AMOLED action. On LCD collect chords. */
 #pragma once
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include "../classic_game.h"
-typedef struct { uint8_t collecting, sent, direct; uint32_t wait_us, pulse_us; } VpKeys;
+typedef struct { uint8_t collecting, sent, resolved; uint32_t wait_us, pulse_us; } VpKeys;
 
 static inline uint8_t vp_pins(unsigned kind, unsigned k)
 {
@@ -16,93 +17,127 @@ static inline uint8_t vp_pins(unsigned kind, unsigned k)
     };
     return pins[kind-CLS_GYA][k&7];
 }
+/* The two three-key layouts use their native physical order. The other
+ * five use A next, B enter and C back, plus their original touch inputs.
+ * Low bits here denote physical buttons. Convert once, after collecting a
+ * chord, so a real A+C cannot accidentally become two navigation steps. */
+static inline bool vp_touch_enabled(unsigned kind)
+{
+    return cls_vpet(kind) && kind!=CLS_GYA && kind!=CLS_NIKKO;
+}
+static inline uint8_t vp_action(unsigned kind,unsigned keys)
+{
+    keys&=7;
+    if (kind==CLS_GYA || kind==CLS_NIKKO) return keys;
+    if (kind==CLS_CAT || kind==CLS_AP2) {
+        if (keys==3 || keys==5) return 5; /* D / Rev */
+        return keys<=4 ? keys : 0;
+    }
+    if (keys==1) return 4; /* right */
+    if (keys==2) return 2; /* enter */
+    if (keys==4) return 5; /* Mode / Esc */
+    if (keys==5) return 1; /* left */
+    if (kind==CLS_TWINS) {
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        if (keys==3) return 7; /* retain AMOLED clock shortcut */
+#endif
+        if (keys==3 || keys==6 || keys==7) return keys; /* up, down, clock */
+    }
+    return 0;
+}
+
+/* Bit 7 marks an already resolved touch direction. Physical and touch
+ * presses share the debounce pulse but never combine into a chord. */
 static inline uint8_t vp_buttons(VpKeys *b,unsigned kind,unsigned mask,uint32_t us)
 {
-    /* Both Apollo ROMs re-read the pins about 124 ms after the first
-     * edge. Extend short taps in toy time, never delay the first edge.
-     * A different direct key always wins over an old pulse. */
-    bool ap=kind==CLS_PRINCE || kind==CLS_AP8;
-    if (mask&0x80 || kind==CLS_GYA || b->direct) {
-        uint8_t key=mask&7;
-        if (ap && key && key!=b->direct)
-            *b=(VpKeys){.direct=key,.pulse_us=136000};
-        uint8_t out=key ? key : b->pulse_us ? b->direct : 0;
-        if (!ap || b->pulse_us<=us) *b=(VpKeys){.direct=ap ? key : 0};
-        else b->pulse_us-=us;
-        return vp_pins(kind,out);
-    }
-    mask&=7;
+    unsigned hold=(kind==CLS_PRINCE || kind==CLS_AP8) ? 136000 :
+                  (kind==CLS_CAT || kind==CLS_GYA) ? 72000 : 36000;
+    if (!(mask&7)) mask=0;
     if (b->sent) {
-        b->pulse_us=b->pulse_us>us ? b->pulse_us-us : 0;
-        if (b->pulse_us || (mask && !(mask&~b->sent))) return vp_pins(kind,b->sent);
+        bool same=mask==b->sent ||
+            (mask && !(b->sent&0x80) && !(mask&~b->sent));
+        if (same || (!mask && b->pulse_us)) {
+            b->pulse_us=b->pulse_us>us ? b->pulse_us-us : 0;
+            return vp_pins(kind,b->resolved);
+        }
         *b=(VpKeys){0};
     }
-    if (!b->collecting && !mask) return 0;
-    b->collecting|=mask;
-    b->wait_us+=us;
-    if (mask && b->wait_us<22000 && b->collecting!=7) return 0;
-    b->sent=b->collecting;
-    b->pulse_us=ap ? 136000 : 36000;
-    return vp_pins(kind,b->sent);
+    if (!mask && !b->collecting) return 0;
+    if (mask&0x80) {
+        b->sent=mask;
+        b->resolved=mask&7;
+    } else {
+        b->collecting|=mask;
+        b->wait_us+=us;
+        if (kind!=CLS_GYA && mask && b->wait_us<22000 && b->collecting!=7) return 0;
+        b->sent=b->collecting;
+        b->resolved=vp_action(kind,b->sent);
+    }
+    b->pulse_us=hold>us ? hold-us : 0;
+    return vp_pins(kind,b->resolved);
 }
 /* Closest edge, no painted overlay. A dead zone keeps taps on the pet
  * from navigating. A diagonal that falls exactly on the divider is vertical. */
 static inline uint8_t vp_touch(unsigned kind,int x,int y,int side)
 {
-    if (x<0 || y<0 || x>=side || y>=side || !cls_vpet(kind)) return 0;
+    if (x<0 || y<0 || x>=side || y>=side || !vp_touch_enabled(kind)) return 0;
     int dx=2*x+1-side,dy=2*y+1-side;
     int ax=dx<0?-dx:dx, ay=dy<0?-dy:dy;
     if (ax<side/5 && ay<side/5) return 0;
     unsigned dir=ax>ay ? (dx<0?0:1) : (dy<0?2:3);
     /* left, right, up, down. Only Twins has four electrical directions. */
     static const uint8_t key[][4]={
-        {4,1,4,1},  /* Gyaoppi: clock/back, next */
+        {0},        /* Gyaoppi: physical only */
         {5,1,5,1},  /* Big Cat: D, A */
         {5,1,5,1},  /* Apollo 2: reverse, mode */
         {1,4,1,4},  /* Apollo 8 */
         {1,4,1,4},  /* Prince */
         {1,4,3,6},  /* Twins */
-        {2,1,2,1}   /* Nikko: center, left */
+        {0}         /* Nikko: physical only */
     };
     return key[kind-CLS_GYA][dir];
 }
-static inline uint8_t vp_action(unsigned kind,uint8_t keys)
-{
-    if (keys==3) {
-        if (kind==CLS_TWINS || kind==CLS_GYA) return 7; /* Clock / History */
-        if (kind==CLS_CAT || kind==CLS_AP2) return 5;
-    }
-    if (keys==1) return kind==CLS_NIKKO ? 4 : 2;
-    /* There is only one back/Mode command on these toys. */
-    if (keys==2 || keys==4) return kind==CLS_NIKKO ? 2 :
-        (kind==CLS_AP8 || kind==CLS_PRINCE || kind==CLS_TWINS) ? 5 : 4;
-    return 0;
-}
-
-/* AMOLED only. Keep a held C for the Nest menu, then send one native
- * Back on a short release. A press that wakes the screen stays a wake
- * press even if the screen lights up before the key is released. */
-typedef struct { int64_t start, until; bool held, wake, chord; } VpBack;
+/* C alone is deferred to release. A chord containing C is a game
+ * command even when its keys are released in different orders. */
+typedef struct { int64_t start, until; bool held, wake; uint8_t chord; } VpBack;
 static inline uint8_t vp_game_keys(VpBack *p,uint8_t keys,bool lit,int64_t now,int64_t hold)
 {
-    if (keys&4) {
+    if (p->chord) {
+        if (!keys) *p=(VpBack){0};
+        else p->chord|=keys;
+        return p->chord;
+    }
+    if ((keys&4) && keys!=4) {
+        *p=(VpBack){.chord=keys};
+        return keys;
+    }
+    if (keys==4) {
         if (!p->held) *p=(VpBack){.start=now,.held=true,.wake=!lit};
-        if (keys!=4) p->chord=true;
-        return p->wake && !p->chord ? 4 : 0;
+        return p->wake ? 4 : 0;
     }
     if (p->held) {
-        if (!keys && !p->chord && !p->wake && lit && now-p->start<hold)
-            p->until=now+96000;
+        if (!keys && !p->wake && lit && now-p->start<hold) p->until=now+96000;
         p->held=false;
     }
     if (keys || !lit) p->until=0;
     return now<p->until ? 4 : keys;
 }
-typedef struct { uint8_t active; int64_t began; } VpTouch;
+typedef struct { uint8_t active; bool blocked; int64_t began; } VpTouch;
 static inline uint8_t vp_touch_hold(VpTouch *t,uint8_t k,int64_t now)
 {
     /* A very quick tap still reaches the toy's input scan. No chord on slides. */
     if (k && k!=t->active) { t->active=k; t->began=now; }
     if (!k && now-t->began>=32000) t->active=0;
     return t->active;
+}
+
+/* A finger resting on a direction must not reselect it when B comes up. */
+static inline uint8_t vp_touch_sample(VpTouch *t,unsigned kind,bool down,int x,int y,
+                                      int side,bool buttons,int64_t now)
+{
+    if (buttons || t->blocked) {
+        *t=(VpTouch){.blocked=down};
+        return 0;
+    }
+    return vp_touch_hold(t,down ? vp_touch(kind,x,y,side) : 0,now);
 }

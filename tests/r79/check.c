@@ -73,43 +73,72 @@ static void matrix(unsigned k)
         unsigned mid=side/2;
         assert(!vp_touch(k,mid,mid,side));
         assert(!vp_touch(k,side,0,side));
-        static const uint8_t actions[][6]={
-            {4,1,4,1,2,4}, {5,1,5,1,2,4}, {5,1,5,1,2,4},
-            {1,4,1,4,2,5}, {1,4,1,4,2,5}, {1,4,3,6,2,5}, {2,1,2,1,4,2}
+        /* left, right, up, down then the native line for A, B, C */
+        static const uint8_t actions[][7]={
+            {0,0,0,0,2,4,8}, {5,1,5,1,2,4,8}, {5,1,5,1,2,4,8},
+            {1,4,1,4,16,32,6}, {1,4,1,4,16,32,4}, {1,4,3,6,4,16,1}, {0,0,0,0,64,32,16}
         };
         const uint8_t *p=actions[k-CLS_GYA];
+        assert(vp_touch_enabled(k)==(k!=CLS_NIKKO && k!=CLS_GYA));
         assert(vp_touch(k,0,mid,side)==p[0] && vp_touch(k,side-1,mid,side)==p[1]);
         assert(vp_touch(k,mid,0,side)==p[2] && vp_touch(k,mid,side-1,side)==p[3]);
-        assert(vp_action(k,1)==p[4] && vp_action(k,2)==p[5] && vp_action(k,4)==p[5]);
+        for (int j=0;j<3;j++) {
+            unsigned key=1u<<j;
+            VpKeys test={0};
+            if (g) {
+                assert(vp_buttons(&test,k,key,24000)==p[4+j]);
+                assert(vp_buttons(&test,k,0,2000)==p[4+j]);
+                vp_buttons(&test,k,0,150000);
+                assert(!vp_buttons(&test,k,0,2000));
+            } else assert(map_keys(key)==p[4+j]);
+        }
         if (k==CLS_TWINS) {
             assert(vp_pins(k,p[0])==2 && vp_pins(k,p[1])==4);
             assert(vp_pins(k,p[2])==6 && vp_pins(k,p[3])==12);
-            assert(vp_pins(k,p[4])==16 && vp_pins(k,p[5])==1 && vp_pins(k,vp_action(k,3))==8);
+#if CONFIG_TAMANEST_BOARD_LCD154
+            assert(vp_pins(k,vp_action(k,3))==6);
+#else
+            assert(vp_pins(k,vp_action(k,3))==8);
+#endif
+            assert(vp_pins(k,vp_action(k,5))==2 && vp_pins(k,vp_action(k,6))==12);
+            assert(vp_pins(k,vp_action(k,7))==8);
         }
-        VpTouch hold={0};
-        assert(vp_touch_hold(&hold,p[0],2000)==p[0]);
-        assert(vp_touch_hold(&hold,0,12000)==p[0]);
-        assert(vp_touch_hold(&hold,p[1],16000)==p[1]);
-        assert(!vp_touch_hold(&hold,0,48000));
+        if (k==CLS_CAT || k==CLS_AP2) assert(vp_pins(k,vp_action(k,5))==16);
+        if (k==CLS_AP8 || k==CLS_PRINCE) assert(vp_pins(k,vp_action(k,5))==8);
+        VpTouch h={0};
+        assert(vp_touch_sample(&h,k,true,0,mid,side,false,2000)==p[0]);
+        assert(!vp_touch_sample(&h,k,true,0,mid,side,true,6000));
+        assert(!vp_touch_sample(&h,k,true,0,mid,side,false,50000));
+        assert(!vp_touch_sample(&h,k,false,0,0,side,false,75000));
+        assert(vp_touch_sample(&h,k,true,side-1,mid,side,false,82000)==p[1]);
+        assert(vp_touch_hold(&h,0,90000)==p[1]);
+        assert(!vp_touch_hold(&h,0,124000));
     }
-    if (g) {
-        for (int i=1;i<=7;i++) {
-            VpKeys b={0};
-            if (k!=CLS_GYA) assert(!vp_buttons(&b,k,i&-i,14000));
-            assert(vp_buttons(&b,k,i,38000)==vp_pins(k,i));
-            if (k==CLS_AP8 || k==CLS_PRINCE) {
-                assert(vp_buttons(&b,k,0,54000)==vp_pins(k,i));
-                assert(!vp_buttons(&b,k,0,92000));
-                b=(VpKeys){0};
-                assert(vp_buttons(&b,k,128|i,22000)==vp_pins(k,i));
-                assert(vp_buttons(&b,k,0,98000)==vp_pins(k,i));
-                assert(vp_buttons(&b,k,0,16000)==vp_pins(k,i));
-                assert(!vp_buttons(&b,k,0,2000));
-                assert(vp_buttons(&b,k,129,2000)==vp_pins(k,1));
-                assert(vp_buttons(&b,k,130,2000)==vp_pins(k,2));
-            } else assert(!vp_buttons(&b,k,0,54000));
+    if (!g) return;
+    for (unsigned i=1;i<=7;i++) {
+        VpKeys b={0};
+        if (k!=CLS_GYA) assert(!vp_buttons(&b,k,i&-i,14000));
+        uint8_t pins=vp_pins(k,vp_action(k,i));
+        assert(vp_buttons(&b,k,i,38000)==pins);
+        if (k==CLS_AP8 || k==CLS_PRINCE) {
+            assert(vp_buttons(&b,k,0,54000)==pins);
+            assert(vp_buttons(&b,k,0,92000)==pins);
+        } else vp_buttons(&b,k,0,82000);
+        assert(!vp_buttons(&b,k,0,2000));
+    }
+    if (vp_touch_enabled(k)) {
+        VpKeys b={0};
+        unsigned key=vp_touch(k,479,240,480);
+        assert(vp_buttons(&b,k,128|key,4000)==vp_pins(k,key));
+        /* Confirm must win over a stretched directional touch. */
+        assert(vp_buttons(&b,k,2,23000)==vp_pins(k,2));
+        assert(vp_buttons(&b,k,128|key,2000)==vp_pins(k,key));
+        if (k==CLS_AP8 || k==CLS_PRINCE) {
+            assert(vp_buttons(&b,k,0,118000)==vp_pins(k,key));
+            assert(vp_buttons(&b,k,0,16000)==vp_pins(k,key));
+            assert(!vp_buttons(&b,k,0,2000));
         }
-    } else assert(map_keys(1)==64 && map_keys(2)==32 && map_keys(4)==16);
+    }
 }
 static void screen(unsigned k)
 {
@@ -299,8 +328,8 @@ static void back_test(void)
     assert(vp_game_keys(&p,4,false,2400000,hold)==4);
     assert(vp_game_keys(&p,4,true,2440000,hold)==4);
     assert(!vp_game_keys(&p,0,true,2480000,hold));
-    assert(!vp_game_keys(&p,5,true,2600000,hold));
-    assert(!vp_game_keys(&p,4,true,2640000,hold));
+    assert(vp_game_keys(&p,5,true,2600000,hold)==5);
+    assert(vp_game_keys(&p,4,true,2640000,hold)==5);
     assert(!vp_game_keys(&p,0,true,2700000,hold));
     assert(!vp_game_keys(&p,4,true,2800000,hold));
     assert(vp_game_keys(&p,0,true,2820000,hold)==4);
@@ -316,7 +345,7 @@ static void feeding(unsigned k)
     boot(k);
     run_ms(330200,0);
     for (int j=0;j<3;j++) {
-        run_ms(32,0x80|(j<2?4:2));
+        run_ms(32,j<2?1:2); /* physical A, A, B */
         run_ms(718,0);
     }
     int lo,hi;
@@ -328,7 +357,7 @@ static void feeding(unsigned k)
     uint8_t *food=s_spl->s.data+(k==CLS_PRINCE?0x52:0x47);
     unsigned initial=*food,frames=0,last=0;
     for (unsigned ms=2;ms<=7800;ms+=2) {
-        run_ms(2,ms<=32?130:0);
+        run_ms(2,ms<=32?2:0);
         if (!cls_vp_frame(image,&lo,&hi)) continue;
         assert(!frames || ms-last>=300);
         frames++;
@@ -338,10 +367,10 @@ static void feeding(unsigned k)
     VpBack back={0};
     for (int ms=0;ms<1000;ms+=2) {
         uint8_t raw=vp_game_keys(&back,ms<32?4:0,true,ms*1000,2000000);
-        run_ms(2,128|vp_action(k,raw));
+        run_ms(2,raw);
     }
     assert(s_spl->s.stopped && *food==initial+1);
-    printf("Meal + C, %u complete poses including return to menu, game still active\n",frames);
+    printf("A A B B meal + C, %u complete poses including return to menu, game still active\n",frames);
 }
 static void check(unsigned k,const char *path)
 {
@@ -451,5 +480,5 @@ int main(int argc,char **argv)
         0xa9,0xac,0x85,0x7a};
     memcpy(cart,probe,sizeof probe); cart[0x7ffd]=0x80;
     for (unsigned k=CLS_GYA;k<=CLS_NIKKO;k++) check(k,argc>1?argv[1+k-CLS_GYA]:NULL);
-    puts("R81 profiles, touch, complete frames, LCD glass, timing and state checks OK");
+    puts("R82 profiles, touch, complete frames, LCD glass, timing and state checks OK");
 }

@@ -7,6 +7,8 @@ paths=[str(Path(x).resolve(strict=True)) for x in sys.argv[1:]]
 assert len(paths) in (0,7)
 main=root/'main'
 flags=['cc','-std=gnu17','-DCLS_HOST','-Wall','-Wextra','-Werror','-O2','-I',str(main)]
+if os.getenv('R82_LCD')=='1':
+    flags+=['-DCONFIG_TAMANEST_BOARD_LCD154=1']
 if os.getenv('R79_SANITIZE'):
     flags+=['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer','-no-pie']
 with tempfile.TemporaryDirectory() as tmp:

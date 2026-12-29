@@ -8574,13 +8574,8 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
         }
     }
     prev = b;
+    /* Physical buttons stay in board order until the toy resolves chords. */
     uint8_t action=b & ~s_cls_wake_hide;
-#if !CONFIG_TAMANEST_BOARD_LCD154
-    if (vp && !(action&0x80)) {
-        uint8_t key=vp_action(s_cls_info->kind,action);
-        action=key ? (uint8_t)(0x80|key) : 0;
-    }
-#endif
     cls_run_us(us,action,cls_tone);
     /* (2026-12-06, owner: P1 tears; until 2026-12-13 the rule was: pass a picture on after 25 ms of game time
      * without drawing, or after 100 ms of drawing - see below) */
@@ -8989,7 +8984,7 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
     if (ci->kind==CLS_PRINCE) cls_prince_chinese(s_prince_chinese);
     if (
 #if !CONFIG_TAMANEST_BOARD_LCD154
-        cls_vpet(ci->kind) ||
+        vp_touch_enabled(ci->kind) ||
 #endif
         cls_pad_count() || ci->motion == CLS_MOT_DTECT || ci->motion == CLS_MOT_DPOW || cls_pm_pad(ci->kind)
         || ci->kind == CLS_DIGI || (ci->kind == CLS_T7 && ci->size == 786432 && !cls_friends_link())) {
@@ -9839,9 +9834,7 @@ static void game_loop_run(void)
     int64_t c_down_since = 0, c_last_up = 0, c_last_down = 0;
     const bool vp_live=s_cls && s_cls_info && cls_vpet(s_cls_info->kind);
     VpTouch vp_hold={0};
-#if !CONFIG_TAMANEST_BOARD_LCD154
     VpBack vp_back={0};
-#endif
     bool c_double = false, c_block = true;          /* C may still be held from the menu */
     if (s_bat_pct != -2) xSemaphoreGive(s_present_req);   /* draw the known level at once */
     int64_t low_since = 0;
@@ -9881,11 +9874,9 @@ static void game_loop_run(void)
         uint8_t keys_game = mix_pet ? nest_input(now) : s_keys;
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
         keys_game &= (uint8_t)~qm_hold;
-#if !CONFIG_TAMANEST_BOARD_LCD154
         if (vp_live && !c_block)
             keys_game=vp_game_keys(&vp_back,keys_game,s_cls_scr_on && !s_cls_dark,
                                    now,MENU_HOLD_MS*1000LL);
-#endif
         if (tc_ps_state) s_btn_mask=ps_buttons(now,c_block ? (keys_game&~4) : keys_game,now<wake_until);
         else s_btn_mask = (uint8_t)((c_block ? (keys_game & ~4) : keys_game) | (now < wake_until ? 1 : 0)
                              | (care_c_from && now >= care_c_from && now < care_c_from + 150000 ? 4 : 0));   /* the C that closed a menu is not for the game */
@@ -9931,13 +9922,17 @@ static void game_loop_run(void)
         }
         if (vp_live) {
             static int64_t vp_next;
-            if (!s_touch_game || !s_cls_scr_on || s_btn_mask || (s_keys&4)) {
+            bool buttons=s_btn_mask || s_keys;
+            if (!s_touch_game || !s_cls_scr_on || !vp_touch_enabled(s_cls_info->kind)) {
                 vp_hold=(VpTouch){0}; s_vp_touch=0;
             } else if (now>=vp_next) {
-                int px,py;
+                int px=0,py=0;
                 vp_next=now+5000;
-                uint8_t raw=touch_panel(&px,&py) ? vp_touch(s_cls_info->kind,px,py,SCR_W) : 0;
-                s_vp_touch=vp_touch_hold(&vp_hold,raw,now);
+                bool down=touch_panel(&px,&py);
+                s_vp_touch=vp_touch_sample(&vp_hold,s_cls_info->kind,down,px,py,SCR_W,buttons,now);
+            } else if (buttons) {
+                if (vp_hold.active) vp_hold.blocked=true;
+                s_vp_touch=0;
             }
             if (s_pet_asleep && (s_btn_mask || s_vp_touch) && s_emu_task_h) xTaskNotifyGive(s_emu_task_h);
         }
@@ -10042,16 +10037,14 @@ static void game_loop_run(void)
         /* C button: held 2 s = quick menu (game keeps running); tap, then hold 2 s = save and back to the
          * ROM menu. The game also sees the C presses, as before with A. */
         if (c_block) { if (!(s_keys & 4)) c_block = false; }
-        else if ((s_cls ? s_keys == 4 : (s_keys & 4)) && !(s_cls && fl_busy())) {   /* (not in the middle of a Friends link: C
+        else if ((s_cls ? s_keys == 4 : (s_keys & 4)) && !vp_back.chord && !(s_cls && fl_busy())) {   /* (not in the middle of a Friends link: C
                                                     * is the game's; classics: C alone, A+C is a chord for the game) */
             if (!c_down_since) {
                 c_double = now - c_last_up < DOUBLE_TAP_MS * 1000LL && c_last_up - c_last_down < DOUBLE_TAP_MS * 1000LL;
                 c_last_down = c_down_since = now;
             } else if (now - c_down_since >= MENU_HOLD_MS * 1000LL) {
                 if (c_double) break;                      /* back to the ROM menu (saves) */
-#if !CONFIG_TAMANEST_BOARD_LCD154
                 vp_back=(VpBack){0};
-#endif
                 vp_hold=(VpTouch){0};
                 if (s_cls) { pad_reset(); cls_pm_touch(0); s_vp_touch=0; pm_from_edge = false; }
                 if (tc_ps_state) { ps_reset_keys(); s_btn_mask=0; }
@@ -10074,7 +10067,7 @@ static void game_loop_run(void)
                 continue;
             }
         } else if (c_down_since) {
-            c_last_up = now; c_down_since = 0;
+            c_last_up = vp_back.chord ? 0 : now; c_down_since = 0;
         }
 
         /* Show a frame once the game has finished drawing it (no screen writes for 15 ms), so new screens
@@ -15502,23 +15495,19 @@ static void quick_menu_body(void)
         }
         else if (id==Q_VP_HELP) {
             unsigned k=s_cls_info->kind;
+            const char *hint;
+            if (k==CLS_NIKKO) hint="A LEFT   B CENTER\nC RIGHT\nPHYSICAL BUTTONS";
+            else if (k==CLS_GYA) hint="A NEXT   B ENTER\nC CLOCK / BACK\nA+B+C HISTORY";
 #if CONFIG_TAMANEST_BOARD_LCD154
-            const char *hint=k==CLS_TWINS ? "A LEFT   B ENTER\nC RIGHT  A+C ESC\nA+B UP   B+C DOWN\nA+B+C CLOCK"
-                : k==CLS_PRINCE || k==CLS_AP8 ? "A LEFT   B ENTER\nC RIGHT  A+C MODE"
-                : k==CLS_AP2 ? "A MODE   B ENTER\nC EXIT   A+C REV"
-                : k==CLS_CAT ? "A   B   C\nA+C FOR D"
-                : k==CLS_NIKKO ? "A LEFT   B CENTER\nC RIGHT"
-                : "A CHANGE   B ENTER\nC CLOCK / BACK\nA+B+C HISTORY";
+            else if (k==CLS_TWINS) hint="A NEXT   B ENTER\nC ESC   A+C LEFT\nA+B UP   B+C DOWN\nA+B+C CLOCK";
+            else if (k==CLS_CAT) hint="A NEXT   B ENTER\nC BACK   A+C D";
+            else if (k==CLS_AP2) hint="A MODE   B ENTER\nC EXIT   A+C REV";
+            else hint="A NEXT   B ENTER\nC MODE / BACK\nA+C PREVIOUS";
 #else
-            char hint[174];
-            const char *pad=k==CLS_TWINS ? "TOUCH 4 DIRECTIONS\nA+B CLOCK"
-                : k==CLS_GYA ? "RIGHT/DOWN NEXT\nLEFT/UP CLOCK\nA+B HISTORY"
-                : k==CLS_CAT ? "RIGHT/DOWN NEXT\nLEFT/UP BUTTON D"
-                : k==CLS_AP2 ? "RIGHT/DOWN MODE\nLEFT/UP REV"
-                : k==CLS_NIKKO ? "RIGHT/DOWN LEFT KEY\nLEFT/UP CENTER"
-                : "LEFT/UP PREVIOUS\nRIGHT/DOWN NEXT";
-            snprintf(hint,sizeof hint,"A OK   B/C %s\nHOLD C FOR MENU\nTAP+HOLD C TO QUIT\n%s",
-                (k==CLS_AP8 || k==CLS_PRINCE) ? "MODE" : k==CLS_NIKKO ? "CENTER" : "BACK",pad);
+            else if (k==CLS_TWINS) hint="A NEXT   B ENTER\nC ESC   A+B CLOCK\nTOUCH 4 DIRECTIONS";
+            else if (k==CLS_CAT) hint="A NEXT   B ENTER\nC BACK   A+C D\nLEFT/UP D\nRIGHT/DOWN NEXT";
+            else if (k==CLS_AP2) hint="A MODE   B ENTER\nC EXIT   A+C REV\nLEFT/UP REV\nRIGHT/DOWN NEXT";
+            else hint="A NEXT   B ENTER\nC MODE / BACK\nLEFT/UP PREVIOUS\nRIGHT/DOWN NEXT";
 #endif
             tool_msg(IC_ABOUT " CONTROLS",hint,NULL);
         }
@@ -17203,7 +17192,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R81 / %.12s", now);
+        snprintf(vv, sizeof vv, "R82 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -17214,7 +17203,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R81 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R82 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -17977,9 +17966,9 @@ static void about_screen(void)
     /* four pages (owner 2026-11-23, page 4 2026-12-06): 1 free + link, 2 QR code of the link, 3 credits, 4 thanks to
      * Rurounik (the owner's promise; main work only). A or C go to the next page; C on the last page leaves, so nothing
      * is skipped; B goes back a page. */
-    static const char title[] = IC_ABOUT " RUROUNIK R81";
+    static const char title[] = IC_ABOUT " RUROUNIK R82";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.18.0",
-                                      "FREE SOFTWARE  -  GPL-3.0", "R81 SOURCE CODE",
+                                      "FREE SOFTWARE  -  GPL-3.0", "R82 SOURCE CODE",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/",
                                       "Classics", "NEVER PAY FOR TAMANEST" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
@@ -18010,7 +17999,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR ORIGINAL SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R81 LINK ON PAGE 1", 2);
+            vlcd_text_small_center(y0 + w + 18, "R82 LINK ON PAGE 1", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -18380,7 +18369,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R81", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R82", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

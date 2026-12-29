@@ -1,3 +1,10 @@
+# Rurounik R82 · Classics
+
+The [R82 controls](docs/R82_CLASSICS.md) keep the native physical order
+for Super Gyaoppi and Nikko. The other five pets use A for next, B for
+confirm and C for back, with additional AMOLED touch directions and LCD
+shortcuts. R81 saves, ROMs and skins are compatible.
+
 # Rurounik R81 · Classics
 
 The [R81 guide](docs/R81_CLASSICS.md) covers the in-game C command on
