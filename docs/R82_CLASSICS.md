@@ -27,6 +27,8 @@ Os cinco modelos com mais de três botões usam A para selecionar ou avançar, B
 
 No AMOLED, toque perto da borda desejada. O centro é neutro e as zonas são invisíveis. Os botões físicos têm prioridade. Se confirmar enquanto ainda toca uma direção, levante o dedo antes do próximo toque.
 
+No Big Cat e nos três Apollo, deixar o dedo parado dá um único passo. No Elfin Twins, manter o toque permite movimento contínuo. No Apollo 8 e no Prince & Princess, se apertar B enquanto a ROM ainda troca a seleção, o jogo recebe a confirmação assim que volta a aceitar comandos. Outro comando cancela essa espera, limitada a 550 ms.
+
 ## Atalhos
 
 - Em ambas as placas, A+C aciona D no Big Cat, Rev no Apollo 2 ou esquerda no Apollo 8, Prince & Princess e Elfin Twins.

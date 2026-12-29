@@ -56,6 +56,11 @@ static inline uint8_t vp_buttons(VpKeys *b,unsigned kind,unsigned mask,uint32_t 
     if (b->sent) {
         bool same=mask==b->sent ||
             (mask && !(b->sent&0x80) && !(mask&~b->sent));
+        /* On menu-only touch layouts, a stationary finger is one step.
+         * Release its electrical line after the minimum scan pulse so
+         * Enter can be read even with the finger resting on the glass.
+         * Twins also needs sustained directions while moving. */
+        if (same && (mask&0x80) && kind!=CLS_TWINS && !b->pulse_us) return 0;
         if (same || (!mask && b->pulse_us)) {
             b->pulse_us=b->pulse_us>us ? b->pulse_us-us : 0;
             return vp_pins(kind,b->resolved);
@@ -75,6 +80,33 @@ static inline uint8_t vp_buttons(VpKeys *b,unsigned kind,unsigned mask,uint32_t 
     }
     b->pulse_us=hold>us ? hold-us : 0;
     return vp_pins(kind,b->resolved);
+}
+/* Apollo 8 and Prince recheck the direction and finish drawing before
+ * accepting Enter. Keep one quick B until the CPU next waits for input.
+ * Do not queue other commands or carry a tap into a long animation. */
+typedef struct { VpKeys keys; uint32_t follow_us; bool confirm; } VpScan;
+static inline uint8_t vp_scan(VpScan *s,unsigned kind,unsigned mask,uint32_t us,bool idle)
+{
+    VpKeys *b=&s->keys;
+    if (kind!=CLS_AP8 && kind!=CLS_PRINCE) return vp_buttons(b,kind,mask,us);
+    if (s->follow_us) {
+        if (mask && mask!=2 && (s->confirm || mask!=b->sent)) {
+            s->follow_us=0;
+        } else if (idle && !b->pulse_us) {
+            if (s->confirm) mask=2;
+            s->follow_us=0;
+        } else if (s->follow_us<=us) {
+            s->follow_us=0;
+        } else {
+            if (mask==2) { s->confirm=true; mask=0; }
+            s->follow_us-=us;
+        }
+        if (!s->follow_us) s->confirm=false;
+    }
+    uint8_t previous=b->sent;
+    uint8_t pins=vp_buttons(b,kind,mask,us);
+    if (idle && b->sent!=previous && (b->resolved==1 || b->resolved==4)) s->follow_us=550000;
+    return pins;
 }
 /* Closest edge, no painted overlay. A dead zone keeps taps on the pet
  * from navigating. A diagonal that falls exactly on the divider is vertical. */

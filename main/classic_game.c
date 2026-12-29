@@ -266,7 +266,7 @@ const ClsInfo *cls_identify(uint32_t crc, uint32_t size)
 static const ClsInfo *s_ci;
 static SplCore *s_spl;
 static SplState *s_splsnap;
-static VpKeys s_vkeys;
+static VpScan s_vkeys;
 static bool s_chinese, s_vp_resume_tone;
 static uint8_t s_vplcd[160], s_vpon;
 static uint32_t s_vprows[20];
@@ -648,7 +648,7 @@ static void cls_rebase(void)
     s_dm_req = 0;
     s_base = s_spl || s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
     s_pk_step_end = s_pk_step_next = 0; s_pk_keys = 0xFFFF; s_pm_touch = 0; s_pk_user = s_pk_lat = 0;
-    s_vkeys=(VpKeys){0};
+    s_vkeys=(VpScan){0};
     memset(&s_vpstage,0,sizeof s_vpstage);
     s_vp_resume_tone=s_ci && cls_vpet(s_ci->kind);
     s_hz = s_spl ? spl_hz(s_spl) : s_pk2 ? pk2_tone(&s_pk2->s) : s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
@@ -1108,7 +1108,7 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
         if (tone && s_hz) tone(0,s_hz);
     }
     if (s_spl) {
-        uint8_t pa=vp_buttons(&s_vkeys,s_ci->kind,keys,us);
+        uint8_t pa=vp_scan(&s_vkeys,s_ci->kind,keys,us,s_spl->s.stopped!=0);
         spl_run(s_spl,us,pa,s_us*1000,tone);
         s_us+=us;
         s_hz=spl_hz(s_spl);

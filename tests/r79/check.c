@@ -129,6 +129,13 @@ static void matrix(unsigned k)
     if (vp_touch_enabled(k)) {
         VpKeys b={0};
         unsigned key=vp_touch(k,479,240,480);
+        VpKeys resting={0};
+        for (unsigned t=0;t<750;t+=2) {
+            unsigned pins=vp_buttons(&resting,k,128|key,2000);
+            if (!t || k==CLS_TWINS) assert(pins==vp_pins(k,key));
+            else if (t>=136) assert(!pins);
+        }
+        assert(vp_buttons(&resting,k,2,24000)==vp_pins(k,2));
         assert(vp_buttons(&b,k,128|key,4000)==vp_pins(k,key));
         /* Confirm must win over a stretched directional touch. */
         assert(vp_buttons(&b,k,2,23000)==vp_pins(k,2));
@@ -137,6 +144,22 @@ static void matrix(unsigned k)
             assert(vp_buttons(&b,k,0,118000)==vp_pins(k,key));
             assert(vp_buttons(&b,k,0,16000)==vp_pins(k,key));
             assert(!vp_buttons(&b,k,0,2000));
+            /* Physical A or right touch, followed by a quick confirm. */
+            for (unsigned i=0;i<2;i++) {
+                VpScan s={0};
+                unsigned next=i ? 128|key : 1;
+                assert(vp_scan(&s,k,next,24000,true)==vp_pins(k,key));
+                assert(vp_scan(&s,k,2,32000,false)==vp_pins(k,key));
+                assert(vp_scan(&s,k,0,80000,false)==vp_pins(k,key));
+                assert(!vp_scan(&s,k,0,36000,false));
+                VpScan cancel=s,timeout=s;
+                assert(vp_scan(&cancel,k,4,24000,false)==vp_pins(k,5));
+                assert(!cancel.confirm && !cancel.follow_us);
+                assert(!vp_scan(&timeout,k,0,551000,false));
+                assert(!vp_scan(&timeout,k,0,24000,true));
+                assert(vp_scan(&s,k,0,24000,true)==vp_pins(k,2));
+                assert(!s.confirm && !s.follow_us);
+            }
         }
     }
 }
