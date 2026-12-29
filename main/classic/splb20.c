@@ -151,7 +151,57 @@ static void add(SplState *s, uint8_t m, bool sub)
     s->a=t;
     s->p=p | (s->a ? 0 : Z) | (sub ? t>=0 : t>255);
 }
-static inline unsigned instruction(SplCore *c)
+/* The branch has already been taken. Fold only whole additional iterations
+ * of register countdowns or stable RAM polls. Hardware registers and LCD
+ * memory may have side effects and are never treated as polling constants.
+ * No interrupt, input boundary or terminating iteration is crossed. */
+static unsigned loop_cycles(SplCore *c,int delta,unsigned op,unsigned branch,uint32_t left)
+{
+    SplState *s=&c->s;
+    uint16_t pc=s->pc;
+    if (pc<0x8000 || pc>0xfffa || left<8*Q) return branch;
+    unsigned per,limit=~0u;
+    int step=0;
+    const uint8_t *p=c->rom+(pc-0x8000);
+    if (op==0xd0 && delta==-3 && (p[0]==0xca || p[0]==0xe8)) {
+        if (!s->x) return branch;
+        step=p[0]==0xca?-1:1;
+        limit=step<0?s->x-1:255-s->x;
+        per=2+branch;
+    } else if (op==0xd0 && delta==-5 && p[0]==0x85 && p[1]==0x7f && p[2]==0xca) {
+        /* $7f is unimplemented (the same ignored write as in wr). */
+        if (!s->x) return branch;
+        step=-1;
+        limit=s->x-1;
+        per=5+branch;
+    } else if (op==0xd0 && delta==-6 && p[0]==0xa9 && p[2]==0x25 && p[3]>=128) {
+        unsigned a=p[1]&s->ram[p[3]-128];
+        if (!a || a!=s->a || (s->p&N)!=(a&N)) return branch;
+        per=5+branch;
+    } else if (op==0xd0 && delta==-4 && p[0]==0xa5 && p[1]>=128) {
+        unsigned a=s->ram[p[1]-128];
+        if (!a || a!=s->a || (s->p&N)!=(a&N)) return branch;
+        per=3+branch;
+    } else if (op==0xf0 && delta==-6 && p[0]==0xa5 && p[1]>=128 && p[2]==0xc5 && p[3]>=128) {
+        if (s->a!=s->ram[p[1]-128] || s->a!=s->ram[p[3]-128] || (s->p&(N|C))!=C)
+            return branch;
+        per=6+branch;
+    } else return branch;
+    if (s->half<left) left=s->half;
+    if (s->fast<left) left=s->fast;
+    if ((s->io[SYS]&TIMER) && (s->io[INTEN]&UNDER)) {
+        uint64_t to=s->counter+((uint64_t)s->tc<<(11+s->io[DIVIDER]));
+        if (to<left) left=(uint32_t)to;
+    }
+    unsigned cycles=left/Q;
+    if (cycles<=branch) return branch;
+    unsigned count=(cycles-branch)/per;
+    if (count>limit) count=limit;
+    if (count && step) s->x=nz(s,s->x+(int)count*step);
+    return branch+count*per;
+}
+
+static inline unsigned instruction(SplCore *c, uint32_t left)
 {
     SplState *s=&c->s;
     uint8_t op=code(c,s->pc++), v, b;
@@ -171,7 +221,10 @@ static inline unsigned instruction(SplCore *c)
         int delta=(int8_t)FETCH();
         if (!!(s->p&flag[op>>6]) != !!(op&32)) return 2;
         addr=s->pc; s->pc+=delta;
-        return 3+((s->pc^addr)>255);
+        unsigned branch=3+((s->pc^addr)>255);
+        if (delta<=-3 && delta>=-6 && (op==0xd0 || op==0xf0))
+            return loop_cycles(c,delta,op,branch,left);
+        return branch;
     }
     case 0x18: s->p&=~C; return 2;
     case 0x38: s->p|=C; return 2;
@@ -282,7 +335,7 @@ void spl_run(SplCore *c, uint32_t us, uint8_t down, uint64_t start_ns,
             uint32_t dt;
             if (!s->stopped) {
                 uint8_t old=s->sound, pre=s->io[PRE], div=s->io[DIVIDER];
-                dt=instruction(c)*Q;
+                dt=instruction(c,target-at)*Q;
                 if (tone && (old!=s->sound || (old && (pre!=s->io[PRE] || div!=s->io[DIVIDER]))))
                     tone(start_ns+(uint64_t)at*1000000000/scale,spl_hz(c));
             } else {

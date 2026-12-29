@@ -8560,7 +8560,8 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
 {
     /* SCREEN OFF: a press while blanked only wakes the screen; any press counts as activity */
     static uint8_t prev;
-    const uint8_t touch=s_vp_touch;
+    const bool vp=cls_vpet(s_cls_info->kind);
+    const uint8_t touch=s_btn_mask ? 0 : s_vp_touch;
     const uint8_t b=touch ? (uint8_t)(0x80u|touch) : s_btn_mask;
     s_cls_wake_hide &= b;                         /* (forgotten once released) */
     if (b & ~prev) {
@@ -8573,7 +8574,14 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
         }
     }
     prev = b;
-    cls_run_us(us, (uint8_t)(b & ~s_cls_wake_hide), cls_tone);
+    uint8_t action=b & ~s_cls_wake_hide;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    if (vp && !(action&0x80)) {
+        uint8_t key=vp_action(s_cls_info->kind,action);
+        action=key ? (uint8_t)(0x80|key) : 0;
+    }
+#endif
+    cls_run_us(us,action,cls_tone);
     /* (2026-12-06, owner: P1 tears; until 2026-12-13 the rule was: pass a picture on after 25 ms of game time
      * without drawing, or after 100 ms of drawing - see below) */
     /* (2026-12-13) Whole pictures as before: the 25 ms pause means P1 has drawn both halves (it draws a picture in
@@ -8583,26 +8591,26 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
      * finished after 3 ms without drawing (at most 18 ms), shown at most every 25 ms (40 per second), the newest. */
     const uint64_t gt = cls_time_ns();
     /* (2026-12-16) not while SCREEN OFF has blanked it: building the picture was ~20% of the work (Uratama, Mac) */
-    const bool vp=cls_vpet(s_cls_info->kind);
     const bool vp_wake=vp && !s_cls_scr_on && !s_cls_dark && cls_screen_on();
     if (vp_wake) cls_force_picture();
-    const bool ch = !s_cls_dark && cls_picture(&s_gram[0][0]);
+    int lo=0,hi=GRAM_H;
+    const bool ch = !s_cls_dark && (vp ? cls_vp_frame(&s_gram[0][0],&lo,&hi) : cls_picture(&s_gram[0][0]));
     bool r02_publish=false;
-    if (ch) { if (!s_cpic_pend) s_cpic_since = gt; s_cpic_pend = true; s_cpic_last = gt; }
-    /* (2026-12-23) "fluid" after 100 ms of drawing (was 40): P1 draws a pet frame in ~50 ms and its food menu in ~85 ms
-     * (4 bursts 10-15 ms apart), so 40 ms showed both half-drawn (Mac scrolltm: P1 1008 of 1011 pictures mid-drawing at
-     * 40 ms, 3 of 658 at 100 ms); real scrolls keep going far longer than 100 ms. */
-    if (s_cpic_pend && !s_cpic_fluid && gt - s_cpic_since >= 100000000ULL && gt - s_cpic_last < 25000000ULL) s_cpic_fluid = true;
-    if (s_cpic_fluid && !s_cpic_pend && gt - s_cpic_last >= 120000000ULL) s_cpic_fluid = false;
-    if (s_cpic_pend && (vp_wake || cls_is_pmini() || s_cls_info->kind == CLS_PIKA2    /* complete frames */
-                        || (vp && (gt-s_cpic_last>=4000000ULL || gt-s_cpic_since>=20000000ULL)
-                            && gt-s_cpic_shown>=16000000ULL)
+    if (!vp) {
+        if (ch) { if (!s_cpic_pend) s_cpic_since = gt; s_cpic_pend = true; s_cpic_last = gt; }
+        /* (2026-12-23) "fluid" after 100 ms of drawing (was 40): P1 draws a pet frame in ~50 ms and its food menu in ~85 ms
+         * (4 bursts 10-15 ms apart), so 40 ms showed both half-drawn (Mac scrolltm: P1 1008 of 1011 pictures mid-drawing at
+         * 40 ms, 3 of 658 at 100 ms); real scrolls keep going far longer than 100 ms. */
+        if (s_cpic_pend && !s_cpic_fluid && gt - s_cpic_since >= 100000000ULL && gt - s_cpic_last < 25000000ULL) s_cpic_fluid = true;
+        if (s_cpic_fluid && !s_cpic_pend && gt - s_cpic_last >= 120000000ULL) s_cpic_fluid = false;
+    }
+    if ((vp && ch) || (!vp && s_cpic_pend && (cls_is_pmini() || s_cls_info->kind == CLS_PIKA2    /* complete frames */
                         || gt - s_cpic_last >= 25000000ULL
                         || (s_cpic_fluid && (gt - s_cpic_last >= 3000000ULL || gt - s_cpic_since >= 18000000ULL)
-                            && gt - s_cpic_shown >= 25000000ULL))) {
+                            && gt - s_cpic_shown >= 25000000ULL)))) {
         s_cpic_pend = false; s_cpic_shown = gt;
         xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
-        memcpy(s_ready, s_gram, GRAM_W * GRAM_H * sizeof(uint16_t));
+        memcpy(s_ready+lo,s_gram+lo,(size_t)(hi-lo)*sizeof *s_ready);
         s_ready_new = true; s_ready_t = esp_timer_get_time(); r02_publish=true;
         xSemaphoreGive(s_ready_mtx);
 #if TL_DEVLOG
@@ -9829,6 +9837,9 @@ static void game_loop_run(void)
     uint32_t sleeps_mark = 0, idle_mark = 0;
     int64_t dirty_since = 0;
     int64_t c_down_since = 0, c_last_up = 0, c_last_down = 0;
+    const bool vp_live=s_cls && s_cls_info && cls_vpet(s_cls_info->kind);
+    VpTouch vp_hold={0};
+    bool vp_exit_pending=false;
     bool c_double = false, c_block = true;          /* C may still be held from the menu */
     if (s_bat_pct != -2) xSemaphoreGive(s_present_req);   /* draw the known level at once */
     int64_t low_since = 0;
@@ -9868,6 +9879,11 @@ static void game_loop_run(void)
         uint8_t keys_game = mix_pet ? nest_input(now) : s_keys;
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
         keys_game &= (uint8_t)~qm_hold;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        /* Capture whether C was a wake press before the emulator sees it. */
+        if (vp_live && !c_block && keys_game==4 && !c_down_since)
+            vp_exit_pending=s_cls_scr_on && !s_cls_dark;
+#endif
         if (tc_ps_state) s_btn_mask=ps_buttons(now,c_block ? (keys_game&~4) : keys_game,now<wake_until);
         else s_btn_mask = (uint8_t)((c_block ? (keys_game & ~4) : keys_game) | (now < wake_until ? 1 : 0)
                              | (care_c_from && now >= care_c_from && now < care_c_from + 150000 ? 4 : 0));   /* the C that closed a menu is not for the game */
@@ -9911,13 +9927,15 @@ static void game_loop_run(void)
                 cls_dp_touch(down && !cls_dp_reader() && !sw.blocked && !sw.crossed ? dp_touch_mask(x, y) : 0);
             }
         }
-        if (s_cls && s_cls_info && cls_vpet(s_cls_info->kind)) {
+        if (vp_live) {
             static int64_t vp_next;
-            if (s_touch_game && now>=vp_next) {
-                vp_next=now+8000;
+            if (!s_touch_game || !s_cls_scr_on || s_btn_mask) {
+                vp_hold=(VpTouch){0}; s_vp_touch=0;
+            } else if (now>=vp_next) {
                 int px,py;
-                s_vp_touch=s_cls_scr_on && !s_btn_mask && touch_panel(&px,&py)
-                          ? vp_touch(s_cls_info->kind,px,py,SCR_W) : 0;
+                vp_next=now+5000;
+                uint8_t raw=touch_panel(&px,&py) ? vp_touch(s_cls_info->kind,px,py,SCR_W) : 0;
+                s_vp_touch=vp_touch_hold(&vp_hold,raw,now);
             }
             if (s_pet_asleep && (s_btn_mask || s_vp_touch) && s_emu_task_h) xTaskNotifyGive(s_emu_task_h);
         }
@@ -10029,6 +10047,8 @@ static void game_loop_run(void)
                 c_last_down = c_down_since = now;
             } else if (now - c_down_since >= MENU_HOLD_MS * 1000LL) {
                 if (c_double) break;                      /* back to the ROM menu (saves) */
+                vp_exit_pending=false;
+                vp_hold=(VpTouch){0};
                 if (s_cls) { pad_reset(); cls_pm_touch(0); s_vp_touch=0; pm_from_edge = false; }
                 if (tc_ps_state) { ps_reset_keys(); s_btn_mask=0; }
                 const bool scr_was_on = game_scr_on();
@@ -10049,7 +10069,12 @@ static void game_loop_run(void)
                 last_frame = 0;
                 continue;
             }
-        } else if (c_down_since) { c_last_up = now; c_down_since = 0; }
+        } else if (c_down_since) {
+            if (vp_exit_pending && !s_keys && now-c_down_since<MENU_HOLD_MS*1000LL)
+                break; /* same save-and-exit path as the existing double hold */
+            vp_exit_pending=false;
+            c_last_up = now; c_down_since = 0;
+        }
 
         /* Show a frame once the game has finished drawing it (no screen writes for 15 ms), so new screens
          * appear in one go instead of top to bottom; during long animations still at least every 120 ms. */
@@ -10350,6 +10375,7 @@ static void game_loop_run(void)
                 }
                 if (ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(wait_ms))) last_key_t=esp_timer_get_time();
             }   /* the key interrupt wakes us */
+            else if (vp_live) vTaskDelay(pdMS_TO_TICKS(4) ? pdMS_TO_TICKS(4) : 1);
             else if (s_mix_audio || s_t18) vTaskDelay(1);
             else vTaskDelay(pdMS_TO_TICKS(10));
         }
@@ -15476,17 +15502,23 @@ static void quick_menu_body(void)
         else if (id==Q_VP_HELP) {
             unsigned k=s_cls_info->kind;
 #if CONFIG_TAMANEST_BOARD_LCD154
-#define VP_TIP(x) ""
-#else
-#define VP_TIP(x) x
-#endif
-            const char *hint=k==CLS_TWINS ? "A LEFT   B ENTER\nC RIGHT  A+C ESC\nA+B UP   B+C DOWN\nA+B+C CLOCK" VP_TIP("\nTOUCH TOP ROW\nESC   UP   CLOCK\nBOTTOM ROW DOWN")
-                : k==CLS_PRINCE || k==CLS_AP8 ? "A LEFT   B ENTER\nC RIGHT  A+C MODE" VP_TIP("\nTOUCH TOP FOR MODE")
-                : k==CLS_AP2 ? "A MODE   B ENTER\nC EXIT   A+C REV" VP_TIP("\nTOUCH TOP FOR REV")
-                : k==CLS_CAT ? "A   B   C\nA+C FOR D" VP_TIP("\nTOUCH TOP FOR D")
-                : k==CLS_NIKKO ? "A LEFT   B CENTER\nC RIGHT" VP_TIP("\nOR TAP THE SCREEN")
+            const char *hint=k==CLS_TWINS ? "A LEFT   B ENTER\nC RIGHT  A+C ESC\nA+B UP   B+C DOWN\nA+B+C CLOCK"
+                : k==CLS_PRINCE || k==CLS_AP8 ? "A LEFT   B ENTER\nC RIGHT  A+C MODE"
+                : k==CLS_AP2 ? "A MODE   B ENTER\nC EXIT   A+C REV"
+                : k==CLS_CAT ? "A   B   C\nA+C FOR D"
+                : k==CLS_NIKKO ? "A LEFT   B CENTER\nC RIGHT"
                 : "A CHANGE   B ENTER\nC CLOCK / BACK\nA+B+C HISTORY";
-#undef VP_TIP
+#else
+            char hint[174];
+            const char *pad=k==CLS_TWINS ? "TOUCH 4 DIRECTIONS\nA+B CLOCK"
+                : k==CLS_GYA ? "RIGHT/DOWN NEXT\nLEFT/UP CLOCK\nA+B HISTORY"
+                : k==CLS_CAT ? "RIGHT/DOWN NEXT\nLEFT/UP BUTTON D"
+                : k==CLS_AP2 ? "RIGHT/DOWN MODE\nLEFT/UP REV"
+                : k==CLS_NIKKO ? "RIGHT/DOWN LEFT KEY\nLEFT/UP CENTER"
+                : "LEFT/UP PREVIOUS\nRIGHT/DOWN NEXT";
+            snprintf(hint,sizeof hint,"A OK   B %s\nC SAVE AND EXIT\nHOLD C FOR MENU\n%s",
+                (k==CLS_AP8 || k==CLS_PRINCE) ? "MODE" : "BACK",pad);
+#endif
             tool_msg(IC_ABOUT " CONTROLS",hint,NULL);
         }
         else if (id == Q_PS_HELP) {
@@ -17170,7 +17202,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R79 / %.12s", now);
+        snprintf(vv, sizeof vv, "R80 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -17181,7 +17213,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R79 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R80 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -17944,9 +17976,9 @@ static void about_screen(void)
     /* four pages (owner 2026-11-23, page 4 2026-12-06): 1 free + link, 2 QR code of the link, 3 credits, 4 thanks to
      * Rurounik (the owner's promise; main work only). A or C go to the next page; C on the last page leaves, so nothing
      * is skipped; B goes back a page. */
-    static const char title[] = IC_ABOUT " RUROUNIK R79";
+    static const char title[] = IC_ABOUT " RUROUNIK R80";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.18.0",
-                                      "FREE SOFTWARE  -  GPL-3.0", "R79 SOURCE CODE",
+                                      "FREE SOFTWARE  -  GPL-3.0", "R80 SOURCE CODE",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/",
                                       "Classics", "NEVER PAY FOR TAMANEST" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
@@ -17977,7 +18009,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR ORIGINAL SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R79 LINK ON PAGE 1", 2);
+            vlcd_text_small_center(y0 + w + 18, "R80 LINK ON PAGE 1", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -18347,7 +18379,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R79", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R80", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

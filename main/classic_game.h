@@ -176,6 +176,8 @@ int cls_bump(int *event);                               /* 0 / 1 game waits for 
 /* the LCD as a 128x128 RGB565 picture (dot matrix + icons); true when it changed since the last call */
 bool cls_picture(uint16_t *pic128);
 void cls_force_picture(void);
+/* Live LCD frame scheduler. Does not affect snapshots or manual screenshots. */
+bool cls_vp_frame(uint16_t *pic, int *lo, int *hi);
 /* The old OFF / ON preferences are 0 / 1. Only the game matrix changes. */
 enum { CLS_PK_OFF, CLS_PK_LCD, CLS_PK_VIVID, CLS_PK_MODES };
 int cls_pocket_mode(void);

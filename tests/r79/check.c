@@ -65,13 +65,32 @@ static void matrix(unsigned k)
             assert(!occupied[(y+a)*128+x+b]++);
             ink+=cls_icon_px(i,b,a);
         }
-        assert(ink>0 && ink<w*h);
+        bool arrow=k==CLS_TWINS && (i==0 || i==4 || i==5 || i==9);
+        assert(arrow ? ink==0 : ink>0 && ink<w*h);
     }
     assert(vp_touch(k,-1,-1,240)==0);
     for (int side=240;side<=480;side+=240) {
-        for (int i=0;i<3;i++) assert(vp_touch(k,side*(2*i+1)/6,side/2,side)==1<<i);
-        if (k==CLS_TWINS) assert(vp_touch(k,0,0,side)==5 && vp_touch(k,side-1,0,side)==7 &&
-                                  vp_touch(k,side/2,0,side)==3 && vp_touch(k,0,side-1,side)==6);
+        unsigned mid=side/2;
+        assert(!vp_touch(k,mid,mid,side));
+        assert(!vp_touch(k,side,0,side));
+        static const uint8_t actions[][6]={
+            {4,1,4,1,2,4}, {5,1,5,1,2,4}, {5,1,5,1,2,4},
+            {1,4,1,4,2,5}, {1,4,1,4,2,5}, {1,4,3,6,2,5}, {2,1,2,1,4,2}
+        };
+        const uint8_t *p=actions[k-CLS_GYA];
+        assert(vp_touch(k,0,mid,side)==p[0] && vp_touch(k,side-1,mid,side)==p[1]);
+        assert(vp_touch(k,mid,0,side)==p[2] && vp_touch(k,mid,side-1,side)==p[3]);
+        assert(vp_action(k,1)==p[4] && vp_action(k,2)==p[5] && !vp_action(k,4));
+        if (k==CLS_TWINS) {
+            assert(vp_pins(k,p[0])==2 && vp_pins(k,p[1])==4);
+            assert(vp_pins(k,p[2])==6 && vp_pins(k,p[3])==12);
+            assert(vp_pins(k,p[4])==16 && vp_pins(k,p[5])==1 && vp_pins(k,vp_action(k,3))==8);
+        }
+        VpTouch hold={0};
+        assert(vp_touch_hold(&hold,p[0],2000)==p[0]);
+        assert(vp_touch_hold(&hold,0,12000)==p[0]);
+        assert(vp_touch_hold(&hold,p[1],16000)==p[1]);
+        assert(!vp_touch_hold(&hold,0,48000));
     }
     if (g) {
         for (int i=1;i<=7;i++) {
@@ -100,6 +119,57 @@ static void screen(unsigned k)
     cls_skin_icons_off(false); cls_set_palette(NULL);
     assert(cls_picture(image));
 }
+static void frame_test(void)
+{
+    static uint16_t panel[128*128],ref[128*128];
+    uint8_t saved[160];
+    uint8_t *v=s_spl?s_spl->s.lcd:s_c->s.vram;
+    uint8_t *ctl=s_spl?s_spl->s.io+10:s_c->s.io+0x71;
+    int len=s_spl?64:160;
+    uint8_t mode=*ctl;
+    uint64_t t=s_us;
+    int lo,hi;
+    memcpy(saved,v,len);
+    *ctl=s_spl?4:0;
+    for (unsigned keyed=0;keyed<2;keyed++) {
+        cls_set_keyed(keyed);
+        s_us=UINT32_MAX-15000u; /* cross the low-word wrap */
+        memset(v,3,len);
+        cls_force_picture();
+        assert(cls_vp_frame(image,&lo,&hi) && lo==0 && hi==128);
+        memcpy(panel,image,sizeof image);
+        /* A short erase followed by the same figure must never reach the panel. */
+        memset(v,0,len);
+        for (int j=0;j<20;j++) {
+            s_us+=2000;
+            assert(!cls_vp_frame(image,&lo,&hi));
+        }
+        memset(v,3,len);s_us+=2000;
+        assert(!cls_vp_frame(image,&lo,&hi));
+        uint32_t seed=535;
+        for (unsigned i=0;i<256;i++) {
+            seed=seed*1664525u+1013904223u;
+            unsigned a=(seed>>8)%len;
+            v[a]^=1u<<(i%(s_spl?8:4));
+            s_us+=2000;
+            bool ready=cls_vp_frame(image,&lo,&hi);
+            if (!ready) {s_us+=140000;ready=cls_vp_frame(image,&lo,&hi);}
+            if (ready) {
+                assert(lo>=0 && hi>lo && hi<=128);
+                memcpy(panel+lo*128,image+lo*128,(hi-lo)*128*sizeof *image);
+            }
+            cls_force_picture();
+            assert(cls_picture(ref));
+            assert(!memcmp(panel,ref,sizeof ref));
+        }
+    }
+    *ctl=mode;memcpy(v,saved,len);s_us=t;
+    memset(&s_vpstage,0,sizeof s_vpstage);
+    cls_set_keyed(false);
+    cls_force_picture();
+}
+
+
 static void save_test(unsigned k)
 {
     const char *p="slot.sav";
@@ -202,6 +272,7 @@ static void check(unsigned k,const char *path)
     assert(!cls_dm_status() && !cls_friends_link() && !cls_has_bump());
     assert(!cls_ez(CLS_EZC_GROW,NULL));
     matrix(k);
+    frame_test();
     if (path) {
         boot(k);
         run_ms(75000,0);
@@ -237,8 +308,52 @@ static void check(unsigned k,const char *path)
     }
     cls_close();
 }
+/* One microsecond never fits a complete loop at these clocks. Use that
+ * single-instruction path as the oracle for folding at arbitrary deadlines. */
+static void cpu_test(void)
+{
+    static const uint8_t program[][8]={
+        {0xa9,8,0x25,0xd1,0xd0,0xfa,0xea,0xea},
+        {0xa5,0x90,0xd0,0xfc,0xea,0xea,0xea,0xea},
+        {0xa5,0x82,0xc5,0xb4,0xf0,0xfa,0xea,0xea},
+        {0xca,0xd0,0xfd,0x4c,0,0x80,0xea,0xea},
+        {0xe8,0xd0,0xfd,0x4c,0,0x80,0xea,0xea},
+        {0x85,0x7f,0xca,0xd0,0xfb,0x4c,0,0x80}
+    };
+    for (unsigned k=0;k<6;k++) {
+        memset(cart,0xea,sizeof cart);
+        memcpy(cart,program[k],8);
+        cart[0x7ffc]=0; cart[0x7ffd]=0x80;
+        cart[0x7ffa]=0; cart[0x7ffb]=0x81;
+        cart[0x100]=0x40; /* RTI */
+        for (unsigned h=0;h<4;h++) {
+            unsigned clock=(unsigned[]){360000,500000,560000,1100000}[h];
+            SplCore a,b;
+            spl_reset(&a,cart,clock,255);
+            a.s.sp=255;
+            a.s.ram[0x51]=8;a.s.ram[0x10]=1;a.s.x=250;
+            a.s.io[9]=0x93;
+            a.s.io[10]=0x34;
+            a.s.io[11]=17;
+            a.s.io[12]=5;
+            a.s.half=clock*17;
+            a.s.fast=clock*3;
+            b=a;
+            for (int j=1;j<=80;j++) {
+                unsigned n=1+(j*509u)%3793;
+                spl_run(&a,n,0,0,NULL);
+                for (unsigned i=0;i<n;i++) spl_run(&b,1,0,0,NULL);
+                assert(!a.s.illegal && !memcmp(&a.s,&b.s,sizeof a.s));
+            }
+        }
+    }
+}
+
+
 int main(int argc,char **argv)
 {
+    cpu_test();
+    memset(cart,0,sizeof cart);
     setbuf(stdout,NULL);
     assert(argc==1 || argc==8);
     /* Synthetic firmware: prescaler 6, pulse, LCD on, then CPU STOP.
@@ -248,5 +363,5 @@ int main(int argc,char **argv)
         0xa9,0xac,0x85,0x7a};
     memcpy(cart,probe,sizeof probe); cart[0x7ffd]=0x80;
     for (unsigned k=CLS_GYA;k<=CLS_NIKKO;k++) check(k,argc>1?argv[1+k-CLS_GYA]:NULL);
-    puts("R79 profiles, LCD glass, controls, timing and state checks OK");
+    puts("R80 profiles, touch, complete frames, LCD glass, timing and state checks OK");
 }

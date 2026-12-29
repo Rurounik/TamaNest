@@ -1,3 +1,9 @@
+# Rurounik R80 · Classics
+
+The [R80 guide](docs/R80_CLASSICS.md) covers the new AMOLED controls,
+LCD button shortcuts, screen updates and microSD artwork for the seven pets.
+This test branch keeps the R79 save format and the original game clocks.
+
 # Rurounik R79 · Classics
 
 Test firmware for AMOLED 2.16″ and LCD 1.54″. This branch adds Super Gyaoppi,

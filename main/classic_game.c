@@ -270,6 +270,11 @@ static VpKeys s_vkeys;
 static bool s_chinese, s_vp_resume_tone;
 static uint8_t s_vplcd[160], s_vpon;
 static uint32_t s_vprows[20];
+static struct {
+    uint8_t ram[160];
+    uint32_t since,last,shown;
+    bool pending;
+} s_vpstage;
 void cls_prince_chinese(bool on)
 {
     s_chinese=on;
@@ -644,6 +649,7 @@ static void cls_rebase(void)
     s_base = s_spl || s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
     s_pk_step_end = s_pk_step_next = 0; s_pk_keys = 0xFFFF; s_pm_touch = 0; s_pk_user = s_pk_lat = 0;
     s_vkeys=(VpKeys){0};
+    memset(&s_vpstage,0,sizeof s_vpstage);
     s_vp_resume_tone=s_ci && cls_vpet(s_ci->kind);
     s_hz = s_spl ? spl_hz(s_spl) : s_pk2 ? pk2_tone(&s_pk2->s) : s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
     s_pm_frames = 0; s_pm_keys = 0xff;
@@ -1772,6 +1778,9 @@ bool cls_icon_px(int k, int x, int y)
         int16_t p[4]; vp_cell(g,k,p);
         if (x<0 || x>=p[2] || y<0 || y>=p[3]) return false;
         if (s_sk_has_icons20 && !s_sk_icons_off) return (s_sk_icons20[k][y] & (0x80000u>>x))!=0;
+        /* Four positions are native ROM indicators. No substitute arrows
+         * or touch widgets when the original glass artwork is absent. */
+        if (g->lamp==vp_tw && (k==0 || k==4 || k==5 || k==9)) return false;
         return (vp_symbols[g->lamp[k].symbol][y*8/p[3]] & (128u>>(x*8/p[2])))!=0;
     }
     if (s_v3) {
@@ -1937,50 +1946,121 @@ static inline void vp_pixel(uint16_t *p,bool on)
 {
     *p=on ? INK : s_keyed ? CLS_KEY_GH : s_sk_bg ? mix565(INK,*p,3,64) : GHOST;
 }
-static bool vp_picture(uint16_t *pic)
+/* Only the live path owns a persistent 128x128 buffer. Generic callers may
+ * supply fresh memory, so never do incremental painting into their buffers. */
+static bool vp_picture(uint16_t *pic,bool live,int *lo,int *hi)
 {
     const VpGlass *g=s_spl ? vp_layout(s_ci->kind) : NULL;
     const uint8_t *ram=g ? s_spl->s.lcd : s_c->s.vram;
     int len=g ? 64 : 160;
     unsigned mode=g ? s_spl->s.io[10]&4 : s_c->s.io[0x71]&12;
-    if (!s_force && s_vpon==mode && !memcmp(s_vplcd,ram,len)) return false;
+    bool full=s_force || s_vpon!=mode;
+    if (!full && !memcmp(s_vplcd,ram,len)) return false;
+    full=full || !live || (!s_keyed && s_sk_bg);
     s_force=false;
-    memcpy(s_vplcd,ram,len);
-    s_vpon=mode;
-    if (!s_keyed && s_sk_bg) memcpy(pic,s_sk_bg,128*128*2);
-    else fill(pic,0,0,128,128,s_keyed ? CLS_KEY_BG : PAPER);
+    *lo=full ? 0 : 128;
+    *hi=full ? 128 : 0;
+    if (full) {
+        if (!s_keyed && s_sk_bg) memcpy(pic,s_sk_bg,128*128*2);
+        else fill(pic,0,0,128,128,s_keyed ? CLS_KEY_BG : PAPER);
+    }
     const int w=g ? g->width : 32, h=g ? 16 : 20;
     const int pitch=g && g->count==16 ? 3 : 4;
     const int ox=(128-w*pitch+1)/2, oy=(128-h*pitch+1)/2;
     for (int y=0;y<h;y++) {
         uint32_t row=0;
-        for (int x=0;x<w;x++) {
-            bool on;
-            if (g) {
-                int bit=vp_wire(g,x,y);
-                if (bit<0) continue; /* reserved positions drive Apollo 2's icons */
-                on=mode && ((ram[bit>>3]>>(bit&7))&1);
-            } else on=ep_lcd(&s_c->s,vp_nikko(x,y),x&3);
-            if (on) row|=1u<<x;
-            for (int j=0;j<pitch-1;j++) for (int i=0;i<pitch-1;i++)
-                vp_pixel(pic+(oy+y*pitch+j)*128+ox+x*pitch+i,on);
+        if (g) {
+            if (mode) for (int x=0;x<w;x++) {
+                int b=vp_wire(g,x,y);
+                if (b>=0 && ((ram[b>>3]>>(b&7))&1)) row|=1u<<x;
+            }
+        } else {
+            for (int x=0;x<32;x++) if (ep_lcd(&s_c->s,vp_nikko(x,y),x&3)) row|=1u<<x;
         }
+        uint32_t diff=full ? (0xffffffffu>>(32-w)) : row^s_vprows[y];
         s_vprows[y]=row;
+        if (!diff) continue;
+        int top=oy+y*pitch;
+        if (*lo>top) *lo=top;
+        if (*hi<top+pitch-1) *hi=top+pitch-1;
+        while (diff) {
+            int x=__builtin_ctz(diff); diff&=diff-1;
+            if (g && g->sign==2 && (y==0 || y==15) && x%5==4) continue;
+            bool on=(row>>x)&1;
+            uint16_t *cell=pic+top*128+ox+x*pitch;
+            for (int j=0;j<pitch-1;j++,cell+=128)
+                for (int i=0;i<pitch-1;i++) vp_pixel(cell+i,on);
+        }
     }
     if (g) for (int k=0;k<g->count;k++) {
+        unsigned bit=g->lamp[k].bit, mask=1u<<(bit&7);
+        if (!full && !((ram[bit>>3]^s_vplcd[bit>>3])&mask)) continue;
+        bool on=mode && (ram[bit>>3]&mask);
         int16_t box[4]; vp_cell(g,k,box);
-        unsigned bit=g->lamp[k].bit;
-        bool on=mode && ((ram[bit>>3]>>(bit&7))&1);
-        if (s_keyed) fill(pic,box[0],box[1],box[2],box[3],on?CLS_KEY_ION:CLS_KEY_IOFF);
-        else for (int y=0;y<box[3];y++) for (int x=0;x<box[2];x++)
-            if (cls_icon_px(k,x,y)) vp_pixel(pic+(box[1]+y)*128+box[0]+x,on);
+        if (*lo>box[1]) *lo=box[1];
+        if (*hi<box[1]+box[3]) *hi=box[1]+box[3];
+        bool arrow=g->lamp==vp_tw && (k==0 || k==4 || k==5 || k==9);
+        if (s_keyed) fill(pic,box[0],box[1],box[2],box[3],on?CLS_KEY_ION:arrow?CLS_KEY_BG:CLS_KEY_IOFF);
+        else for (int y=0;y<box[3];y++) for (int x=0;x<box[2];x++) {
+            uint16_t *p=pic+(box[1]+y)*128+box[0]+x;
+            if (!cls_icon_px(k,x,y)) continue;
+            if (!on && arrow) { if (!s_sk_bg) *p=PAPER; }
+            else vp_pixel(p,on);
+        }
     }
+    memcpy(s_vplcd,ram,len);
+    s_vpon=mode;
+    return *hi>*lo;
+}
+
+/* Sample the actual LCD RAM, not the RGB framebuffer. A CPU STOP completing
+ * a write burst can be displayed at once. Otherwise wait for a stable image
+ * or the deadline for continuously scrolling graphics. Delay short clears
+ * rather than publishing the erase phase of a sprite update. */
+bool cls_vp_frame(uint16_t *pic,int *lo,int *hi)
+{
+    const uint8_t *ram=s_spl?s_spl->s.lcd:s_c->s.vram;
+    int len=s_spl?64:160;
+    unsigned mode=s_spl?s_spl->s.io[10]&4:s_c->s.io[0x71]&12;
+    uint32_t now=(uint32_t)s_us;
+    if (!s_force && s_vpon==mode) {
+        if (!memcmp(ram,s_vplcd,len)) {
+            s_vpstage.pending=false;
+            return false;
+        }
+        if (!s_vpstage.pending || memcmp(ram,s_vpstage.ram,len)) {
+            if (!s_vpstage.pending) s_vpstage.since=now;
+            s_vpstage.pending=true;
+            s_vpstage.last=now;
+            memcpy(s_vpstage.ram,ram,len);
+        }
+        if (now-s_vpstage.shown<14000) return false;
+        /* The Epson copies its 160 nibbles in several bursts. The Apollo
+         * firmware leaves short pauses between columns of the same sprite. */
+        bool finished=s_spl ? s_spl->s.stopped!=0 : s_c->s.halt!=0;
+        bool ap=s_ci->kind==CLS_AP8 || s_ci->kind==CLS_PRINCE;
+        unsigned quiet=!s_spl ? 16000 : ap ? 12000 : 6000;
+        unsigned deadline=!s_spl ? 128000 : ap ? 48000 : 32000;
+        if (!finished && now-s_vpstage.last<quiet && now-s_vpstage.since<deadline) return false;
+        if (now-s_vpstage.since<64000) {
+            unsigned changed=0;
+            for (int i=0;i<len && changed<3;i++) changed+=ram[i]!=0;
+            if (changed<3) return false;
+        }
+    }
+    s_vpstage.pending=false;
+    if (!vp_picture(pic,true,lo,hi)) return false;
+    s_vpstage.shown=now;
     return true;
 }
 
+
 bool cls_picture(uint16_t *pic)
 {
-    if (s_ci && cls_vpet(s_ci->kind)) return vp_picture(pic);
+    if (s_ci && cls_vpet(s_ci->kind)) {
+        int lo,hi;
+        return vp_picture(pic,false,&lo,&hi);
+    }
     if (s_pk2) return pk2_picture(pic);
     if (s_pk) return pk_picture(pic);
     if (s_pm) return pm_picture(pic);

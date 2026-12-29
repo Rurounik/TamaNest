@@ -1,6 +1,5 @@
-/* Physical A/B/C and capacitive input for the extra Classic pets.
- * Keys 1..7 are chords. Touch emits the same masks without a chord delay.
- * No debounce on the original three-button Gyaoppi or Nikko matrix. */
+/* Internal keys 1,2,4 are the toy's R79 matrix, not the board buttons.
+ * 0x80 denotes an already resolved AMOLED action. On LCD collect chords. */
 #pragma once
 #include "../classic_game.h"
 typedef struct { uint8_t collecting, sent; uint32_t wait_us, pulse_us; } VpKeys;
@@ -32,17 +31,48 @@ static inline uint8_t vp_buttons(VpKeys *b,unsigned kind,unsigned mask,uint32_t 
     if (!b->collecting && !mask) return 0;
     b->collecting|=mask;
     b->wait_us+=us;
-    if (mask && b->wait_us<36000 && b->collecting!=7) return 0;
+    if (mask && b->wait_us<22000 && b->collecting!=7) return 0;
     b->sent=b->collecting;
-    b->pulse_us=52000;
+    b->pulse_us=36000;
     return vp_pins(kind,b->sent);
 }
+/* Closest edge, no painted overlay. A dead zone keeps taps on the pet
+ * from navigating. A diagonal that falls exactly on the divider is vertical. */
 static inline uint8_t vp_touch(unsigned kind,int x,int y,int side)
 {
-    if (x<0 || y<0 || x>=side || y>=side) return 0;
-    if (kind==CLS_TWINS) {
-        if (y<side/3) return x<side/3 ? 5 : x>=2*side/3 ? 7 : 3;
-        if (y>=2*side/3) return 6;
-    } else if (kind!=CLS_GYA && kind!=CLS_NIKKO && y<side/3) return 5;
-    return 1u<<((3*x)/side);
+    if (x<0 || y<0 || x>=side || y>=side || !cls_vpet(kind)) return 0;
+    int dx=2*x+1-side,dy=2*y+1-side;
+    int ax=dx<0?-dx:dx, ay=dy<0?-dy:dy;
+    if (ax<side/5 && ay<side/5) return 0;
+    unsigned dir=ax>ay ? (dx<0?0:1) : (dy<0?2:3);
+    /* left, right, up, down. Only Twins has four electrical directions. */
+    static const uint8_t key[][4]={
+        {4,1,4,1},  /* Gyaoppi: clock/back, next */
+        {5,1,5,1},  /* Big Cat: D, A */
+        {5,1,5,1},  /* Apollo 2: reverse, mode */
+        {1,4,1,4},  /* Apollo 8 */
+        {1,4,1,4},  /* Prince */
+        {1,4,3,6},  /* Twins */
+        {2,1,2,1}   /* Nikko: center, left */
+    };
+    return key[kind-CLS_GYA][dir];
+}
+static inline uint8_t vp_action(unsigned kind,uint8_t keys)
+{
+    if (keys==3) {
+        if (kind==CLS_TWINS || kind==CLS_GYA) return 7; /* Clock / History */
+        if (kind==CLS_CAT || kind==CLS_AP2) return 5;
+    }
+    if (keys==1) return kind==CLS_NIKKO ? 4 : 2;
+    if (keys==2) return kind==CLS_NIKKO ? 2 :
+        (kind==CLS_AP8 || kind==CLS_PRINCE || kind==CLS_TWINS) ? 5 : 4;
+    return 0; /* C is handled by the launcher */
+}
+typedef struct { uint8_t active; int64_t began; } VpTouch;
+static inline uint8_t vp_touch_hold(VpTouch *t,uint8_t k,int64_t now)
+{
+    /* A very quick tap still reaches the toy's input scan. No chord on slides. */
+    if (k && k!=t->active) { t->active=k; t->began=now; }
+    if (!k && now-t->began>=32000) t->active=0;
+    return t->active;
 }
