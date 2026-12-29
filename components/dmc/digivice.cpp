@@ -814,7 +814,7 @@ bool dv_battle_pad(const Digivice *d) { return d && d->battle_pad; }
 const H *dv_display(const Digivice *d) { return (d->menu_visible || d->boot_visible)?d->menu_view:d->pixels; }
 DvStats dv_stats(const Digivice *d) {
     return {d->capacity*PAGE/1024,d->reads,d->tile_hits,d->tile_misses,d->packets[0],d->packets[1],
-            d->io_ms,d->io_peak,d->staging?d->staging_bytes/1024:0,{d->stream_gap[0],d->stream_gap[1]},d->recovered};
+            d->io_ms,d->io_peak,d->staging?d->staging_bytes/1024:0,{d->stream_gap[0],d->stream_gap[1]},d->recovered,d->warm_count,d->warm_peak};
 }
 U dv_last_render_us(const Digivice *d) {return d->last_render_us;}
 U dv_pc(const Digivice *d) {return d->pc;}
@@ -858,6 +858,27 @@ unsigned dv_wait_us(const Digivice *d) {
     unsigned left=(ticks-elapsed)*250u;
     if(!d->active(0) && !d->active(1))left-=d->state->fraction;
     return left;
+}
+// One spare page per measured period at most. Require headroom on both
+// the ROM wait and the next DAC interrupt. Back off on high SD latency.
+bool dv_prefetch(Digivice *d,unsigned elapsed) {
+    if(d->warm_cursor==~0u || d->warm_period==d->pace.periods || !d->fast ||
+       !d->accelerated() || !d->staging || d->single || d->irq || d->audio_sp ||
+       d->io_error || d->off || elapsed>3500 || d->warm_peak>=30000)return false;
+    U reserve=elapsed+std::max(13500u,2*d->warm_avg+3000);
+    reserve=(reserve+249)/250*250;
+    if(dv_wait_us(d)<reserve || dv_slice_us(d,reserve)<reserve)return false;
+    d->warm_period=d->pace.periods;
+#ifdef ESP_PLATFORM
+    int64_t start=esp_timer_get_time();
+#endif
+    bool loaded=d->warm_page();
+#ifdef ESP_PLATFORM
+    U duration=U(esp_timer_get_time()-start);
+    d->warm_peak=std::max(d->warm_peak,duration);
+    d->warm_avg=d->warm_avg?(3*d->warm_avg+duration)/4:duration;
+#endif
+    return loaded;
 }
 unsigned dv_work_us(const Digivice *d,unsigned due) {
     unsigned step=dv_slice_us(d,due);

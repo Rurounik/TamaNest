@@ -49,8 +49,13 @@ static void pad(int side)
             int x=i<2?mid:i==2?1:side-2;
             int y=i>1?mid:!i?1:side-2;
             unsigned k=dv_touch(&g,m,true,x,y,side,100);
+            if(m!=DV_ARK) {
+                assert(k && dv_touch(&g,m,true,side-1-x,side-1-y,side,45000)==k);
+                if(i>=2)assert(k==dv_ark_chord(&chord,i==2?1:2));
+                assert(!(k&DV_SLASH));
+            }
             unsigned up=dv_touch(&g,m,false,x,y,side,80000);
-            const unsigned expected=m==DV_ARK && i>=2 ? (i==2?DV_BACK:DV_OK)
+            const unsigned expected=i>=2 ? (i==2?DV_BACK:DV_OK)
                                                       : (i%2?DV_NEXT:DV_PREV);
             assert((k|up)==expected);
             assert((k==0)!=(up==0));

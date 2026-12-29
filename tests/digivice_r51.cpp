@@ -70,7 +70,7 @@ int main(int argc,char **argv) {
                 if(trial%17==0){p[12]=p[33]=bp-1;reject=true;}
                 if(trial%17==1){p[13]=p[34]=1;reject=true;}
                 if(trial%17==2){r[5]=RAM-10;reject=true;}
-                if(ip==op.parent && d->model==DV_25){p[29]=p[33];p[30]=p[34];}
+                if(d->model==DV_25){p[29]=p[33];p[30]=p[34];}
                 if(trial%17==3 && ip==op.append){mem[0x182]=0;mem[0x272]=bp-1;reject=true;}
             } else if(ip==op.indices[0] || ip==op.indices[1]) {
                 U slot=ip==op.indices[1]?7:d->model==DV_25?16:15;

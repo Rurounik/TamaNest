@@ -4,7 +4,8 @@
 // All outputs, including scratch words, are guest state. No texture or
 // palette values are assumed constant between calls.
 struct DrawOps {
-    U tile_size=0,menu_args[2]={};
+    U row_copy[2]={},frame_word=0;
+    U stream_copy=0,tile_size=0,menu_args[2]={};
     U upload=0,settle=0,sum_words=0,glyph[2]={},advance=0;
     U ratio=0,norm64=0,shl64=0,high=0,low=0;
     U parent=0,append=0,factors=0,coord=0,indices[2]={};
@@ -15,7 +16,7 @@ struct DrawOps {
     U window=0,axes=0,bank[3]={},palette_row=0,div16=0;
     U vector=0,opacity=0,descriptor=0;
     U magnitude=0,history=0,length=0,attributes=0;
-    U channels[3]={},actor=0,root_step=0;
+    U channels[3]={},actor=0,root_step=0,second_step=0;
     bool imu=false,selector=false;
     U sensor=0;
     U ark_alloc=0,ark_desc=0,ark_zero=0,ark_map=0;
@@ -68,6 +69,8 @@ struct DrawOps {
     bool fast_site(U pc) const {return hot_key(pc)!=0;}
     template<class Match>
     void setup(DvModel model,Match match) {
+        const U copy_loop=model==DV_D3?0x56420:model==DV_25?0x51982:0x5f91a;
+        if(match(copy_loop,19,0x8299aa71))stream_copy=copy_loop;
         // All three use the same compiler. Only register exact, complete
         // matches, including relocated branches and stack layout changes.
         // A blank entry means the cartridge needs its own implementation.
@@ -229,7 +232,7 @@ struct DrawOps {
         if(match(shifts[model],20,0x30049bf1))norm=shifts[model];
         // Shared compiler output at different word addresses. Verify
         // each whole span separately, including any library it calls.
-        // Zero denotes an unsupported layout, e.g. 25th appends.
+        // A zero entry denotes an unsupported layout.
         struct Shared {
             U map,desc,bank0,bank1,bank2,paint,probe,upper,lower;
             U shift,normalise,append,factors,indices,flags,dimensions;
@@ -241,7 +244,7 @@ struct DrawOps {
             {0x26815,0x39677,0x3958b,0x395ef,0x396d4,0x3971a,0x1dd49,0x1e5a4,0x1e5fd,
              0x60eeb,0x6103b,0x122ee,0x122a8,0x2f2b2,0x2811b,0x285cd},
             {0x29b0c,0,0,0,0x3965b,0x396a1,0x23426,0x23c81,0x23cda,
-             0x52dee,0x52f6d,0,0,0x33ab8,0x2dbbf,0x2e071}
+             0x52dee,0x52f6d,0x14a5a,0x14a14,0x33ab8,0x2dbbf,0x2e071}
         };
         const auto &v=shared[model];
         if(mul && match(p.emit-22,22,0x680bfe81))ark_obj=p.emit-22;
@@ -258,8 +261,8 @@ struct DrawOps {
         if(match(v.lower,61,0x3c46587c))low=v.lower;
         if(match(v.shift,57,0x0c86b86a))shl64=v.shift;
         if(match(v.normalise,38,0x08cab038))norm64=v.normalise;
-        if(v.append && match(v.append,70,0x8b4af9e9))append=v.append;
-        if(mul && v.factors && match(v.factors,40,0xebc8db45))factors=v.factors;
+        if(v.append && match(v.append,70,model==DV_25?0xc902b089:0x8b4af9e9))append=v.append;
+        if(mul && v.factors && match(v.factors,40,model==DV_25?0xe1ef1a0d:0xebc8db45))factors=v.factors;
         if(match(v.indices,42,0x4340d783))indices[1]=v.indices;
         if(match(v.flags,75,0x3b69ac56))init_flags=v.flags;
         if(match(v.dimensions,59,0xaf608afb))dimensions=v.dimensions;
@@ -396,7 +399,10 @@ struct DrawOps {
             shade=verified(d3?0x3c52f:0x399fc,75,0xb73f823b,0x01b5ec7f);
             effect_cell=verified(d3?0x364a3:0x33ce1,130,0x5b21b94c,0x9a99f424);
             init_args=verified(d3?0x2c85d:0x2dba6,24,0xc368f560,0x52b957cb);
-            if(ratio)root_step=verified(d3?0x46e5d:0x43827,27,0xd22118e3,0x4c3e4245);
+            if(ratio) {
+                root_step=verified(d3?0x46e5d:0x43827,27,0xd22118e3,0x4c3e4245);
+                second_step=verified(d3?0x46e9f:0x43869,27,0xd22118e3,0x4c3e4245);
+            }
             if(d3) {
                 if(match(0x170a5,121,0x4967be9e))channels[0]=0x170a5;
                 if(match(0x17cc1,99,0x60beeb12))channels[1]=0x17cc1;
@@ -421,6 +427,7 @@ struct DrawOps {
                 if(bank[0] && match(0x39519,9,0x15132624))begin[1]=0x39519;
                 if(bank[1] && match(0x39561,29,0xe800e756))begin[2]=0x39561;
                 if(match(0x1473f,90,0x775ef23e))parent=0x1473f;
+                if(match(0x13d3c,53,0xb8bbf0f1))frame_word=0x13d3c;
                 if(match(0x13bf3,43,0x846186d8))begin[3]=0x13bf3;
                 if(match(0x13c97,57,0xca1dd428))countdown=0x13c97;
                 if(match(0x14900,51,0x313a43c5))transform_args[0]=0x14900;
@@ -430,6 +437,17 @@ struct DrawOps {
                 if(match(0x13c1e,121,0xb0ae06e2))channels[0]=0x13c1e;
                 if(match(0x147a6,99,0x747e8c66))channels[1]=0x147a6;
             }
+        }
+        // Two display list copies share a loop. Different local
+        // offsets get distinct checksums before enabling the handler.
+        static constexpr U row_sites[][2]={
+            {},{0x18f3b,0x18f70},
+            {0x15776,0x157ab},
+            {0x197f4,0x19829}};
+        static constexpr U checks[]={0xb7292c62,0x8b7f751a};
+        for(U i=0;i<2;i++) {
+            U at=row_sites[model][i];
+            if(match(at,33,checks[i]))row_copy[i]=at;
         }
         if(match(p.copy,26,0x59d8d5c9))copy=p.copy;
         if(match(p.scale,57,p.scale_id))scale=p.scale;
@@ -447,7 +465,7 @@ struct DrawOps {
     // Resolve the native handler once at cartridge open. The separate
     // tag filter is deliberately unchanged, as it also bounds CPU turns.
     enum class Path : B {
-        None,TileSize,
+        None,RowCopy,TileSize,
         RootStep,Actor,Walk,TransformArgs,InitArgs,InitFlags,
         Dimensions,Child,Parent,Append,Factors,Coord,
         Indices,Origin,Angle,AngleResult,SkipFade,Bright,
@@ -478,6 +496,7 @@ struct DrawOps {
         handlers[i]=pc|(U(path)<<24);
     }
     void select_bp(U order,U div64) {
+        for(U ip:row_copy)add(Path::RowCopy,ip);
         add(Path::TileSize,tile_size);
         add(Path::SumWords,sum_words);
         add(Path::Glyph,glyph[0]);add(Path::Glyph,glyph[1]);

@@ -46,7 +46,7 @@ static void spans(Digivice *d,Digivice *ref) {
             } else if(ip==op.magnitude) {
                 r[0]=bp-3;
             } else if(ip==op.append || ip==op.factors) {
-                p[33]=0x180;p[34]=0;
+                d->put_pair(p+(d->model==DV_25?29:33),0x180);
                 mem[0x206]=0x260;mem[0x207]=0;mem[0x208]=0x300;mem[0x209]=0;
                 mem[0x26f]=rng()%20;mem[0x272]=0x400;mem[0x273]=0;mem[0x375]=H(rng());
             } else if(ip==op.indices[1]) {

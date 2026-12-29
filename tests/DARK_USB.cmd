@@ -150,6 +150,7 @@ METRICS=[
     r"DMA strips \d+ \+ \d+ KiB(?:, scan -?\d+)?",
     r"worker peak \d+ us, \d+ splits, total DAC gaps \(samples\) voice \d+ music \d+",
     r"total DAC samples recovered \d+",
+    r"SD ahead \d+ pages peak \d+ us",
     r"waits already due \d+",
     r"internal workspace [01]",
     r"selector \d+ gaps avg \d+ us peak \d+ us late50 \d+ late55 \d+ work \d+ us over50 \d+",
@@ -241,7 +242,7 @@ def monitor(stream,save,seconds=240):
     print("\n[USB] ESCUTANDO. Abra o Digivice do jeito que costuma jogar.")
     print("Jogue ate a cena com defeito. Segure C por 2 segundos para abrir o menu do Nest.")
     print("O TXT fecha apos o resumo do menu. Enter encerra antes. Limite de 4 minutos.")
-    print("Opcional na R74, R75 e R76. Aperte D no PC no inicio e no fim de cada digievolucao.")
+    print("Opcional na R74, R75, R76 e R77. Aperte D no PC no inicio e no fim de cada digievolucao.")
     print("Abra o menu do Nest logo depois. O resumo usa os ultimos 96 blocos.")
     markers=[]
     series=None
@@ -261,10 +262,10 @@ def monitor(stream,save,seconds=240):
             value=filter_line(line)
             if not value:
                 continue
-            if value.startswith(("R74 blocks age ", "R75 blocks age ", "R76 blocks age ")):
+            if value.startswith(("R74 blocks age ", "R75 blocks age ", "R76 blocks age ", "R77 blocks age ")):
                 parts=value.split()
                 series=(time.monotonic()-int(parts[3])/1e6,int(parts[6]),{})
-            elif series and value.startswith(("R74 blocks ", "R75 blocks ", "R76 blocks ")):
+            elif series and value.startswith(("R74 blocks ", "R75 blocks ", "R76 blocks ", "R77 blocks ")):
                 parts=value.split()
                 for i,dt in enumerate(parts[4:],int(parts[2])):
                     series[2][i]=int(dt)

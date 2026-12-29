@@ -450,12 +450,12 @@ static U ark_parent(U *r,H *mem,U &sr,U &ip,U &at,U left) {
 
 // Append this object to its current list. Keep the entry count and
 // output pointer live, even if an animation swaps lists between frames.
-static U ark_append(U *r,H *mem,U &sr,U &sb,U left) {
+U ark_append(U *r,H *mem,U &sr,U &sb,U left) {
     const U bp=r[5];
     if(bp>=RAM-34)return 0;
     H *p=mem+bp;
-    const U base=p[33];
-    if(!base || p[34] || base+135>=bp)return 0;
+    const U slot=model==DV_25?29:33,base=p[slot];
+    if(!base || p[slot+1] || base+135>=bp)return 0;
     const H *obj=mem+base;
     const bool hidden=obj[2]&64;
     if(hidden) {
@@ -471,20 +471,21 @@ static U ark_append(U *r,H *mem,U &sr,U &sb,U left) {
            (dst+1>=list && dst<=list+19))return 0;
         mem[list+15]=H(i+1);
         mem[dst]=H(base);mem[dst+1]=0;
-        p[27]=0;r[1]=0;r[2]=2*i;sr=1|UNSP_Z;sb=0;
+        p[slot-6]=0;r[1]=0;r[2]=2*i;sr=1|UNSP_Z;sb=0;
     }
-    p[4]=p[5]=0;r[3]=r[4]=0;
+    U out=model==DV_25?2:4;
+    p[out]=p[out+1]=0;r[3]=r[4]=0;
     return hidden?15:66;
 }
 
 // Pair the inverse factors before the fixed-point multiply. Preserve the
 // sign extension, status word and the last four shifted bits.
-static bool ark_factors(U *r,H *mem,U &sr,U &sb,U ip) {
+bool ark_factors(U *r,H *mem,U &sr,U &sb,U ip) {
     const U bp=r[5];
     if(bp<8 || bp>=RAM-34 || r[0]+1!=bp)return false;
     H *p=mem+bp;
-    const U base=p[33];
-    if(!base || p[34] || base+137>=bp-6)return false;
+    const U slot=model==DV_25?29:33,base=p[slot];
+    if(!base || p[slot+1] || base+137>=bp-6)return false;
     const U parent=mem[base+136];
     if(!parent || mem[base+137] || parent+117>=bp-6)return false;
     const U v=mem[parent+117],x=H(256-mem[base+98]),y=H(256-v);
@@ -605,7 +606,7 @@ static bool ark_actor(U *r,H *mem,U &sr,U &ip,U &at,int &cost) {
 // One positive Newton step in the D-Ark transform library. Leave the
 // convergence branch to the cartridge. The divider consumes guest slots
 // including normalization and each subtraction. No floating point sqrt.
-U ark_root_step(U *r,H *mem,U &sr,U &sb,unsigned left) const {
+U ark_root_step(U *r,H *mem,U &sr,U &sb,unsigned left,U start) const {
     const U bp=r[5];
     if(bp<24 || bp>=RAM-13 || r[0]+1!=bp)return 0;
     H *p=mem+bp;
@@ -616,7 +617,7 @@ U ark_root_step(U *r,H *mem,U &sr,U &sb,unsigned left) const {
     int shift=__builtin_clz(previous)-__builtin_clz(value);
     if(left<26+(shift>0?118+27*(shift+1):96))return 0;
     U flags=nz(sr,previous>>16);
-    p[-6]=H(flags);p[-5]=H(draw.root_step+11);
+    p[-6]=H(flags);p[-5]=H(start+11);
     put_pair(p-4,value);put_pair(p-2,previous);put_pair(p+2,previous);
     r[0]=bp-7;
     unsigned slots=ark_ratio(r,mem,flags,sb,left-26,draw.ratio);

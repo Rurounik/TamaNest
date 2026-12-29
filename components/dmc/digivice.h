@@ -65,11 +65,12 @@ typedef struct { uint8_t left[DV_SIDE],right[DV_SIDE]; } DvBounds;
 const DvBounds *dv_bounds(const Digivice *d);
 const uint16_t *dv_display(const Digivice *d);
 // Realtime worker only. Keep due_us minus the result for the next slice.
+bool dv_prefetch(Digivice *d,unsigned elapsed_us);
 unsigned dv_slice_us(const Digivice *d,unsigned due_us);
 bool dv_sound_active(const Digivice *d);
 bool dv_music_active(const Digivice *d);
 bool dv_audio(Digivice *d,unsigned samples,void (*emit)(int16_t));
-typedef struct { unsigned cache_kib,page_reads,hits,misses,voice,music,io_ms,io_peak_us,dma_kib,stream_gap[2],recovered; } DvStats;
+typedef struct { unsigned cache_kib,page_reads,hits,misses,voice,music,io_ms,io_peak_us,dma_kib,stream_gap[2],recovered,warm_count,warm_peak; } DvStats;
 DvStats dv_stats(const Digivice *d);
 // Wall time of the last native composition, including any tile reads.
 // Excludes guest execution, panel transfer and display-only tweening.

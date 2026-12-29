@@ -2,7 +2,9 @@
 """Repeat a D-3 or Digivice 25th input sequence under synthetic CPU load.
 Linux with g++. Use the same ROM and cost on both checkouts.
 python3 tests/digivice_r75_load.py . /path/to/own.bin 1700
-Append "evolution" to run the R76 menu and evolution routes from a fresh boot.
+Append "evolution" to run the menu and evolution routes from a fresh boot.
+An optional final number after "evolution" sets the page read latency in us.
+Example: python3 tests/digivice_r75_load.py . /path/to/own.bin 2200 evolution 6500
 Run the same script on either tree. Use a 25th White or D-3 Color image.
 Use -1 to compare video, audio and checkpoint digests under fixed slices.
 Only the temporary checkout is instrumented. No writes to the input file.
@@ -31,6 +33,9 @@ int main(int argc,char**argv){
  auto d=dv_open_fast(argv[1],fp,&why,&scratch,sizeof(scratch));assert(d);
  int ns=atoi(argv[2]);assert(ns==-1 || (ns>0 && ns<=4000));
  const bool evolution=argc>4 && std::string(argv[4])=="evolution";
+ unsigned page_us=argc>5?unsigned(atoi(argv[5])):0;
+ assert(page_us<=50000);
+ unsigned prev_reads=0;
  const bool white=d->model==DV_25;
  assert(!evolution || white || d->model==DV_D3);
  const unsigned menu=white?187:167,select=white?397:330,play=white?608:465;
@@ -62,9 +67,17 @@ int main(int argc,char**argv){
   ++calls;work+=dispatches;
   if(result>=DV_OFF||calls>3000000){fprintf(stderr,"err %d f %d pc %x\n",result,f,d->cpu.pc());return 1;}
   frac+=dt*32; if(frac>=1000)dv_audio(d,frac/1000,audio);frac%=1000;sim+=dt;
-  // The metric counts dispatches. It does not model device I/O or cache latency.
+  // Each demand or speculative page costs the same. This synthetic
+  // model cannot reproduce actual bus, decoder or cache contention.
   if(ns>=0) {
-   wall+=4+uint64_t(dispatches)*ns/1000;
+   wall+=4+uint64_t(dispatches)*ns/1000+(d->reads-prev_reads)*page_us;
+   prev_reads=d->reads;
+#ifdef TEST_PREFETCH
+   if(page_us && result==DV_WAIT && dt && due-dt<250 && wall<yield &&
+      !key && dv_prefetch(d,wall-sim)) {
+     wall+=page_us;d->warm_peak=d->warm_avg=page_us;
+   }
+#endif
    if((result==DV_WAIT && (due-dt<250 || !dt) && (!dv_wait_us(d)||wall-sim<dv_wait_us(d)))||wall>yield){
     wall=(wall/1000+1)*1000;yield=wall+18000;
    }
@@ -89,6 +102,7 @@ int main(int argc,char**argv){
   }
  }
  assert(f==end);
+ if(page_us && ns>=0) printf("SD synchronous %u pages at %u us each\n",d->reads,page_us);
  if(ns<0)assert(dv_save(d,argv[3]));
  dv_close(d);
 }
@@ -107,7 +121,8 @@ with tempfile.TemporaryDirectory() as target:
             assert source.count(token) == 1
             source = source.replace(token, probe + token)
         (out / name).write_text(source)
-    (out / 'probe.cpp').write_text(DRIVER)
+    prefetch = "dv_prefetch(" in (root / "digivice.h").read_text()
+    (out / 'probe.cpp').write_text(("#define TEST_PREFETCH 1\n" if prefetch else "") + DRIVER)
     subprocess.run(['g++', '-std=c++20', '-O2', '-DDV_DIRECT_IO', '-Wno-subobject-linkage', '-I', root,
                     '-I', root / 'compat', '-I', root.parent.parent / 'tests',
                     out / 'probe.cpp', root / 'isa/unsp_amalgam.cpp',

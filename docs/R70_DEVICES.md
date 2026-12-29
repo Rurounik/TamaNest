@@ -139,13 +139,13 @@ A rescan retries incomplete Digivice fingerprints in the SD index.
 
 | Control | Action during play |
 | --- | --- |
-| A | D-Ark left or back. D-3 and 25th confirm. |
-| B | D-Ark right or confirm. D-3 and 25th back. |
+| A | Left or back on D-Ark, D-3 and 25th. |
+| B | Right or confirm on D-Ark, D-3 and 25th. |
 | Tap C | Power on the D-3 and D-Ark. On the four-key 25th, TamaNest pauses the game and turns off the panel. Press any button to wake. |
 | Hold C for two seconds | Open the TamaNest quick menu without sending Power |
-| Touch left or right | D-Ark left sends the same command as A (left/back), right as B (right/confirm). D-3 and 25th keep their usual directions. |
+| Touch left or right | Left sends A (back), right sends B (confirm). D-3 and 25th respond on touch down. D-Ark still supports Card Slash. |
 | Touch top or bottom | Previous or Next, respectively |
-| Hold C first, then A or B on D-Ark | A sends Next and B sends Previous. Release all buttons before using Power or the quick menu. |
+| Hold C first, then A or B on any Digivice | A sends Next and B sends Previous. Release all buttons before using Power or the quick menu. |
 | Vertical swipe on D-Ark | At the Card Slash prompt, swipe up or down at least a quarter of the screen in under 0.85 s. Lift your finger before the next card. |
 
 The touch zones rotate with the screen. During the D-Ark Red four-way battle

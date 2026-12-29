@@ -23,9 +23,8 @@ static inline unsigned dv_touch_game(DvGesture *g,DvModel model,bool down,int x,
     uint8_t edge=cls_pm_point(x,y,side,false,&g->from_edge);
     uint8_t arrow=(edge&(CLS_PM_UP|CLS_PM_LEFT))?DV_PREV:
                   (edge&(CLS_PM_DOWN|CLS_PM_RIGHT))?DV_NEXT:0;
-    if (model!=DV_ARK) return arrow;
-    // The D-Ark has FOUR separate switches. PC4/PC5 are the same two
-    // switches as physical A/B. PC7/PC8 are exclusively up and down.
+    // Layout is common to the three Digivices. The core translates
+    // the logical keys to the different physical lines on each ROM.
     if(edge&CLS_PM_LEFT)arrow=DV_BACK;
     else if(edge&CLS_PM_RIGHT)arrow=DV_OK;
     // Allow a thumb to land slightly inside the rim. Keep a centre zone
@@ -35,6 +34,14 @@ static inline unsigned dv_touch_game(DvGesture *g,DvModel model,bool down,int x,
         if(abs(horizontal)>abs(vertical)) {
             if(abs(horizontal)>=side/5)arrow=horizontal<0?DV_BACK:DV_OK;
         } else if(abs(vertical)>=side/5)arrow=vertical<0?DV_PREV:DV_NEXT;
+    }
+    if(model!=DV_ARK) {
+        // These two devices have no card reader. No need to defer a
+        // tap for a possible slash. Lock the direction until release.
+        if(!g->down) {
+            g->down=true;g->held=true;g->arrow=arrow;
+        }
+        return g->arrow;
     }
     // On the green BATTLE screen the two actual side buttons are drawn
     // near the bottom. A tap directly on them would otherwise be Down.
@@ -77,7 +84,7 @@ static inline unsigned dv_touch(DvGesture *g,DvModel model,bool down,int x,int y
     return dv_touch_game(g,model,down,x,y,side,now,0);
 }
 
-// Hold C first and use A/B for a physical direction on the D-Ark.
+// Hold C first and use A/B for a physical direction on any Digivice.
 // Consume the whole chord, including an A or B released after C.
 static inline unsigned dv_ark_chord(bool *used,unsigned raw) {
     if(!raw)*used=false;
