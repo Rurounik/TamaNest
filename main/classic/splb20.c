@@ -12,7 +12,7 @@ static inline uint16_t word(const SplCore *c, unsigned a) { return code(c,a) | c
 static inline uint8_t port(const SplCore *c)
 {
     const SplState *s=&c->s;
-    return (s->io[PA] & ~s->io[DIR]) | (s->io[DIR] & c->pullup & ~s->keys);
+    return (s->io[PA] & ~s->io[DIR]) | (s->io[DIR] & c->s.pullup & ~s->keys);
 }
 static uint8_t rd(SplCore *c, uint16_t a)
 {
@@ -247,12 +247,12 @@ static inline unsigned instruction(SplCore *c)
 void spl_reset(SplCore *c, const uint8_t *rom, unsigned clock, uint8_t pullup)
 {
     memset(c,0,sizeof *c);
-    c->rom=rom; c->clock=clock; c->pullup=pullup;
+    c->rom=rom; c->clock=clock; c->s.pullup=pullup;
     c->s.pc=word(c,0xfffc); c->s.p=I;
 }
 bool spl_valid(const SplState *s, unsigned clock)
 {
-    return s->pc>=0x8000 && !(s->p&32) && s->io[DIVIDER]<=15 && s->sound<2 &&
+    return s->pc>=0x8000 && !s->illegal && !(s->p&32) && s->io[DIVIDER]<=15 && s->sound<2 &&
         !(s->stopped&~(HALT|ROSC)) && s->rem<1000000 && s->overshoot<clock/16 &&
         s->half<=clock*(Q/2) && s->fast<=clock*(Q/128) && s->counter<=(Q<<15);
 }
@@ -261,7 +261,10 @@ unsigned spl_hz(const SplCore *c)
     const SplState *s=&c->s;
     if (!s->sound || !s->io[PRE]) return 0;
     unsigned period=(1u+s->io[PRE])<<s->io[DIVIDER];
-    return (c->clock+period/2)/period;
+    /* Match the Classic mixer passband. A latch can cross an inaudible
+       divider while its two registers are written. Do not wake the panel. */
+    unsigned hz=(c->clock+period/2)/period;
+    return hz>40 && hz<8000 ? hz : 0;
 }
 void spl_run(SplCore *c, uint32_t us, uint8_t down, uint64_t start_ns,
              void (*tone)(uint64_t, unsigned))

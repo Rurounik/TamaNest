@@ -8561,7 +8561,7 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
     /* SCREEN OFF: a press while blanked only wakes the screen; any press counts as activity */
     static uint8_t prev;
     const uint8_t touch=s_vp_touch;
-    const uint8_t b=touch ? (uint8_t)(0x80|touch) : s_btn_mask;
+    const uint8_t b=touch ? (uint8_t)(0x80u|touch) : s_btn_mask;
     s_cls_wake_hide &= b;                         /* (forgotten once released) */
     if (b & ~prev) {
         s_cls_act = esp_timer_get_time();
@@ -8584,6 +8584,8 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
     const uint64_t gt = cls_time_ns();
     /* (2026-12-16) not while SCREEN OFF has blanked it: building the picture was ~20% of the work (Uratama, Mac) */
     const bool vp=cls_vpet(s_cls_info->kind);
+    const bool vp_wake=vp && !s_cls_scr_on && !s_cls_dark && cls_screen_on();
+    if (vp_wake) cls_force_picture();
     const bool ch = !s_cls_dark && cls_picture(&s_gram[0][0]);
     bool r02_publish=false;
     if (ch) { if (!s_cpic_pend) s_cpic_since = gt; s_cpic_pend = true; s_cpic_last = gt; }
@@ -8592,7 +8594,7 @@ static bool cls_step(uint32_t us)                 /* one step of the game; true 
      * 40 ms, 3 of 658 at 100 ms); real scrolls keep going far longer than 100 ms. */
     if (s_cpic_pend && !s_cpic_fluid && gt - s_cpic_since >= 100000000ULL && gt - s_cpic_last < 25000000ULL) s_cpic_fluid = true;
     if (s_cpic_fluid && !s_cpic_pend && gt - s_cpic_last >= 120000000ULL) s_cpic_fluid = false;
-    if (s_cpic_pend && (cls_is_pmini() || s_cls_info->kind == CLS_PIKA2    /* complete frames */
+    if (s_cpic_pend && (vp_wake || cls_is_pmini() || s_cls_info->kind == CLS_PIKA2    /* complete frames */
                         || (vp && (gt-s_cpic_last>=4000000ULL || gt-s_cpic_since>=20000000ULL)
                             && gt-s_cpic_shown>=16000000ULL)
                         || gt - s_cpic_last >= 25000000ULL
@@ -8890,7 +8892,7 @@ static void cls_emu_task(void *arg)
         {   /* the pet's picture for the CLASSIC TMGC list and the loading screen (2026-12-15) */
             static int64_t pet_t, pkey_t;
             const int64_t tp = esp_timer_get_time();
-            if (s_btn_mask) pkey_t = tp;
+            if (s_btn_mask || s_vp_touch) pkey_t = tp;
             /* (like the colour games: often until the picture, its frames and walking direction are there, then
              * every 30 s; one look costs ~0.2% of the emulation, Mac 2026-12-16) */
             if (tp - pet_t >= (pet_look_often(tp) ? 250000 : 30000000)) { pet_t = tp; if (!s_cls_dark && cls_screen_on() && tp - pkey_t > 3000000) pet_grab_classic(tp); }
@@ -8977,7 +8979,11 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
     s_vp_touch=0;
     s_cls_info=ci;
     if (ci->kind==CLS_PRINCE) cls_prince_chinese(s_prince_chinese);
-    if (cls_vpet(ci->kind) || cls_pad_count() || ci->motion == CLS_MOT_DTECT || ci->motion == CLS_MOT_DPOW || cls_pm_pad(ci->kind)
+    if (
+#if !CONFIG_TAMANEST_BOARD_LCD154
+        cls_vpet(ci->kind) ||
+#endif
+        cls_pad_count() || ci->motion == CLS_MOT_DTECT || ci->motion == CLS_MOT_DPOW || cls_pm_pad(ci->kind)
         || ci->kind == CLS_DIGI || (ci->kind == CLS_T7 && ci->size == 786432 && !cls_friends_link())) {
         s_touch_game = true;
         touch_enable(true);
@@ -9907,7 +9913,7 @@ static void game_loop_run(void)
         }
         if (s_cls && s_cls_info && cls_vpet(s_cls_info->kind)) {
             static int64_t vp_next;
-            if (now>=vp_next) {
+            if (s_touch_game && now>=vp_next) {
                 vp_next=now+8000;
                 int px,py;
                 s_vp_touch=s_cls_scr_on && !s_btn_mask && touch_panel(&px,&py)
@@ -14939,7 +14945,8 @@ static bool pet_tools_menu(void)
                 list_item(gp, sizeof gp, IC_COIN " EZGOTCHI", v);
                 items[n] = gp; ids[n++] = 0;
             }
-            items[n] = done ? IC_HEART " EZCARE: DONE" : IC_HEART " EZCARE"; ids[n++] = 1;
+            items[n] = done ? IC_HEART " EZCARE: DONE" :
+                (s_cls_info && s_cls_info->kind==CLS_TWINS ? IC_HEART " EZCARE FOOD" : IC_HEART " EZCARE"); ids[n++] = 1;
             if (t & CLS_EZ_GROW) { items[n] = (t & CLS_EZ_HOURLY) ? IC_GROW " EZGROW (HOUR)" : IC_GROW " EZGROW"; ids[n++] = 2; }
             if (sel >= n) sel = 0;
             const int r = run_list(IC_TOOLS " EZTOOLS", items, n, sel);
@@ -15347,6 +15354,7 @@ static void dev_skin_job(void *a)                  /* (developer builds) SKIN ON
 {
     (void)a;
     cls_set_skin(NULL, NULL, NULL);
+    cls_set_skin_icons20(NULL);
     cls_set_keyed(false);                         /* (skin_classic_load sets it again when a skin is used) */
     skin_classic_load(s_game_file);
     cls_skin_icons_off(s_dev_icons_off);
@@ -15467,12 +15475,18 @@ static void quick_menu_body(void)
         }
         else if (id==Q_VP_HELP) {
             unsigned k=s_cls_info->kind;
-            const char *hint=k==CLS_TWINS ? "A LEFT   B ENTER\nC RIGHT  A+C ESC\nA+B UP   B+C DOWN\nA+B+C CLOCK\nTOUCH TOP ROW\nESC   UP   CLOCK\nBOTTOM ROW DOWN"
-                : k==CLS_PRINCE || k==CLS_AP8 ? "A LEFT   B ENTER\nC RIGHT  A+C MODE\nTOUCH TOP FOR MODE"
-                : k==CLS_AP2 ? "A MODE   B ENTER\nC EXIT   A+C REV\nTOUCH TOP FOR REV"
-                : k==CLS_CAT ? "A   B   C\nA+C FOR D\nTOUCH TOP FOR D"
-                : k==CLS_NIKKO ? "A LEFT   B CENTER\nC RIGHT\nOR TAP THE SCREEN"
+#if CONFIG_TAMANEST_BOARD_LCD154
+#define VP_TIP(x) ""
+#else
+#define VP_TIP(x) x
+#endif
+            const char *hint=k==CLS_TWINS ? "A LEFT   B ENTER\nC RIGHT  A+C ESC\nA+B UP   B+C DOWN\nA+B+C CLOCK" VP_TIP("\nTOUCH TOP ROW\nESC   UP   CLOCK\nBOTTOM ROW DOWN")
+                : k==CLS_PRINCE || k==CLS_AP8 ? "A LEFT   B ENTER\nC RIGHT  A+C MODE" VP_TIP("\nTOUCH TOP FOR MODE")
+                : k==CLS_AP2 ? "A MODE   B ENTER\nC EXIT   A+C REV" VP_TIP("\nTOUCH TOP FOR REV")
+                : k==CLS_CAT ? "A   B   C\nA+C FOR D" VP_TIP("\nTOUCH TOP FOR D")
+                : k==CLS_NIKKO ? "A LEFT   B CENTER\nC RIGHT" VP_TIP("\nOR TAP THE SCREEN")
                 : "A CHANGE   B ENTER\nC CLOCK / BACK\nA+B+C HISTORY";
+#undef VP_TIP
             tool_msg(IC_ABOUT " CONTROLS",hint,NULL);
         }
         else if (id == Q_PS_HELP) {

@@ -35,6 +35,7 @@ jobs:
           python3 -B tests/r70/library.py
           python3 -B tests/digivice_r74_usb.py
           bash tests/r78/check.sh
+          python3 -B tests/r79/check.py
           for panel in 0 1; do
             cc -std=gnu17 -O2 -DCONFIG_TAMANEST_BOARD_LCD154=$panel -Imain -Icomponents/dmc tests/digivice_panel.c -o "$RUNNER_TEMP/panel"
             "$RUNNER_TEMP/panel"

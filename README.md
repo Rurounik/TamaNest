@@ -1,3 +1,10 @@
+# Rurounik R79 · Classics
+
+Test firmware for AMOLED 2.16″ and LCD 1.54″. This branch adds Super Gyaoppi,
+Big Cat, three Apollo pets, Elfin Twins and Nikko on top of R78.
+See the [R79 guide](docs/R79_CLASSICS.md) for installation, controls, ROM identification,
+LightSleep, care tools and the remaining on-device tests. No game ROMs are bundled.
+
 # Rurounik R78 · ESP-NOW test firmware for AMOLED 2.16″ and LCD 1.54″
 
 Based on [R77](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77).

@@ -55,7 +55,7 @@ void cls_prince_chinese(bool on); /* hardware strap sampled during startup */
 enum { CLS_CLK_NONE = 0, CLS_CLK_24, CLS_CLK_12, CLS_CLK_UMI, CLS_CLK_OTCH, CLS_CLK_MINI, CLS_CLK_V3, CLS_CLK_T7,
        CLS_CLK_SANTA,     /* Santaclautchi R53: RAM 12..17 hour tens/ones, min tens/ones, sec tens/ones (24 h), 0xC0.. MMDDYY digits */
        CLS_CLK_URA,       /* Uratama: Connection V3's clock one byte lower (0x80..0x85), its date 3 bytes higher (0x140..0x142) */
-       CLS_CLK_DEVIL };   /* Devilgotchi: nibbles 0x080/0x081 hour tens/ones (24 h), 0x039/0x037 min, 0x038/0x035 sec */
+       CLS_CLK_DEVIL, CLS_CLK_VPET };   /* Devilgotchi: nibbles 0x080/0x081 hour tens/ones (24 h), 0x039/0x037 min, 0x038/0x035 sec */
 /* a motion input: CLS_MOT_OTCH = Tamaotch's shake switch on K03, read by a sampling loop that wants short pulses
  * (see cls_shake) */
 enum { CLS_MOT_NONE = 0, CLS_MOT_OTCH, CLS_MOT_DTECT, CLS_MOT_CASE, CLS_MOT_DPOW,

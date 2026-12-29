@@ -1,0 +1,252 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <assert.h>
+#include "classic_game.c"
+static uint8_t cart[SPL_ROM_BYTES];
+static uint16_t image[128*128], background[128*128];
+static uint32_t symbols[CLS_ICON_MAX][20];
+static unsigned edges, maxfreq;
+static uint64_t stamp;
+static void signal_edge(uint64_t ns,unsigned hz)
+{
+    assert(ns>=stamp);
+    stamp=ns; edges++;
+    if (hz>maxfreq) maxfreq=hz;
+}
+static void reset_time(void) { stamp=edges=maxfreq=0; }
+static void run_ms(unsigned ms,unsigned keys)
+{
+    while (ms) {
+        unsigned step=ms>=2?2:1;
+        cls_run_us(step*1000,keys,signal_edge);
+        ms-=step;
+        assert(s_spl ? !s_spl->s.illegal : !s_c->s.illegal);
+    }
+}
+static void tap(unsigned keys) { run_ms(170,keys); run_ms(580,0); }
+static void boot(unsigned k)
+{
+    run_ms(k==CLS_NIKKO ? 2000:2200,0);
+    if (k==CLS_NIKKO) for (int i=0;i<7;i++) tap(4);
+    else if (k==CLS_TWINS) { tap(2); tap(7); tap(2); }
+    else if (k==CLS_AP8 || k==CLS_PRINCE) {
+        for (int i=0;i<(k==CLS_AP8?4:3);i++) tap(2);
+    } else {
+        tap(2); tap(2);
+        if (k==CLS_AP2) { run_ms(1800,0); tap(2); tap(4); tap(5); tap(1); tap(4); }
+        else { run_ms(2700,0); tap(4); tap(4); }
+    }
+}
+static void matrix(unsigned k)
+{
+    /* Ordered CRCs from the labelled cells of each reference glass. */
+    const uint32_t pixel[]={0xe4bc484d,0xe4bc484d,0x141a838b,0xafbf7923,0xafbf7923,0xa6ec739f,0xfd6efa44};
+    const uint32_t icon[]={0x2feca259,0x2feca259,0x91e85e25,0x5b181c03,0x5b181c03,0x59fd6605,0};
+    const VpGlass *g=k==CLS_NIKKO?NULL:vp_layout(k);
+    uint16_t map[640]; uint8_t used[640]={0}; int n=0;
+    for (int y=0;y<(g?16:20);y++) for (int x=0;x<(g?g->width:32);x++) {
+        int v=g?vp_wire(g,x,y):4*vp_nikko(x,y)+(x&3);
+        if (v<0) continue;
+        assert(v<(g?512:640) && !used[v]); used[v]=1; map[n++]=v;
+    }
+    assert(cls_crc32(map,n*2)==pixel[k-CLS_GYA]);
+    if (g) for (int i=0;i<g->count;i++) {
+        unsigned b=g->lamp[i].bit; assert(b<512 && !used[b]); used[b]=2;
+    }
+    n=0;
+    for (int i=0;i<512;i++) if (used[i]==2) map[n++]=i;
+    assert(cls_crc32(map,n*2)==icon[k-CLS_GYA]);
+    int16_t cells[CLS_ICON_MAX][4];
+    assert(n==cls_icon_cells(cells));
+    uint8_t occupied[128*128]={0};
+    for (int i=0;i<n;i++) {
+        int x=cells[i][0],y=cells[i][1],w=cells[i][2],h=cells[i][3],ink=0;
+        assert(x>=0 && y>=0 && x+w<=128 && y+h<=128);
+        for (int a=0;a<h;a++) for (int b=0;b<w;b++) {
+            assert(!occupied[(y+a)*128+x+b]++);
+            ink+=cls_icon_px(i,b,a);
+        }
+        assert(ink>0 && ink<w*h);
+    }
+    assert(vp_touch(k,-1,-1,240)==0);
+    for (int side=240;side<=480;side+=240) {
+        for (int i=0;i<3;i++) assert(vp_touch(k,side*(2*i+1)/6,side/2,side)==1<<i);
+        if (k==CLS_TWINS) assert(vp_touch(k,0,0,side)==5 && vp_touch(k,side-1,0,side)==7 &&
+                                  vp_touch(k,side/2,0,side)==3 && vp_touch(k,0,side-1,side)==6);
+    }
+    if (g) {
+        for (int i=1;i<=7;i++) {
+            VpKeys b={0};
+            if (k!=CLS_GYA) assert(!vp_buttons(&b,k,i&-i,14000));
+            assert(vp_buttons(&b,k,i,38000)==vp_pins(k,i));
+            assert(vp_buttons(&b,k,0,54000)==0);
+        }
+    } else assert(map_keys(1)==64 && map_keys(2)==32 && map_keys(4)==16);
+}
+static void screen(unsigned k)
+{
+    int w=0,h=0;
+    uint8_t dots[1600];
+    cls_force_picture(); assert(cls_picture(image)); assert(!cls_picture(image));
+    assert(cls_has_pet() && cls_dots(dots,sizeof dots,&w,&h));
+    assert(h==(k==CLS_NIKKO?20:16) && w>=28 && w<=32);
+    assert(!cls_dots(dots,w*h-1,&w,&h));
+    cls_set_palette((uint16_t[]){0xabc0,0x737c,0x3456,0x2122});
+    cls_set_skin(background,NULL,NULL);
+    if (s_spl) cls_set_skin_icons20((const uint32_t (*)[20])symbols);
+    cls_set_keyed(true);
+    assert(cls_picture(image)); assert(!cls_picture(image));
+    cls_skin_icons_off(true); assert(cls_picture(image));
+    cls_set_keyed(false); cls_set_skin(NULL,NULL,NULL); cls_set_skin_icons20(NULL);
+    cls_skin_icons_off(false); cls_set_palette(NULL);
+    assert(cls_picture(image));
+}
+static void save_test(unsigned k)
+{
+    const char *p="slot.sav";
+    run_ms(150,0); assert(cls_snapshot() && cls_write_snapshot(p));
+    uint32_t len=s_spl?sizeof(SplState):sizeof(ep_state);
+    void *state=s_spl?(void*)&s_spl->s:(void*)&s_c->s;
+    uint32_t expected=cls_crc32(state,len);
+    run_ms(310,0);
+    assert(cls_load(p)); reset_time();
+    assert(cls_crc32(state,len)==expected);
+    FILE *f=fopen(p,"r+b"); assert(f && !fseek(f,24,SEEK_SET));
+    int b=fgetc(f); assert(b!=EOF && !fseek(f,24,SEEK_SET)); fputc(b^1,f); fclose(f);
+    assert(!cls_load(p) && cls_crc32(state,len)==expected);
+    assert(cls_snapshot() && cls_write_snapshot(p));
+    f=fopen(p,"r+b"); assert(f && !fseek(f,8,SEEK_SET));
+    b=fgetc(f); assert(b!=EOF && !fseek(f,8,SEEK_SET)); fputc(b^1,f); fclose(f);
+    assert(!cls_load(p) && cls_crc32(state,len)==expected);
+    f=fopen(p,"wb"); assert(f); fclose(f);
+    assert(!cls_load(p) && cls_crc32(state,len)==expected);
+    remove(p);
+    screen(k);
+}
+static void clocks(void)
+{
+    int now,was=-1;
+    static const int h[]={0,1,9,10,11,12,13,18,22,23};
+    for (unsigned i=0;i<sizeof h/sizeof *h;i++) {
+        int t=h[i]*3600+3598;
+        cls_clock_set(t);
+        assert(cls_clock_get(&now) && now==t);
+        run_ms(2500,0);
+        assert(cls_clock_get(&now));
+        if (now!=(t+2)%86400 && now!=(t+3)%86400)
+            fprintf(stderr,"kind %d hour %d -> %d\n",s_ci->kind,h[i],now);
+        assert(now==(t+2)%86400 || now==(t+3)%86400);
+    }
+    cls_clock_follow_reset();
+    bool sync=false;
+    for (int i=0;i<6;i++) {
+        run_ms(1000,0);
+        if (cls_clock_follow(43561+i,&was)) { sync=true; break; }
+    }
+    assert(sync && was>=0);
+}
+static void idle(void)
+{
+    /* Emulate the same time once in board quanta, then in 250 ms wakeups. */
+    if (s_spl) {
+        SplCore a=*s_spl,b=*s_spl;
+        for (int i=0;i<30000;i++) spl_run(&a,2000,0,0,NULL);
+        for (int i=0;i<240;i++) spl_run(&b,250000,0,0,NULL);
+        assert(!memcmp(&a.s,&b.s,sizeof a.s));
+    } else {
+        ep_cpu a=*s_c; uint64_t u=s_us;
+        run_ms(60000,0); ep_state expect=s_c->s;
+        s_us=u; *s_c=a; reset_time();
+        for (int i=0;i<240;i++) cls_run_us(250000,0,NULL);
+        assert(!memcmp(&expect,&s_c->s,sizeof expect));
+    }
+}
+static void care(unsigned k)
+{
+    int h,p,c,n;
+    assert(cls_snapshot());
+    if (k==CLS_NIKKO) {
+        assert(cls_ez_tools()==0 && !cls_care(&h,&p,&c,&n));
+        return;
+    }
+    assert(cls_ez_tools()==CLS_EZ_CARE);
+    assert(cls_pet_age()>=0);
+    assert(cls_care(&h,&p,&c,&n));
+    assert(h>=0 && c==-1);
+    SplState before=s_spl->s;
+    int result=cls_ez(CLS_EZC_CARE,NULL);
+    if (result!=1) fprintf(stderr,"care %d at %x returned %d, %02x %02x %02x %02x\n",
+        k,before.pc,result,before.ram[2],before.ram[9],before.ram[64],before.ram[65]);
+    assert(result==1 && !cls_ez(CLS_EZC_GROW,NULL));
+    assert(cls_care(&h,&p,&c,&n) && h==n*2 && p==(k==CLS_TWINS ? -1 : n*2));
+    const uint8_t *a=(const uint8_t *)&before,*b=(const uint8_t *)&s_spl->s;
+    int changed=0;
+    for (size_t i=0;i<sizeof before;i++) changed+=a[i]!=b[i];
+    assert(changed<=2);
+    run_ms(3000,0);
+    assert(cls_care(&h,&p,&c,&n) && h==n*2 && p==(k==CLS_TWINS ? -1 : n*2));
+    s_spl->s=before;
+}
+
+static void check(unsigned k,const char *path)
+{
+    const ClsInfo *ci=NULL;
+    for (int i=0;i<cls_known_count();i++) if (cls_known(i)->kind==k) ci=cls_known(i);
+    assert(ci);
+    if (path) {
+        FILE *f=fopen(path,"rb"); assert(f);
+        assert(fread(cart,1,ci->size,f)==ci->size && fgetc(f)==EOF); fclose(f);
+        assert(cls_identify_file("renamed.bin",cls_crc32(cart,ci->size),
+                cls_fnv_add(0x811c9dc5,cart,ci->size),ci->size,-1)==ci);
+    }
+    assert(cls_open(ci,cart)); reset_time();
+    assert(!cls_dm_status() && !cls_friends_link() && !cls_has_bump());
+    assert(!cls_ez(CLS_EZC_GROW,NULL));
+    matrix(k);
+    if (path) {
+        boot(k);
+        run_ms(75000,0);
+        printf("%s boot + input, %u audio transitions, max %u Hz\n",ci->name,edges,maxfreq);
+        assert(edges && maxfreq>0 && maxfreq<8000);
+        run_ms(255000,0);
+        if (k==CLS_GYA || k==CLS_CAT) { tap(2); run_ms(4500,0); }
+        care(k);
+        clocks();
+        idle();
+    } else if (s_spl) {
+        run_ms(1000,0);
+        assert(cls_screen_on() && edges>=2 && !s_spl->s.illegal);
+    } else s_c->s.io[0x71]=0;
+    if (!path && !s_spl) screen(k); else save_test(k);
+    if (k==CLS_PRINCE) {
+        cls_prince_chinese(true);
+        cls_reset(); reset_time();
+        run_ms(3000,0);
+        assert(s_spl->s.pullup==62);
+        assert(cls_snapshot() && cls_write_snapshot("language.sav"));
+        cls_prince_chinese(false); cls_reset(); assert(s_spl->s.pullup==60);
+        assert(cls_load("language.sav") && s_spl->s.pullup==62);
+        remove("language.sav");
+    }
+    cls_reset(); reset_time();
+    if (path) {
+        for (unsigned i=0;i<250;i++) {
+            run_ms(100,(i*37)%8);
+            run_ms(120,0);
+            cls_picture(image);
+        }
+    }
+    cls_close();
+}
+int main(int argc,char **argv)
+{
+    setbuf(stdout,NULL);
+    assert(argc==1 || argc==8);
+    /* Synthetic firmware: prescaler 6, pulse, LCD on, then CPU STOP.
+       The crystal wakes RESET via the 2 Hz source. No commercial code. */
+    const uint8_t probe[]={0xa2,0xff,0x9a,0xa9,6,0x85,0x7c,0xa9,9,0x85,0x7b,
+        0xa9,0xc0,0x85,0x72,0xa9,0x34,0x85,0x7a,0xa9,0x81,0x85,0x79,
+        0xa9,0xac,0x85,0x7a};
+    memcpy(cart,probe,sizeof probe); cart[0x7ffd]=0x80;
+    for (unsigned k=CLS_GYA;k<=CLS_NIKKO;k++) check(k,argc>1?argv[1+k-CLS_GYA]:NULL);
+    puts("R79 profiles, LCD glass, controls, timing and state checks OK");
+}

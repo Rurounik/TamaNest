@@ -102,8 +102,8 @@ static void vp_cell(const VpGlass *g,int i,int16_t *p)
         p[1]=i<n ? 4 : 104;
     } else {
         int side=(g->count-2*n)/2, k=i-2*n;
-        p[2]=p[3]=side==8 ? 9 : 16;
-        p[0]=k<side ? 1 : 127-p[2];
+        p[2]=p[3]=side==8 ? 8 : 16;
+        p[0]=k<side ? 0 : 128-p[2];
         p[1]=24+(2*(k%side)+1)*40/side-p[2]/2;
     }
 }

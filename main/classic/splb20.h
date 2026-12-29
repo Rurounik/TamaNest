@@ -9,14 +9,13 @@ typedef struct {
        so the 32 kHz oscillator stays exact at all four master frequencies. */
     uint32_t rem, overshoot, counter, half, fast;
     uint16_t pc;
-    uint8_t sp, a, x, p, pending, stopped, tc, keys, sound, illegal;
+    uint8_t sp, a, x, p, pending, stopped, tc, keys, sound, illegal, pullup;
     uint8_t lcd[64], io[16], ram[128], data[2048];
 } SplState;
 typedef struct {
     SplState s;
     const uint8_t *rom;
     uint32_t clock;
-    uint8_t pullup;
 } SplCore;
 void spl_reset(SplCore *c, const uint8_t *rom, unsigned clock, uint8_t pullup);
 bool spl_valid(const SplState *s, unsigned clock);

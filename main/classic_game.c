@@ -101,13 +101,13 @@ static const ClsInfo KNOWN[] = {
     /* (2026-12-22) Pocket Pikachu (1998, beta): Rurounik's M37520 core; a pedometer (steps from the motion sensor) */
     { "POCKET PIKACHU", "1998", PP_ROM_CRC, PP_ROM_SIZE, PP_HZ, CLS_PIKA, false, 246, 214, 96, CLS_CLK_NONE, CLS_ICO_TAMA, CLS_MOT_STEP, 0 },
     { "POCKET PIKACHU 2", "1999", PK2_ROM_CRC, PK2_ROM_SIZE, PK2_HZ, CLS_PIKA2, false, 171, 190, 216, CLS_CLK_NONE, CLS_ICO_TAMA, CLS_MOT_STEP, 0 },
-    { "SUPER GYAOPPI 9IN1","",0xc000fce7u,32768,1100000,CLS_GYA,   false, 98,197,171,CLS_CLK_NONE,0,0,0 },
-    { "BIG CAT 9IN1",     "",0x45298004u,32768,1100000,CLS_CAT,   false,244,177, 82,CLS_CLK_NONE,0,0,0 },
-    { "APOLLO 2IN1",      "",0xf5febe97u,32768, 360000,CLS_AP2,   false, 75,163,227,CLS_CLK_NONE,0,0,0 },
-    { "APOLLO 8IN1",      "",0x00f3994bu,32768, 360000,CLS_AP8,   false,227,159,191,CLS_CLK_NONE,0,0,0 },
-    { "PRINCE & PRINCESS","",0x9ee37f2du,32768, 500000,CLS_PRINCE,false,193,151,222,CLS_CLK_NONE,0,0,0 },
-    { "ELFIN TWINS",      "",0xc0d2d738u,32768, 560000,CLS_TWINS, false, 96,184,228,CLS_CLK_NONE,0,0,0 },
-    { "NIKKO",            "",0x2228b081u,12288,  32768,CLS_NIKKO, false,251,205,110,CLS_CLK_NONE,0,0,0 },
+    { "SUPER GYAOPPI 9IN1","",0xc000fce7u,32768,1100000,CLS_GYA,   false, 98,197,171,CLS_CLK_VPET,0,0,0 },
+    { "BIG CAT 9IN1",     "",0x45298004u,32768,1100000,CLS_CAT,   false,244,177, 82,CLS_CLK_VPET,0,0,0 },
+    { "APOLLO 2IN1",      "",0xf5febe97u,32768, 360000,CLS_AP2,   false, 75,163,227,CLS_CLK_VPET,0,0,0 },
+    { "APOLLO 8IN1",      "",0x00f3994bu,32768, 360000,CLS_AP8,   false,227,159,191,CLS_CLK_VPET,0,0,0 },
+    { "PRINCE & PRINCESS","",0x9ee37f2du,32768, 500000,CLS_PRINCE,false,193,151,222,CLS_CLK_VPET,0,0,0 },
+    { "ELFIN TWINS",      "",0xc0d2d738u,32768, 560000,CLS_TWINS, false, 96,184,228,CLS_CLK_VPET,0,0,0 },
+    { "NIKKO",            "",0x2228b081u,12288,  32768,CLS_NIKKO, false,251,205,110,CLS_CLK_VPET,0,0,0 },
 };
 #define NKNOWN ((int)(sizeof KNOWN / sizeof KNOWN[0]))
 int cls_known_count(void) { return NKNOWN; }
@@ -267,13 +267,13 @@ static const ClsInfo *s_ci;
 static SplCore *s_spl;
 static SplState *s_splsnap;
 static VpKeys s_vkeys;
-static bool s_chinese;
+static bool s_chinese, s_vp_resume_tone;
 static uint8_t s_vplcd[160], s_vpon;
 static uint32_t s_vprows[20];
 void cls_prince_chinese(bool on)
 {
     s_chinese=on;
-    if (s_spl && s_ci && s_ci->kind==CLS_PRINCE) s_spl->pullup=on ? 62 : 60;
+    if (s_spl && s_ci && s_ci->kind==CLS_PRINCE) s_spl->s.pullup=on ? 62 : 60;
 }
 static ep_cpu *s_c;                 /* internal RAM: touched by every instruction */
 static cl_dm_link *s_dm;            /* Digimon battles (see cls_dm_make): internal RAM if it fits */
@@ -420,8 +420,8 @@ static void cls_rebase(void);
 static void dt_reset_inputs(void);
 bool cls_open(const ClsInfo *ci, const uint8_t *rom)
 {
-    if (!ci || !rom) return false;
     cls_close();
+    if (!ci || !rom) return false;
     if (cls_spl(ci->kind)) {
         if (ci->size!=SPL_ROM_BYTES) return false;
         s_spl=CLS_ALLOC_FAST(sizeof *s_spl);
@@ -523,7 +523,7 @@ void cls_close(void)
     CLS_FREE(s_dm); s_dm = NULL;
     CLS_FREE(s_spl); s_spl=NULL;
     CLS_FREE(s_splsnap); s_splsnap=NULL;
-    s_chinese=false;
+    s_chinese=s_vp_resume_tone=false;
     CLS_FREE(s_c); s_c = NULL;
     CLS_FREE(s_snap); s_snap = NULL;
     CLS_FREE(s_gsnap); s_gsnap = NULL; s_g = false;
@@ -644,6 +644,7 @@ static void cls_rebase(void)
     s_base = s_spl || s_g || s_v3 || s_t7 || s_dp || s_pm || s_dv || s_pk || s_pk2 ? 0 : s_c->s.ticks; s_us = 0; s_tcyc = 0;
     s_pk_step_end = s_pk_step_next = 0; s_pk_keys = 0xFFFF; s_pm_touch = 0; s_pk_user = s_pk_lat = 0;
     s_vkeys=(VpKeys){0};
+    s_vp_resume_tone=s_ci && cls_vpet(s_ci->kind);
     s_hz = s_spl ? spl_hz(s_spl) : s_pk2 ? pk2_tone(&s_pk2->s) : s_pk ? pp_tone(s_pk) : s_dv ? dv_hz(devil_pitch(s_dv)) : s_pm ? 0 : s_t7 ? t7_snd_tone_hz(NULL) : s_v3 ? s_vc->tone_hz() : s_g ? mini_tone() : s_dp ? dp_tone() : ep_hz(s_c);
     s_pm_frames = 0; s_pm_keys = 0xff;
     dp_reset_inputs();
@@ -916,8 +917,10 @@ static void ez_bind(void)
     else if (s_v3) s_ez_x = cx_ez_find(s_ci->crc, s_ci->size);
     else if (s_t7) s_ez_t = cx_ez_t7_find(s_ci->crc, s_ci->size);
 }
+#include "classic/vpet_care.inc"
 int cls_ez_tools(void)
 {
+    if (s_spl) return cls_is_mod(s_ci) ? 0 : CLS_EZ_CARE;
     if (s_ez_ci != s_ci) { ez_bind(); s_ez_ci = s_ci; }
     if (s_ez_e) return s_ez_e->family == CL_EZ_SANTA ? CLS_EZ_CARE : s_ez_e->family == CL_EZ_TAMAOTCH ? CLS_EZ_CARE | CLS_EZ_GROW | CLS_EZ_HOURLY : CLS_EZ_CARE | CLS_EZ_GROW;
     if (s_ez_x || s_ez_t) return CLS_EZ_CARE | CLS_EZ_GROW | CLS_EZ_POINTS;
@@ -926,6 +929,13 @@ int cls_ez_tools(void)
 uint32_t cls_ez_points_max(void) { return s_ez_x ? s_ez_x->max_points : s_ez_t ? 99999u : 0; }
 int cls_ez(unsigned cmd, uint32_t *value)
 {
+    if (s_spl) {
+        VpCare p;
+        if (cmd!=CLS_EZC_CARE || s_spl->s.keys) return 0;
+        if (!vp_care(&p,false)) return 0;
+        if (!s_spl->s.stopped) return -1;
+        return vp_care(&p,true);
+    }
     uint32_t dummy = 0; if (!value) value = &dummy;
     if (s_ez_ci != s_ci) { ez_bind(); s_ez_ci = s_ci; }
     if (s_ez_e && s_c) {
@@ -1087,6 +1097,10 @@ static void pk_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsig
 }
 void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz))
 {
+    if (s_vp_resume_tone) {
+        s_vp_resume_tone=false;
+        if (tone && s_hz) tone(0,s_hz);
+    }
     if (s_spl) {
         uint8_t pa=vp_buttons(&s_vkeys,s_ci->kind,keys,us);
         spl_run(s_spl,us,pa,s_us*1000,tone);
@@ -1232,8 +1246,10 @@ static void t7_clock_set(int secs)
     }
     s_force = true;
 }
+#include "classic/vpet_clock.inc"
 bool cls_clock_get(int *secs)
 {
+    if (s_ci && s_ci->clk==CLS_CLK_VPET) return vp_clock_read(secs);
     if (s_dv) {
         if (s_ci->clk != CLS_CLK_DEVIL) return false;
         const uint8_t *r = devil_ram(s_dv);
@@ -1280,6 +1296,7 @@ bool cls_clock_get(int *secs)
 void cls_clock_set(int secs)
 {
     secs %= 86400; if (secs < 0) secs += 86400;
+    if (s_ci && s_ci->clk==CLS_CLK_VPET) { vp_clock_write(secs); return; }
     if (s_t7) { if (s_ci->clk == CLS_CLK_T7) t7_clock_set(secs); return; }
     if (s_v3) { if (s_ci->clk == CLS_CLK_V3 || s_ci->clk == CLS_CLK_URA) v3_clock_set(secs); return; }
     if (s_g) { if (s_ci->clk == CLS_CLK_MINI) gpl_clock_set(secs); return; }
@@ -1339,7 +1356,7 @@ bool cls_clock_follow(int board, int *was)
         const int el = (int)((t - s_ck_t + 500000000ULL) / 1000000000ULL);   /* game seconds since the last look */
         const int d = day_diff(g, s_ck_prev + el);
         if (d > 2 || d < -2) s_ck_jumped = true;                             /* the game changed its own clock */
-        s_ck_run = g != s_ck_prev ? s_ck_run + 1 : 0;                       /* standing still: being set */
+        s_ck_run = g != s_ck_prev && (s_ci->clk!=CLS_CLK_VPET || d==0) ? s_ck_run + 1 : 0;                       /* standing still: being set */
     }
     s_ck_prev = g; s_ck_t = t;
     if ((s_ck_synced && !s_ck_jumped) || s_ck_run < 2 || board < 0) return false;
@@ -1933,7 +1950,7 @@ static bool vp_picture(uint16_t *pic)
     if (!s_keyed && s_sk_bg) memcpy(pic,s_sk_bg,128*128*2);
     else fill(pic,0,0,128,128,s_keyed ? CLS_KEY_BG : PAPER);
     const int w=g ? g->width : 32, h=g ? 16 : 20;
-    const int pitch=g && g->count>=16 ? 3 : 4;
+    const int pitch=g && g->count==16 ? 3 : 4;
     const int ox=(128-w*pitch+1)/2, oy=(128-h*pitch+1)/2;
     for (int y=0;y<h;y++) {
         uint32_t row=0;
@@ -2096,7 +2113,8 @@ static bool small_load_file(const char *path)
     fclose(f);
     if (!ok) return false;
     if (s_spl) {
-        if (!spl_valid(s_splsnap,s_spl->clock)) return false;
+        if (!spl_valid(s_splsnap,s_spl->clock) || (s_splsnap->pullup!=vp_layout(s_ci->kind)->pull &&
+            !(s_ci->kind==CLS_PRINCE && s_splsnap->pullup==62))) return false;
         s_spl->s=*s_splsnap;
     } else if (s_pk2) {
         if (!pk2_valid(s_pk2snap)) return false;
@@ -2229,10 +2247,10 @@ bool cls_load(const char *path)
     if (!f) return false;
     ClsHdr h; uint32_t crc = 0;
     /* (a MOD keeps its pet when the patch file is replaced by a newer one: no ROM CRC check for those) */
-    bool ok = fread(&h, sizeof h, 1, f) == 1 && h.magic == CLS_MAGIC && h.version == 1 && (h.rom_crc == s_ci->crc || cls_is_mod(s_ci))
+    bool ok = fread(&h, sizeof h, 1, f) == 1 && h.magic == CLS_MAGIC && h.version == 1 && (h.rom_crc == s_ci->crc || (s_ci->kind!=CLS_NIKKO && cls_is_mod(s_ci)))
               && h.size == sizeof(ep_state) && fread(s_snap, sizeof *s_snap, 1, f) == 1 && fread(&crc, 4, 1, f) == 1
               && crc == cls_crc32(s_snap, sizeof *s_snap);
-    if (!ok) {
+    if (!ok && s_ci->kind!=CLS_NIKKO) {
         /* (2026-12-13) saves from Rurounik's Vintage Classics engine: Digimon = the bare state (filename-based), others
          * "TCS1" (magic, version, ROM CRC, sequence, size, CRC) + the state */
         struct { uint32_t magic, version, rom_crc, sequence, size, crc; } t;
@@ -2279,6 +2297,16 @@ static bool care_hearts(int *hun, int *hap, int *cm);
 bool cls_care(int *hun, int *hap, int *cm, int *nh)
 {
     *nh = 4;
+    if (s_spl) {
+        VpCare p;
+        *cm=*hun=*hap=-1;
+        if (vp_care(&p,false)) {
+            *nh=p.hearts;
+            *hun=(*p.food*2*p.hearts)/p.max;
+            if (p.mood) *hap=(*p.mood*2*p.hearts)/p.max;
+        }
+        return true; /* clear stale bars on reset, egg and end screens */
+    }
     if (s_ci && !cls_is_homebrew(s_ci) && s_dv) {   /* Devilgotchi: its second meter counts half hearts */
         const uint8_t *r = devil_ram(s_dv);
         if (!r) return false;
@@ -2328,6 +2356,7 @@ static bool care_hearts(int *hun, int *hap, int *cm)
 /* the pet's age for the game list (2026-12-15): from the copy the last save made, -1 = not known */
 int cls_pet_age(void)
 {
+    if (s_spl) return vp_age(s_splsnap);
     if (!s_c || !s_snap || !s_ci || !(s_ci->age >> 31) || cls_is_homebrew(s_ci)) return -1;
     const unsigned o = s_ci->age & 0xFFF, t = (s_ci->age >> 12) & 0xFFF;
     const int a = s_snap->ram[o] & 15, b = t == CLS_AGE_NOTENS ? 0 : s_snap->ram[t] & 15;
