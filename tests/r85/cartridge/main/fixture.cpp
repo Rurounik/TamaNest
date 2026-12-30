@@ -3,6 +3,7 @@
 // Two independent guests run dmc.cpp and the shipping battle state machine.
 // UART carries just the same turn messages and acknowledgement as /battle.
 #include "dmc.cpp"
+#undef BIT
 #include "dmc_online.h"
 #include "driver/uart.h"
 #include "esp_partition.h"
@@ -48,7 +49,7 @@ extern "C" void app_main() {
     auto *pet=d->g.ram+m.pet;
     // DMC Ver.1 and PenC Nature Spirits only. Do not assume this layout
     // for other editions or for the common Digimon mode on a PenC.
-    assert(d->bank_edition==1 || (d->ed->pendulum && d->ed->calls!=4 && d->ed->calls!=6));
+    assert(d->bank_edition==1 || d->ed->prefix==0x9d67ab38u);
     unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum?11:12;
     int before=pet[count],score=pet[wins];
     printf("TN READY %c\n",port.service);
