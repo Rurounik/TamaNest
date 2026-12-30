@@ -55,7 +55,7 @@ void app_main(void)
         int n=0;
         do{
             assert(n<ID_WIRE+2);
-            int len=uart_read_bytes(UART_NUM_0,input+n,ID_WIRE+2-n,pdMS_TO_TICKS(120000));
+            int len=uart_read_bytes(UART_NUM_0,input+n,1,pdMS_TO_TICKS(120000));
             assert(len>0);n+=len;
         }while(input[n-1]!='\n');
         --n;
