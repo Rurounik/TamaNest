@@ -144,7 +144,11 @@ static void plus_menu(void *arg)
 #ifdef TN_ID_TASK
 #ifdef TN_PS_TASK
     else if(id_kind==M_PS){
-        if(!id_offer || ps_armed(s_emu)!=id_offer || !irl_id_idle())return;
+        if(!id_offer || !irl_id_idle())return;
+        if(ps_peer_armed(s_emu)){
+            if(!strchr("SNAOQ",id_offer))return;
+            if(s_emu->pc==0x02500fc6u && ps_peer_wait_mode(s_emu)!=id_offer)return;
+        }else if(ps_armed(s_emu)!=id_offer)return;
         mode=id_offer;
     }
 #endif

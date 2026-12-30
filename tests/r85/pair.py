@@ -62,7 +62,7 @@ cases += [
     ("TC", "18390af9c0e76535a9fe8245f64ca30c0821419332836c547d220f8b6365257d"),
     ("CT", "027ea0526d6b08baa93990689713e1e343bf6b7aa2cfd240132fc7019ad413ee"),
 ]
-cases += [(m,None) for m in ("II","VI","LL","FF","GR","MM")]
+cases += [(m,None) for m in ("II","VI","LL","FF","GR","MM","PLAY","SN","NS","AA","OO","QQ")]
 
 def check_reserve(board,variant):
     lines=[l for l in board.log if l.startswith("TN RAM RESERVE ")]
@@ -76,6 +76,7 @@ pairs=[(i,A,L) for i in range(5)]
 pairs.extend([(5,L,A),(6,A,L),(7,L,A),(8,A,L),(5,L,L),(6,L,L)])
 pairs.extend([(9,L,A),(10,A,L),(11,A,L),(11,L,A),(11,A,A),(11,L,L),
               (12,A,A),(13,L,A),(14,A,L)])
+pairs.extend([(16,A,L),(17,L,A),(18,L,A),(19,A,L),(20,A,L)])
 for index,hb,jb in pairs:
     label,digest=cases[index]
     mode="P" if index==1 else "D"
@@ -98,14 +99,14 @@ for index,hb,jb in pairs:
             h.wait('TN PAIRED')
             paired=time.monotonic()
             if index>=9:
-                turns=[50,74,154,192,266,154][index-9]
+                turns=[50,74,154,192,266,154,0,158,158,154,230,256][index-9]
                 for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:
                     board.wait('TN PASS '+role+' '+symbol)
                     assert 'TN UART %d %d'%(turns//2,turns//2) in board.log
                     check_reserve(board,variant)
                 begin=(h if index&1 else j).marks["TN START"]
                 elapsed=max(q.marks["TN CLOSED"] for q in (h,j))-begin
-                print('R91',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
+                print('R93',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
                 continue
             if index>=5:
                 first=0 if index%2 else 1
@@ -120,7 +121,7 @@ for index,hb,jb in pairs:
                 assert received==digest
                 for board,variant in ((h,hb),(j,jb)):
                     check_reserve(board,variant)
-                print('R91',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
+                print('R93',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
                 continue
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)

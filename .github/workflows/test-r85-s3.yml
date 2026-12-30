@@ -1,8 +1,8 @@
-name: R92 live ESP32-S3 rooms on both panels
+name: R93 live ESP32-S3 rooms on both panels
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['main/ps_wire.h','main/ps_online.inc','tests/r92/live.inc','main/id_stream.h','main/id_wire.h','tests/r88/uart.inc','main/id_online.inc','tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
+    paths: ['main/ps_peer.h','main/ps_wire.h','main/ps_online.inc','tests/r92/live.inc','main/id_stream.h','main/id_wire.h','tests/r88/uart.inc','main/id_online.inc','tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
   workflow_dispatch:
 permissions:
   contents: read

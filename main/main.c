@@ -67,10 +67,9 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#define TN_REVISION "R92"
+#define TN_REVISION "R93"
 #define TN_PS_TASK 1
-#include "ps_wire.h"
-#include "id_wire.h"
+#include "ps_peer.h"
 #define TN_ID_TASK 1
 static uint32_t id_rv,id_ctx;
 static uint8_t id_kind;
@@ -7245,11 +7244,11 @@ static void emu_task(void *arg)
                     // An interrupt may temporarily leave the native wait PC.
                     // Latch only within this STAND BY, until local IR starts.
                     bool ps=id_kind==M_PS;
-                    if(!(ps?ps_armed(s_emu):id_armed(s_emu)) || !irl_id_idle()){
+                    if(!(ps?ps_online_armed(s_emu):id_armed(s_emu)) || !irl_id_idle()){
                         plus_since=0;
                         id_offer=0;
                     }else{
-                        char match=ps?ps_wait_mode(s_emu):id_wait_mode(s_emu,id_rv);
+                        char match=ps?ps_online_mode(s_emu):id_wait_mode(s_emu,id_rv);
                         if(match)id_offer=match;
                         if(!plus_since)plus_since=s_emu->cycles;
                     }

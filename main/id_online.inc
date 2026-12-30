@@ -3,7 +3,7 @@
 #include "id_pages.h"
 #include "id_stream.h"
 extern IdLink *irl_id;
-typedef struct { IdLink link; IdPages pages; IdStream io; int result; } IdRoom;
+typedef struct { IdLink link; IdPages pages; IdStream io; int result; char ps_pair; } IdRoom;
 
 static void id_run(void *arg)
 {
@@ -30,7 +30,8 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
     IdStream *io=&room->io;
     memset(io,0,sizeof *io);
     room->result=ID_WAIT;
-    bool paired=false,asked=false,code=false;
+    bool paired=false,asked=false,code=false,released=true;
+    const char pair=room->ps_pair;
     int64_t until=esp_timer_get_time()+12000000;
     unsigned progress=0;
 #ifdef ESP_PLATFORM
@@ -46,6 +47,11 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             plus_sync();
             int n=room->result;
             if(n==ID_MORE || n==ID_WAIT)continue;
+            // A P's may end a transfer early (e.g. no stamp card).
+            // Keep the checkpoint, never synthesize a successful response.
+            if(n<1 && (pair=='S' || pair=='N') && id_pages_ok(p->e) &&
+               (io->stage==IS_OK || (io->stage==IS_PUT && io->serial)))
+                return "CHECK ITEM OR CARD";
             if(n<1)return id_pages_ok(p->e)?id_problem(room,p->turn<4?"IR":p->turn<14?"SETUP":"LOCAL"):"FLASH LOW RAM";
             if(io->binary){
                 if(esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_FIN|DC_BINARY,
@@ -59,13 +65,15 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             }
             continue;
         }
-        if(paired && !asked && !p->started && (s_keys&2)){
+        if(!(s_keys&2))released=true;
+        if(paired && !asked && !p->started && released && (s_keys&2)){
 #ifdef ESP_PLATFORM
             began=esp_timer_get_time();
 #endif
             char b='B';
             if(!dc_net_send(ws,&b,1))return "LINK FAILED";
             asked=true;
+            if(pair)dc_net_card("CONFIRMED","WAIT PEER","C  CANCEL");
         }
         char *in=(char *)io->buf;
         bool binary=false;
@@ -80,7 +88,12 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             until=esp_timer_get_time()+93000000;
         }else if(n==1 && *in=='R' && !paired && (code||pin[0])){
             paired=true;
-            dc_net_card("CONNECTED","B START","C  CANCEL");
+            if(pair){
+                released=!(s_keys&2);
+                const char *label=pair=='S'?"EXCHANGE - GIVE":pair=='N'?"EXCHANGE - RECEIVE":
+                    pair=='A'?"PROPOSE":pair=='Q'?"GOODBYE":pin[0]?"VISIT - GO":"VISIT - WELCOME";
+                dc_net_card(label,pair=='A'?"B MARRY?":"B START","C  CANCEL");
+            }else dc_net_card("CONNECTED","B START","C  CANCEL");
             until=esp_timer_get_time()+34000000;
         }else{
             if(n==1 && *in=='E')return id_problem(room,"SERVER");
@@ -95,6 +108,7 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
                 return NULL;
             }
             if(!p->started){
+                if(pair && (!asked || n!=1 || *in!=(pin[0]?'w':'s')))return "NOT CONFIRMED";
 #ifdef ESP_PLATFORM
                 if(!began)began=esp_timer_get_time();
 #endif
@@ -118,7 +132,8 @@ static const char *id_connect(char mode,const char *pin)
     portal_prepare();
     size_t bytes=sizeof(IdRoom);
 #ifdef TN_PS_TASK
-    if(id_kind==M_PS)bytes=sizeof(PsRoom);
+    const bool play=id_kind==M_PS && (mode=='W' || (mode>='2' && mode<='4'));
+    if(play)bytes=sizeof(PsRoom);
 #endif
     void *room=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!room)return "LOW MEMORY";
@@ -133,16 +148,17 @@ static const char *id_connect(char mode,const char *pin)
     RoomExchange exchange;
     uint32_t flag=0;
 #ifdef TN_PS_TASK
-    if(id_kind==M_PS){
+    if(id_kind==M_PS)flag=0xdb3;
+    if(play){
         PsRoom *ps=room;
         memset(&ps->link,0,sizeof ps->link);
         ps->link.e=e;
         pages=&ps->pages;started=&ps->link.started;exchange=ps_exchange;
-        flag=0xdb3;
     }else
 #endif
     {
         IdRoom *id=room;
+        id->ps_pair=flag?mode:0;
         id_reset(&id->link,e);
         pages=&id->pages;started=&id->link.started;exchange=id_exchange;
     }
@@ -155,7 +171,7 @@ static const char *id_connect(char mode,const char *pin)
         id_pages_begin(pages,e);
         tc_ir_setup(flag,id_ctx);tc_ir_quiet=1;
 #ifdef TN_PS_TASK
-        if(flag)irl_ps=&((PsRoom *)room)->link;
+        if(play)irl_ps=&((PsRoom *)room)->link;
         else
 #endif
             irl_id=&((IdRoom *)room)->link;

@@ -54,10 +54,10 @@ static void irl_game_end(void){radio=false;}
 bool irl_plus_stopped(void){return !radio;}
 static bool irl_plus_idle(bool armed){return armed && radio;}
 static void irl_game_start(unsigned x,unsigned y,int type,TaskHandle_t task){
-    assert(!radio && type==(s_date_plus?M_PLUS:scenario==15?M_PS:3) && task==s_emu_task_h);radio=true;
+    assert(!radio && type==(s_date_plus?M_PLUS:scenario>=15?M_PS:3) && task==s_emu_task_h);radio=true;
 }
 uint8_t tc_ir_touched;
-void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);}
+void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);if(scenario>=15)assert(flag==0xdb3 && !ptr);}
 void tc_ir_off(void){}
 void (*tc_flash_hook)(Emu *,int,uint32_t);
 void (*tc_lcd_done_hook)(Emu *,int,int,int,int);
@@ -80,6 +80,7 @@ void periph_rtc_ms(Emu *e){}
 void periph_buttons(Emu *e,uint8_t k){e->btn_mask=k;}
 #include "../r88/uart.inc"
 #include "../r92/live.inc"
+#include "ps_peer.h"
 bool tc_run(Emu *e,uint64_t until){
     if(irl_ps)return ps_fake_uart(e,until);
     if(irl_id)return uart_tick(e,until);
@@ -161,6 +162,16 @@ static void test_room_ui(void){
         s_emu->ioram[0x277]=0x0c;
         s_emu->cmu.mclk_hz=18432000;
         assert(id_armed(s_emu));
+        if(scenario>=16){
+            uint32_t stack[9]={4,0,0x02500a40};
+            s_emu->pc=0x02500fc6;s_emu->sp=0x4e00;
+            s_emu->a0ram[0xe62]=1;
+            s_emu->a0ram[0xe63]=mode=='A'?0x15:mode=='O'||mode=='Q'?0x16:0x14;
+            stack[6]=mode=='A'?0x024fe710:mode=='S'?0x024fe5be:mode=='N'?0x024fe55e:0x024fe618;
+            stack[8]=mode=='Q'?0x024ffd0c:0x024ffa34;
+            memcpy(s_emu->a0ram+s_emu->sp,stack,sizeof stack);
+            assert(ps_online_mode(s_emu)==mode);
+        }
     }
     s_ready=heap_caps_calloc(1,32768,MALLOC_CAP_SPIRAM);
     s_emu->lcd.gram=s_gram=heap_caps_calloc(1,32768,MALLOC_CAP_SPIRAM);
@@ -200,8 +211,8 @@ static void test_room_ui(void){
 
 static void test_plus(void){test_room_ui();}
 static void test_id(void){
-    const char *pairs[]={"II","VI","LL","FF","GR","MM"};
-    s_date_plus=false;id_kind=3;
+    const char *pairs[]={"II","VI","LL","FF","GR","MM",NULL,"SN","NS","AA","OO","QQ"};
+    s_date_plus=false;id_kind=scenario>=16?M_PS:3;
     id_offer=mode=pairs[scenario-9][role!='H'];
     test_room_ui();
 }

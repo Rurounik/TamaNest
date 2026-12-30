@@ -135,7 +135,7 @@ static void vlcd_rect(int x,int y,int w,int h,int c){
 static int connected,step;
 static char pin[7],role,mode;
 static void vlcd_text(int x,int y,const char *s,int c){
-    if(!strcmp(s,"CONNECTED") || !strcmp(s,"B START")){connected=1;puts("TN PAIRED");}
+    if(!strcmp(s,"CONNECTED") || !strcmp(s,"B START") || !strcmp(s,"B MARRY?")){connected=1;puts("TN PAIRED");}
     if(!strcmp(s,"ERROR"))puts("TN ERROR");
     if(y==68 && strlen(s)==6 && strspn(s,"0123456789")==6){
         printf("TN PIN %s\n",s);fflush(stdout);
@@ -146,7 +146,7 @@ static void vlcd_text_center(int y,const char *s,int c){vlcd_text((VL-8*strlen(s
 static void vlcd_present(void){}
 static uint8_t keys_poll(void){
     step++;
-    if(connected && ((role=='H')==(scenario>=5?(scenario&1)!=0:mode=='D'))){connected=0;if(scenario>=9)puts("TN START");return s_keys=2;}
+    if(connected && (scenario>=16 || (role=='H')==(scenario>=5?(scenario&1)!=0:mode=='D'))){connected=0;if(scenario>=9)puts("TN START");return s_keys=2;}
     return s_keys=0;
 }
 static bool touch_panel(int *x,int *y){
@@ -195,7 +195,7 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=15);
+    assert(scenario<=20);
     if(scenario>=5){
         memcpy(pin,line+2,6);
         if(scenario==15){

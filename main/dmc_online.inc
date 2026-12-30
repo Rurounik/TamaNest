@@ -45,6 +45,11 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
             if(!pad){
                 const char *title=mode==DMC_PORT_PEN?"PENDULUM ONLINE":
                     mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
+                    mode=='S'?"P'S EXCHANGE GIVE":
+                    mode=='N'?"P'S EXCHANGE RECEIVE":
+                    mode=='A'?"P'S PROPOSE":
+                    mode=='O'?"VISIT - HOST IS HOME":
+                    mode=='Q'?"P'S GOODBYE":
                     mode=='H'?"HEXAGONTCHI ONLINE":
                     mode=='I'||mode=='V'?"iD ONLINE":
                     mode=='L'?"iD L PLAY ONLINE":
@@ -271,7 +276,7 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
     if(ws){
         /* Register in the upgrade. Never log the PIN or put it in the URL. */
         char header[32];
-        bool ps=mode=='W' || (mode>='2' && mode<='4');
+        bool ps=strchr("WSNAOQ",mode)!=NULL || (mode>='2' && mode<='4');
         bool stream=strchr("IVLGRFM",mode)!=NULL;
         snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
