@@ -7,7 +7,11 @@ grep -E '^(# )?CONFIG_(MBEDTLS_|WS_|SPIRAM|FREERTOS_HZ=|ESP_DEFAULT_CPU_FREQ_MHZ
 if [ "$CROSS" = off ]; then
     sed -i '/CROSS_SIGNED_VERIFY/d' selected
 fi
+# GDMA reads of PSRAM by the S3 hash peripheral fail in this QEMU build.
+# Isolate the peripheral without relaxing certificate or name validation.
+sed -i '/CONFIG_MBEDTLS_HARDWARE_SHA/d' selected
 cat >>selected <<'CFG'
+# CONFIG_MBEDTLS_HARDWARE_SHA is not set
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ETH_USE_OPENETH=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
@@ -20,7 +24,7 @@ idf.py -DSDKCONFIG_DEFAULTS=selected build >build.log 2>&1 || {
     tail -35 build.log
     exit 1
 }
-grep -E 'CONFIG_MBEDTLS_(CERTIFICATE_BUNDLE|EXTERNAL_MEM_ALLOC)|CONFIG_SPIRAM_MODE_OCT|CONFIG_ETH_USE_OPENETH' sdkconfig
+grep -E 'CONFIG_MBEDTLS_(CERTIFICATE_BUNDLE|EXTERNAL_MEM_ALLOC|HARDWARE_SHA)|CONFIG_SPIRAM_MODE_OCT|CONFIG_ETH_USE_OPENETH' sdkconfig
 if [ "$CROSS" = on ]; then
     grep -qx 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' sdkconfig
 else
@@ -28,6 +32,7 @@ else
 fi
 grep -qx 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y' sdkconfig
 grep -qx 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' sdkconfig
+grep -qx '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' sdkconfig
 cd build
 python3 - <<'PY'
 from pathlib import Path

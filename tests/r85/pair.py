@@ -56,11 +56,13 @@ for mode in "DP":
             print('HOST displayed six digits after %.2fs'%(time.monotonic()-start),flush=True)
             time.sleep(2)
             j.command('J'+mode+pin)
-            h.wait('TN PAIRED')
+            # Report the actual JOIN failure before HOST's room expires.
             j.wait('TN PAIRED')
+            h.wait('TN PAIRED')
+            paired=time.monotonic()
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)
-            print(mode,'two ESP32-S3 VMs passed (4 records and confirmation)')
+            print(mode,'two ESP32-S3 VMs passed (4 records and confirmation), %.2fs from pairing'%(time.monotonic()-paired))
         except RuntimeError:
             # This arm isolates the legacy IDF setting. An unrelated failure
             # (DNS, device boot, handshake timeout etc.) must still fail CI.
