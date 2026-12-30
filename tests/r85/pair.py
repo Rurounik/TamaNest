@@ -50,6 +50,14 @@ cases=[
     ("Pen-DMC", "4d0469fa2d153b7b47c71902ae9eca47a81f268509593d9407534d30a3f18bd6"),
     ("Pen-Pen (D)", "eb1a203d4aa7941c07b2710f0c5b1a9567da40992832b6077d3b51a98fcaa887"),
 ]
+# Digimon and Plus use different IP budgets. These digests come from
+# two offline Plus cartridges. Include their intervening wakeup request.
+cases += [
+    ("CC", "5f5eeebad4b7cd12f7f0e10e12e7b3f52da7fab8d8fcdfb15ef653197f4a8d44"),
+    ("HH", "9f577f16dbee8fd4a65ae5d4c2a295190fcab51b02a129b6091885968703402b"),
+    ("TC", "18390af9c0e76535a9fe8245f64ca30c0821419332836c547d220f8b6365257d"),
+    ("CT", "027ea0526d6b08baa93990689713e1e343bf6b7aa2cfd240132fc7019ad413ee"),
+]
 for index,(label,digest) in enumerate(cases):
     mode="P" if index==1 else "D"
     deadline=time.monotonic()+110
@@ -70,6 +78,19 @@ for index,(label,digest) in enumerate(cases):
             j.wait('TN PAIRED')
             h.wait('TN PAIRED')
             paired=time.monotonic()
+            if index>=5:
+                first=0 if index%2 else 1
+                h.wait('TN PASS H '+label[first])
+                j.wait('TN PASS J '+label[1-first])
+                frames=sorted((int(t),f) for board in (h,j) for line in board.log
+                              for t,f in re.findall(r'TN PLUS RX ([0-4]) (F[0-9a-f]{48})',line))
+                assert [t for t,_ in frames]==list(range(5))
+                wire=[f for _,f in frames]
+                wire.insert(1,'Y')
+                received=hashlib.sha256(''.join(wire).encode()).hexdigest()
+                assert received==digest
+                print('R86',label,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
+                continue
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)
             frames=sorted((int(t),f) for board in (h,j) for line in board.log

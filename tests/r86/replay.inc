@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Simulate only the native GPIO peripheral in the live test. Byte patterns
+// were captured with fresh, dummy-name test pets in the private S3 run.
+static const char *const traces[4][5]={
+    { // CC
+        "F000625148d009d02286c6c6c6c010b000000000000000010",
+        "F001a54e28d009d02286c6c6c6c010b000000000000000010",
+        "F0023934f8d01b102326c6c6c6c010b00000000000000002f",
+        "F0027daa58d049d02286c6c6c6c010b020000000000000016",
+        "F002c1ed88d05b102326c6c6c6c010b020000000000000035",
+    },
+    { // HH
+        "F00060452ad009c440b6c6c6c6c010b2a000000000000007e",
+        "F001a4b93ad009c440b6c6c6c6c010b2a000000000000007e",
+        "F00239225ad01bf44186c6c6c6c010b2a00000000000000af",
+        "F0027ec18ad049c440b6c6c6c6c010b02000000000000005a",
+        "F002c371fad05bf44186c6c6c6c010b02000000000000008b",
+    },
+    { // TC
+        "F000604528d009c440b6c6c6c6c010b2a000000000000005e",
+        "F001a46de8d009c440b6c6c6c6c010b2a000000000000005e",
+        "F002398128d01a6020c6c6c6c6c010b0000000000000000fe",
+        "F0027e1938d049c440b6c6c6c6c010b02000000000000003a",
+        "F002c2a838d05a6020c6c6c6c6c010b020000000000000004",
+    },
+    { // CT
+        "F000637e18d00b102326c6c6c6c010b00000000000000002e",
+        "F001146ef8d00b102326c6c6c6c010b00000000000000002e",
+        "F001a7d468d01bf44186c6c6c6c010b2a000000000000008f",
+        "F001ed2358d02b102326c6c6c6c010b000000000000000030",
+        "F002311a08d03bf44186c6c6c6c010b2a0000000000000091",
+    },
+};
+static const char pair_modes[4][3]={"CC","HH","TC","CT"};
+enum {M_PLUS=1, SCR_W=480, SCR_H=480};
+static bool s_emu_parked=true,s_emu_task_alive=true,s_date_plus=true,plus_offer=true;
+static bool plus_reanchor,s_present_on=true,s_presenting,s_vlcd_direct,s_hexa;
+static bool s_ready_new,s_ready_big,s_r02_frame_valid,s_lcd_off_shown,s_clock_redraw;
+static bool s_bars_redraw,s_show_all,s_bat_redraw,s_shotbar_on,s_touch_game;
+static int s_pm_ui,s_r02_frame_madctl,s_r02_frame_inv;
+static uint8_t s_btn_mask;
+static int64_t s_ready_t;
+static TaskHandle_t s_emu_task_h;
+static SemaphoreHandle_t s_ready_mtx,s_present_req;
+static uint16_t (*s_gram)[128],(*s_ready)[128];
+static void pm_hold(int lock,bool on){}
+static void touch_enable(bool on){}
+static void bezel_draw(void){}
+static void tone_reset(void){}
+static void panel_fill_black(int x,int y,int w,int h){}
+static void irl_strip_release(bool off){}
+static bool radio=true;
+static void irl_game_end(void){radio=false;}
+bool irl_plus_stopped(void){return !radio;}
+static bool irl_plus_idle(bool armed){return armed && radio;}
+static void irl_game_start(unsigned x,unsigned y,int type,TaskHandle_t task){
+    assert(!radio && type==M_PLUS && task==s_emu_task_h);radio=true;
+}
+uint8_t tc_ir_touched;
+void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);}
+void tc_ir_off(void){}
+void (*tc_flash_hook)(Emu *,int,uint32_t);
+void (*tc_lcd_done_hook)(Emu *,int,int,int,int);
+void (*tc_lcd_row_hook)(Emu *,int,int,int);
+void (*tc_io_write_hook)(Emu *);
+#define tone_hook NULL
+#define flash_hook NULL
+#define lcd_row_hook NULL
+#define lcd_done_hook NULL
+typedef struct {bool touch,down;int64_t a;} PlusInput;
+static bool emu_call_here(void (*fn)(void *),void *arg){fn(arg);return true;}
+PcLink *irl_plus;
+static unsigned record;
+static uint32_t us_of(const char *frame){
+    uint32_t n=0;
+    for(int i=1;i<=8;i++)n=16*n+pc_hex(frame[i]);
+    return n;
+}
+void periph_rtc_ms(Emu *e){}
+void periph_buttons(Emu *e,uint8_t k){e->btn_mask=k;}
+bool tc_run(Emu *e,uint64_t until){
+    PcLink *p=irl_plus;
+    assert(!radio && e==s_emu && p->e==e);
+    e->cycles=until;
+    if(record==5){e->ioram[0x274]=0;return false;}
+    const char *frame=traces[scenario-5][record];
+    unsigned start=us_of(frame);
+    bool tx=p->first==(record<2 || record==3);
+    if(tx){
+        if(pc_now(p)/20<start)return false;
+        uint64_t t=p->origin+20*start;
+        pc_mark(p,1,t);
+        t+=9592*20;pc_mark(p,0,t);t+=2427*20;
+        for(int i=0;i<160;i++){
+            int b=16*pc_hex(frame[9+2*(i/8)])+pc_hex(frame[10+2*(i/8)]);
+            pc_mark(p,1,t);t+=457*20;pc_mark(p,0,t);
+            t+=20*((b>>(i%8))&1?1331:731);
+        }
+        pc_mark(p,1,t);t+=1188*20;pc_mark(p,0,t);
+        e->cycles=t;
+    }else{
+        if(p->rx==PC_EDGES || pc_now(p)<p->edge[PC_EDGES-1])return false;
+        // Reconstruct the received frame independently from the RX edges.
+        assert(p->edge[0]/20==start+5000);
+        char data[PC_WIRE+1];
+        snprintf(data,sizeof data,"F%08x",start);
+        for(int i=0;i<20;i++){
+            uint8_t b=0;
+            for(int j=0;j<8;j++){
+                int k=2+16*i+2*j;
+                if((p->edge[k+2]-p->edge[k])/20>1500)b|=1<<j;
+            }
+            snprintf(data+9+i*2,3,"%02x",b);
+        }
+        assert(!strcmp(data,frame));
+        printf("TN PLUS RX %u %s\n",record,data);
+        pc_low(p,until);
+        if(record==4)e->ioram[0x274]=0;
+    }
+    record++;
+    return false;
+}
+#include "plus_online.inc"
+static void parked(void *arg){
+    for(;;){plus_service();vTaskDelay(1);}
+}
+static void test_plus(void){
+    bool host=role=='H';
+    mode=pair_modes[scenario-5][host==((scenario&1)!=0)?0:1];
+    s_hexa=mode!='C';
+    s_dmc_active=false;
+    s_emu=s_emu_buf;
+    s_emu->dev.ir_gpio=true;
+    s_emu->ioram[0x274]=0x84;
+    s_emu->cmu.mclk_hz=20000000;
+    s_emu->a0ram[0x2de2]=mode=='H';
+    s_ready=heap_caps_calloc(1,32768,MALLOC_CAP_SPIRAM);
+    s_emu->lcd.gram=s_gram=heap_caps_calloc(1,32768,MALLOC_CAP_SPIRAM);
+    assert(s_gram && s_ready);
+    for(int i=0;i<OVL_SLOTS;i++){
+        s_emu->ovl.mem[i]=heap_caps_calloc(1,OVL_SIZE,MALLOC_CAP_SPIRAM);
+        assert(s_emu->ovl.mem[i]);
+    }
+    s_ready_mtx=xSemaphoreCreateMutex();
+    s_present_req=xSemaphoreCreateBinary();
+    assert(xTaskCreatePinnedToCore(parked,"guest",16384,NULL,7,&s_emu_task_h,1)==pdPASS);
+    // Enter through the actual long-A shortcut and touch the room keypad.
+    s_keys=1;
+    assert(!plus_poll(&(PlusInput){0},1000000,true));
+    PlusInput input={.a=1000000,.touch=true};
+    assert(plus_poll(&input,1800000,true));
+    assert(plus_reanchor && s_present_on && !s_vlcd_direct && radio && !irl_plus);
+    assert(s_ready_new && record==5 && !pc_armed(s_emu) && !s_btn_mask);
+    printf("TN PASS %c %c\n",role,mode);
+}

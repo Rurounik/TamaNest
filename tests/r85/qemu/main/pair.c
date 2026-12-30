@@ -115,7 +115,9 @@ static bool rollback;
 bool dmc_online_checkpoint(Dmc *d,bool undo){rollback=undo;return true;}
 
 enum {VL=160,LOW_BAT_PCT=5,DC_PAUSED=2};
-typedef struct {char data[64*1024];} Emu;
+#include "plus_wire.h"
+#define TN_PLUS_TASK 1
+static void plus_dispatch(void (*)(void *),void *);
 static Emu *s_emu_buf,*s_emu;
 static Dmc *dc_guest;
 static bool s_t18,s_cls,s_emu_lent,s_bt_lent,s_dmc_active=true;
@@ -144,7 +146,7 @@ static void vlcd_text_center(int y,const char *s,int c){vlcd_text((VL-8*strlen(s
 static void vlcd_present(void){}
 static uint8_t keys_poll(void){
     step++;
-    if(connected && ((role=='H')==(mode=='D'))){connected=0;return s_keys=2;}
+    if(connected && ((role=='H')==(scenario>=5?(scenario&1)!=0:mode=='D'))){connected=0;return s_keys=2;}
     return s_keys=0;
 }
 static bool touch_panel(int *x,int *y){
@@ -165,6 +167,7 @@ static int wifi_connect(const char *s,const char *p,int ms,const char **why){
 }
 static void wifi_off(void){}
 #include "dmc_online.inc"
+#include "../../../r86/replay.inc"
 
 void app_main(void){
     s_emu_buf=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
@@ -179,7 +182,13 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<5);
+    assert(scenario<9);
+    if(scenario>=5){
+        memcpy(pin,line+2,6);
+        test_plus();
+        fflush(stdout);
+        return;
+    }
     mode=scenario==1?'P':'D';memcpy(pin,line+2,6);
     Dmc pet={.mode=mode};dc_guest=&pet;
     dc_net_menu(&pet);

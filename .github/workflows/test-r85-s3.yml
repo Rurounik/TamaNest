@@ -1,8 +1,8 @@
-name: R85 live ESP32-S3 room pair
+name: R85 and R86 live ESP32-S3 room pair
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
+    paths: ['tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
   workflow_dispatch:
 permissions:
   contents: read
