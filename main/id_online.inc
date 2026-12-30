@@ -135,6 +135,9 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
 #ifdef TN_PS_TASK
 #include "ps_online.inc"
 #endif
+#ifdef TN_4U_TASK
+#include "u4_online.inc"
+#endif
 static const char *id_connect(char mode,const char *pin)
 {
     wifi_creds_load();
@@ -144,6 +147,10 @@ static const char *id_connect(char mode,const char *pin)
     portal_prepare();
     const bool plus=pc_carrier(mode);
     size_t bytes=sizeof(IdRoom);
+#ifdef TN_4U_TASK
+    const bool four=s_emu->dev.nfc_pn512;
+    if(four)bytes=sizeof(U4Room);
+#endif
 #ifdef TN_PS_TASK
     const bool play=id_kind==M_PS && (mode=='W' || (mode>='2' && mode<='4'));
     if(play)bytes=sizeof(PsRoom);
@@ -162,6 +169,16 @@ static const char *id_connect(char mode,const char *pin)
     uint32_t flag=0;
 #ifdef TN_PS_TASK
     if(id_kind==M_PS)flag=0xdb3;
+#endif
+#ifdef TN_4U_TASK
+    if(four){
+        U4Room *r=room;
+        r->mode=mode;
+        memset(&r->link,0,offsetof(U4Link,data));
+        pages=&r->pages;started=&r->link.started;exchange=u4_exchange;
+    }else
+#endif
+#ifdef TN_PS_TASK
     if(play){
         PsRoom *ps=room;
         memset(&ps->link,0,sizeof ps->link);
@@ -189,6 +206,13 @@ static const char *id_connect(char mode,const char *pin)
         tc_io_write_hook=NULL;tc_flash_hook=NULL;
         tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
         id_pages_begin(pages,e);
+#ifdef TN_4U_TASK
+        if(four){
+            error=colour_room(mode,pin,room,exchange,started);
+            if(*started)tc_dep_end(!error);
+        }else
+#endif
+        {
         tc_ir_setup(flag,plus?0:id_ctx);tc_ir_quiet=1;
 #ifdef TN_PS_TASK
         if(play)irl_ps=&((PsRoom *)room)->link;
@@ -208,6 +232,7 @@ static const char *id_connect(char mode,const char *pin)
             irl_plus=NULL;
             e->dev.ir_gpio=backup->original.dev.ir_gpio;
             e->dev.ir_gpio_rx_bit=backup->original.dev.ir_gpio_rx_bit;
+        }
         }
         id_pages_end(!error);
         tc_io_write_hook=tone_hook;tc_flash_hook=flash_hook;

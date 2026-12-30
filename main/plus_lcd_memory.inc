@@ -8,7 +8,7 @@ static bool colour_move(uint32_t caps)
 {
     Emu *old=s_emu;
 #ifdef TN_ID_TASK
-    if(!s_date_plus && !id_kind)return false;
+    if(!s_date_plus && !id_kind && !(old && old->dev.nfc_pn512))return false;
 #else
     if(!s_date_plus)return false;
 #endif

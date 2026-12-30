@@ -143,6 +143,16 @@ static void plus_menu(void *arg)
     if(!s_emu_parked || !s_emu || !s_emu_task_alive ||
        !__atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE))return;
     char mode;
+#ifdef TN_4U_TASK
+    const bool four=s_emu->dev.nfc_pn512;
+    if(four){
+        mode=tn4u_online_offer(s_emu);
+        if(!mode || mode!=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE))return;
+        u4_dismiss=mode;
+    }else
+#else
+    const bool four=false;
+#endif
     if(s_date_plus){
         if(!irl_plus_idle(pc_armed(s_emu)))return;
         mode=pc_mode(s_emu,s_hexa);
@@ -169,10 +179,10 @@ static void plus_menu(void *arg)
     pm_hold(s_pm_ui,true);
     tone_reset();
     // Stop the local radio before asking for a room. Never run two drivers.
-    irl_game_end();
+    if(!four)irl_game_end();
     const char *error=NULL;
     char pin[7]={0};
-    if(!irl_plus_stopped())error="RADIO BUSY";
+    if(!four && !irl_plus_stopped())error="RADIO BUSY";
     else if(dc_net_choose(pin,mode)){
         irl_strip_release(true);
 #ifdef TN_ID_TASK
@@ -188,6 +198,7 @@ static void plus_menu(void *arg)
         while(esp_timer_get_time()<until && !keys_poll() && !s_power_req && !s_low_exit)vTaskDelay(pdMS_TO_TICKS(10));
     }
     dc_release_keys();
+    if(!four){
     tc_ir_touched=0;
 #ifdef TN_ID_TASK
 #ifdef TN_PS_TASK
@@ -198,6 +209,7 @@ static void plus_menu(void *arg)
     else
 #endif
         irl_game_start(0,0,M_PLUS,s_emu_task_h);
+    }
     tone_reset();
     s_btn_mask=0;
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
@@ -231,6 +243,17 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     bool tap=finger && !input->down && !s_keys && !s_btn_mask;
     input->down=finger;
     bool hold=dc_net_hold(&input->a,offer,s_keys,now);
+#ifdef TN_4U_TASK
+    if(s_emu->dev.nfc_pn512){
+        char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
+        if(!mode || mode=='r')u4_dismiss=0;
+        // The native ATR window is shorter than a human reaction. Park
+        // immediately on the first offer, allow an explicit tap to retry.
+        hold=offer && mode && !(s_keys&4) &&
+            (mode=='r'?u4_request:mode!=u4_dismiss);
+        if(!mode || (offer && (hold || tap)))u4_request=false;
+    }
+#endif
     if(!hold && !tap)return false;
     input->a=0;
     s_btn_mask=0;

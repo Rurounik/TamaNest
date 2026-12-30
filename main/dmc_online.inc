@@ -32,6 +32,18 @@ static bool dc_net_cancel(void)
 }
 /* A moves focus and B selects. C backs out. One hit per touch, even if
  * the finger remains on the panel while changing screens. */
+static const char *u4_title(char mode)
+{
+    switch(mode){
+    case 'g':return "4U GREETING";
+    case 'r':return "4U RECEIVE";
+    case 'd':return "4U DRESS UP";
+    case 's':case 'l':return "4U DRESS UP 2";
+    case 'a':case 'm':return "4U PROPOSE";
+    case 'p':return "4U PHOTO";
+    default:return "4U EXCHANGE";
+    }
+}
 static bool dc_net_choose(char pin[7],uint8_t mode)
 {
     // P's assigns roles and the room size in its own PLAY menu.
@@ -45,6 +57,7 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
             if(!pad){
                 const char *title=mode==DMC_PORT_PEN?"PENDULUM ONLINE":
                     mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
+                    mode>='a' && mode<='z'?u4_title(mode):
                     mode=='U'?"P'S + iD L PLAY":
                     mode=='B'?"P'S + iD L PROPOSE":
                     mode=='X'?"iD / iD L + COLOR":
@@ -66,7 +79,7 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
                     if(focus==k)vlcd_frame(4,29+k*54,152,49,2);
                     dc_net_big(-1,45+k*54,k?"JOIN":"HOST");
                 }
-                vlcd_text_center(143,"C  LOCAL",2);
+                vlcd_text_center(143,mode>='a' && mode<='z'?"C  BACK":"C  LOCAL",2);
             }else{
                 char digits[]="------";
                 memcpy(digits,pin,n);
@@ -280,11 +293,12 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
     if(ws){
         /* Register in the upgrade. Never log the PIN or put it in the URL. */
         char header[32];
+        bool four=mode>='a' && mode<='z';
         bool ps=strchr("WSNAOQ",mode)!=NULL || (mode>='2' && mode<='4');
         bool stream=strchr("IVLGRFMUB",mode)!=NULL;
-        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
+        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",four?"U":stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
-        esp_transport_ws_set_path(ws,battle?"/battle":stream?"/id":ps?"/ps":"/plus-color");
+        esp_transport_ws_set_path(ws,battle?"/battle":four?"/4u":stream?"/id":ps?"/ps":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
         int rc;
 #ifdef ESP_PLATFORM

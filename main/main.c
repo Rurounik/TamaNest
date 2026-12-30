@@ -67,7 +67,10 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#define TN_REVISION "R95"
+#define TN_4U_TASK 1
+static char u4_offer,u4_dismiss;
+static bool u4_request;
+#define TN_REVISION "R96"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -6993,6 +6996,8 @@ static void emu_task(void *arg)
     int64_t  irl_defer = 0;            /* (infrared link) lag put aside during an exchange, skipped after it */
     uint64_t plus_since=0;
     id_offer=0;
+    u4_request=false;u4_dismiss=0;
+    __atomic_store_n(&u4_offer,0,__ATOMIC_RELEASE);
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     bool ps_visit_checked = false;      /* one verification per completed Designer exchange */
     uint64_t gns = 0;                  /* guest time (ns) */
@@ -7059,7 +7064,12 @@ static void emu_task(void *arg)
                          (unsigned long)(tc_hle.mix_direct-mix_direct_begin),(unsigned long)mix_peak_lag);
             }
         }
-        if (s_emu->dev.nfc_pn512) tn4u_ble_service(s_emu, now);   /* (4U NFC: Bluetooth link, BUMP) */
+        if(s_emu->dev.nfc_pn512){
+            tn4u_ble_service(s_emu,now);
+            char mode=s_time_warp==1?tn4u_online_offer(s_emu):0;
+            __atomic_store_n(&u4_offer,mode,__ATOMIC_RELEASE);
+            __atomic_store_n(&plus_offer,mode!=0,__ATOMIC_RELEASE);
+        }
         owed += (now - last) * 1000 * (mix_guard ? 1 : s_time_warp);
         if (s_tr_t0 && owed / 1000 > s_tr_behind_max) { s_tr_behind_max = (int32_t)(owed / 1000); s_tr_behind_at = (int32_t)((now - s_tr_t0) / 1000); }
 #if TL_DEVLOG
@@ -9929,7 +9939,7 @@ static void game_loop_run(void)
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
         }
-        if(s_emu && !s_t18 && !s_cls && (s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))) &&
+        if(s_emu && !s_t18 && !s_cls && (s_emu->dev.nfc_pn512 || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))) &&
            plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
             qm_hold=s_keys;
             continue;
@@ -15490,7 +15500,7 @@ static void quick_menu_body(void)
         const char *xp = export_armed ? IC_EXPORT " EXPORT: B AGAIN" : IC_EXPORT " EXPORT SAVE";
         /* item list built per pass: ids, so optional items (points, test items) can come and go */
         enum { Q_POWEROFF = 100, Q_PS_HELP, Q_PD_LANG, Q_VP_HELP, Q_VP_LANG };
-        enum { Q_BRIGHT, Q_SOUND, Q_SCREEN, Q_BORDER, Q_EXTRAS, Q_POINTS, Q_DLC, Q_BUMP, Q_GMENU, Q_SHOT, Q_GIF, Q_HEART, Q_SNAP5, Q_SNAP10, Q_DMCHILD, Q_QUIT, Q_RESTART, Q_EXPORT, Q_INFO };
+        enum { Q_BRIGHT, Q_SOUND, Q_SCREEN, Q_BORDER, Q_EXTRAS, Q_POINTS, Q_DLC, Q_BUMP, Q_4U_RECEIVE, Q_GMENU, Q_SHOT, Q_GIF, Q_HEART, Q_SNAP5, Q_SNAP10, Q_DMCHILD, Q_QUIT, Q_RESTART, Q_EXPORT, Q_INFO };
         const char *items[22]; int ids[22], n = 0;
         items[n] = b;  ids[n++] = Q_BRIGHT;
         items[n] = so; ids[n++] = Q_SOUND;
@@ -15514,7 +15524,10 @@ static void quick_menu_body(void)
         if (care) { items[n] = gp; ids[n++] = Q_POINTS; }
         if (pet_known()) { items[n] = IC_ABOUT " GAME INFO"; ids[n++] = Q_INFO; }
         if (s_cls ? cls_has_figures() : s_t18 ? dlc_game_dir() != NULL : dlc_device(s_emu) != NULL) { items[n] = dl; ids[n++] = Q_DLC; }
-        if (s_emu && !s_t18 && !s_cls && s_emu->dev.nfc_pn512) { items[n] = IC_NFC " BUMP"; ids[n++] = Q_BUMP; }   /* (4U / 4U+) */
+        if (s_emu && !s_t18 && !s_cls && s_emu->dev.nfc_pn512) {
+            items[n] = IC_NFC " 4U WI-FI"; ids[n++] = Q_4U_RECEIVE;
+            items[n] = IC_NFC " BUMP"; ids[n++] = Q_BUMP;
+        }
         if (s_cls && s_cls_info && s_cls_info->kind == CLS_DEVIL) { items[n] = IC_PLAY " GAME MENU"; ids[n++] = Q_GMENU; }   /* (the phone game's menu key) */
         items[n] = shotbar_possible() ? IC_CAMERA " SCREENSHOT" : IC_CAMERA " SCREENSHOT IN 3S"; ids[n++] = Q_SHOT;
         static char gl[24]; list_item(gl, sizeof gl, IC_CHILD " GIF LENGTH", s_gif_sec == 3 ? "3S" : s_gif_sec == 10 ? "10S" : "5S");
@@ -15588,6 +15601,14 @@ static void quick_menu_body(void)
         else if (id == Q_POINTS) { if (pet_tools_menu()) break; }
         else if (id == Q_INFO) game_info_screen();
         else if (id == Q_DLC) { if (s_cls) figures_menu(); else dlc_menu(); }
+        else if(id==Q_4U_RECEIVE){
+            if(__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE)!='r'){
+                tool_msg(IC_NFC " 4U WI-FI","RECEIVE AT HOME WITH YOUR PET AWAKE. TO SEND, CHOOSE A 4U ACTIVITY IN THE GAME.",NULL);
+                continue;
+            }
+            u4_request=true;
+            break;
+        }
         else if (id == Q_BUMP) {
             /* 4U / 4U+ BUMP (Rurounik's native BUMP; from the menu since 2026-12-19, was a 2 s touch hold): the game
              * must be on its home room with the pet awake; the request waits up to 4 s for that after the menu closes */

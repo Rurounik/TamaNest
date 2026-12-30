@@ -1,4 +1,4 @@
-name: Digimon-Color R95 P's, iD L and Plus Color online
+name: Digimon-Color R96 4U and 4U+ online
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R95
+            rev: R96
           - board: lcd
-            rev: R95
+            rev: R96
     env:
       BOARD: ${{ matrix.board }}
     steps:

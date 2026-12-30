@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "tc.h"
 void tn4u_ble_begin(Emu *e, const char *rom_path);
+char tn4u_online_offer(Emu *e);
 void tn4u_ble_service(Emu *e, long long now);
 void tn4u_ble_end(void);
 bool tn4u_ble_touch_allowed(void);
