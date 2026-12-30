@@ -43,7 +43,12 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
             if(!pad){
                 const char *title=mode==DMC_PORT_PEN?"PENDULUM ONLINE":
                     mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
-                    mode=='H'?"HEXAGONTCHI ONLINE":"PLUS COLOR ONLINE";
+                    mode=='H'?"HEXAGONTCHI ONLINE":
+                    mode=='I'||mode=='V'?"iD ONLINE":
+                    mode=='L'?"iD L PLAY ONLINE":
+                    mode=='F'?"iD L PHOTO ONLINE":
+                    mode=='G'||mode=='R'?"iD L ITEM ONLINE":
+                    mode=='M'?"iD L ONLINE":"PLUS COLOR ONLINE";
                 vlcd_text_center(9,title,2);
                 for(int k=0;k<2;k++){
                     vlcd_rect(4,29+k*54,152,49,1);
@@ -259,7 +264,7 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
         char header[32];
         snprintf(header,sizeof header,"X-TamaNest: %c%c%.6s\r\n",pin[0]?'J':'H',mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
-        esp_transport_ws_set_path(ws,battle?"/battle":"/plus-color");
+        esp_transport_ws_set_path(ws,battle?"/battle":strchr("IVLGRFM",mode)?"/id":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
         int rc;
 #ifdef ESP_PLATFORM

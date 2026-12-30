@@ -67,11 +67,13 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#if CONFIG_TAMANEST_BOARD_LCD154
-#define TN_REVISION "R87"
-#else
-#define TN_REVISION "R86"
-#endif
+#define TN_REVISION "R88"
+#include "id_wire.h"
+#define TN_ID_TASK 1
+static uint32_t id_rv,id_ctx;
+static uint8_t id_kind;
+static char id_offer;
+extern bool irl_id_idle(void);
 typedef struct { bool touch,down; int64_t a; } PlusInput;
 static bool plus_poll(PlusInput *input,int64_t now,bool allowed);
 static void plus_service(void);
@@ -6989,6 +6991,7 @@ static void emu_task(void *arg)
     int64_t  owed = 0;                 /* real time (ns) the guest still has to catch up */
     int64_t  irl_defer = 0;            /* (infrared link) lag put aside during an exchange, skipped after it */
     uint64_t plus_since=0;
+    id_offer=0;
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     bool ps_visit_checked = false;      /* one verification per completed Designer exchange */
     uint64_t gns = 0;                  /* guest time (ns) */
@@ -7236,6 +7239,21 @@ static void emu_task(void *arg)
                     bool offer=irl_plus_idle(armed) && s_time_warp==1 &&
                         elapsed>=2000000 && elapsed<138000000 && !(s_btn_mask&2);
                     __atomic_store_n(&plus_offer,offer,__ATOMIC_RELEASE);
+                }else if(id_kind){
+                    // An interrupt may temporarily leave the native wait PC.
+                    // Latch only within this STAND BY, until local IR starts.
+                    if(!id_armed(s_emu) || !irl_id_idle()){
+                        plus_since=0;
+                        id_offer=0;
+                    }else{
+                        char match=id_wait_mode(s_emu,id_rv);
+                        if(match)id_offer=match;
+                        if(!plus_since)plus_since=s_emu->cycles;
+                    }
+                    uint64_t elapsed=s_emu->cycles-plus_since;
+                    bool offer=id_offer && s_time_warp==1 && !(s_btn_mask&2) &&
+                        elapsed>=1843200 && elapsed<127180800;
+                    __atomic_store_n(&plus_offer,offer,__ATOMIC_RELEASE);
                 }
                 if (ps_visit_checked) {
                     if (s_emu->ioram[0xb15]) ps_visit_checked=false; /* next UART session */
@@ -7334,7 +7352,7 @@ static void emu_task(void *arg)
         if (s_emu_job) {
             s_emu_job(s_emu_job_arg);
             if(plus_reanchor){
-                // pc_step already serviced guest RTC ticks during the link.
+                // The online exchange already serviced RTC ticks during the link.
                 // Do not replay time spent waiting for Wi-Fi or the other user.
                 last=esp_timer_get_time();owed=0;irl_defer=0;plus_reanchor=false;
                 memset(&r02_gate,0,sizeof r02_gate);r02_colour_area=0;
@@ -9280,6 +9298,7 @@ static bool game_start(const char *filename)
     g_tc_bat_adc = 0x350;                          /* healthy battery for the game (BATTERY TEST resets) */
     s_bar_hunger = s_bar_happy = s_bar_loc = s_bar_hmax = s_bar_cm = -1; s_bars_wait_frame = false; s_bars_shown_loc = 0; s_pet_ok = false; s_name_tab = -1; pet_frames_seed(filename);
     mix_pet = mix_identify(s_emu);
+    id_kind=0;id_ctx=id_rv=0;
     s_date_plus = rom_is_plus(filename);
     s_pet_shift = rom_info(filename)->m == M_HEXA ? 4 : 0;
     s_hexa = rom_info(filename)->m == M_HEXA;
@@ -9363,6 +9382,9 @@ static bool game_start(const char *filename)
         else if (rv == 0x024BD18Au || rv == 0x024C14F6u) cx = 0x84314u;   /* iD L 15th Anniversary, Princess Spacy */
         else if (rom_info(filename)->m == M_ID) cx = 0x842BCu;
         else if (rom_info(filename)->m == M_IDM) cx = 0x842B8u;
+        if(cx && (b==M_ID || b==M_IDL)){
+            id_kind=(uint8_t)b;id_ctx=cx;id_rv=rv;
+        }
         irl_game_start(mf, cx, (uint8_t)b, NULL);
     }
     s_btn_mask = 0;
@@ -9905,7 +9927,7 @@ static void game_loop_run(void)
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
         }
-        if(s_emu && !s_t18 && !s_cls && s_date_plus &&
+        if(s_emu && !s_t18 && !s_cls && (s_date_plus || (id_kind && s_bar_game==3)) &&
            plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
             qm_hold=s_keys;
             continue;

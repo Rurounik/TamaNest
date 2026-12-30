@@ -22,6 +22,8 @@
 #include "esp_attr.h"
 #include "tc.h"
 #include "plus_wire.h"
+#include "id_wire.h"
+IdLink *irl_id;
 PcLink *irl_plus;  /* Set only with the emulator parked and ESP-NOW stopped. */
 static bool plus_sent;
 #include "wifi_update.h"
@@ -143,10 +145,11 @@ static void mk_take(const uint8_t *d, unsigned n, int32_t off)   /* events from 
 
 /* ---- core side (emulator task) ---- */
 static inline bool rx_due(void) { return s_rx_h != s_rx_t && (int32_t)(s_run - s_rx_st[s_rx_h % sizeof s_rx]) >= 0; }
-int tc_ir_avail(void) { return rx_due(); }
-int tc_ir_in(void) { if (!rx_due()) return -1; n_rxb++; return s_rx[s_rx_h++ % sizeof s_rx]; }
+int tc_ir_avail(void) { return irl_id ? id_avail(irl_id) : rx_due(); }
+int tc_ir_in(void) { if(irl_id)return id_get(irl_id); if (!rx_due()) return -1; n_rxb++; return s_rx[s_rx_h++ % sizeof s_rx]; }
 void tc_ir_out(uint8_t b)
 {
+    if(irl_id){id_tx(irl_id,b);return;}
     if (s_tx_n < sizeof s_tx) s_tx[s_tx_n++] = b;
     n_txb++;
     s_use_t = s_act_t = esp_timer_get_time();
@@ -350,6 +353,11 @@ bool irl_plus_idle(bool armed)
     if(!armed)plus_sent=false;
     return armed && s_gpio && s_game && !s_lk_on && !plus_sent && !s_tx_n &&
         s_mh==s_mt && atomic_load(&s_qh)==atomic_load(&s_qt);
+}
+bool irl_id_idle(void)
+{
+    return s_game && !s_gpio && !s_lk_on && !s_tx_n && s_rx_h==s_rx_t &&
+        atomic_load(&s_qh)==atomic_load(&s_qt);
 }
 bool irl_plus_stopped(void)
 {

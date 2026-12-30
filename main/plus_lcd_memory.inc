@@ -7,12 +7,17 @@ static bool plus_lcd_external;
 static bool plus_lcd_move(uint32_t caps)
 {
     Emu *old=s_emu;
-    if(!old || old!=s_emu_buf || !s_date_plus || !s_emu_parked || s_present_on ||
+#ifdef TN_ID_TASK
+    if(!s_date_plus && !id_kind)return false;
+#else
+    if(!s_date_plus)return false;
+#endif
+    if(!old || old!=s_emu_buf || !s_emu_parked || s_present_on ||
        s_emu_lent || s_bt_lent || s_snap_req || s_save_hold || irl_plus)return false;
     Emu *next=heap_caps_malloc(sizeof(*next),caps|MALLOC_CAP_8BIT);
     if(!next)return false;
     memcpy(next,old,sizeof(*next));
-    // The Plus interpreter can fetch instructions from guest RAM. Its
+    // The colour interpreter can fetch instructions from guest RAM. Its
     // current window and date pointer may refer to the old allocation.
     // ROM, overlay slots and LCD GRAM have independent allocations.
     uintptr_t delta=(uintptr_t)old->fw_ptr-(uintptr_t)old;

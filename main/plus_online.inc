@@ -55,6 +55,31 @@ _Static_assert(sizeof(PlusSnapshot)==sizeof(Emu)+SAVE_POOL_BYTES+SAVE_GRAM_BYTES
 typedef struct { PcLink link; PlusSnapshot snapshot; } PlusCheckpoint;
 #endif
 
+static esp_err_t colour_station(const char **why)
+{
+    g_wifi_lean=true;
+#if CONFIG_TAMANEST_BOARD_LCD154
+    esp_err_t status=wifi_on();
+    if(status!=ESP_OK){
+        wifi_off();
+        vTaskDelay(pdMS_TO_TICKS(120));
+        status=wifi_on();
+    }
+    if(status!=ESP_OK){
+        static char reason[21];
+        snprintf(reason,sizeof reason,"WI-FI START %04X",(unsigned)status&65535u);
+        *why=reason;
+    }else status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,why);
+#else
+    esp_err_t status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,why);
+#endif
+    g_wifi_lean=false;
+    return status;
+}
+#ifdef TN_ID_TASK
+#include "id_online.inc"
+#endif
+
 static const char *plus_connect(char mode,const char *pin)
 {
     wifi_creds_load();
@@ -86,23 +111,7 @@ static const char *plus_connect(char mode,const char *pin)
 #if !CONFIG_TAMANEST_BOARD_LCD154
     portal_prepare();
 #endif
-    g_wifi_lean=true;
-#if CONFIG_TAMANEST_BOARD_LCD154
-    esp_err_t status=wifi_on();
-    if(status!=ESP_OK){
-        wifi_off();
-        vTaskDelay(pdMS_TO_TICKS(120));
-        status=wifi_on();
-    }
-    if(status!=ESP_OK){
-        static char reason[21];
-        snprintf(reason,sizeof reason,"WI-FI START %04X",(unsigned)status&65535u);
-        error=reason;
-    }else status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,&error);
-#else
-    esp_err_t status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,&error);
-#endif
-    g_wifi_lean=false;
+    esp_err_t status=colour_station(&error);
     if(status==ESP_OK){
         // No host LCD, sound or save side effects until both guests finish.
         tc_io_write_hook=NULL;tc_flash_hook=NULL;
@@ -146,8 +155,17 @@ static const char *plus_connect(char mode,const char *pin)
 static void plus_menu(void *arg)
 {
     (void)arg;
-    if(!s_emu_parked || !s_date_plus || !s_emu || !s_emu_task_alive ||
-       !__atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE) || !irl_plus_idle(pc_armed(s_emu)))return;
+    if(!s_emu_parked || !s_emu || !s_emu_task_alive ||
+       !__atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE))return;
+    char mode;
+    if(s_date_plus){
+        if(!irl_plus_idle(pc_armed(s_emu)))return;
+        mode=pc_mode(s_emu,s_hexa);
+    }
+#ifdef TN_ID_TASK
+    else if(id_kind && id_offer && id_armed(s_emu) && irl_id_idle())mode=id_offer;
+#endif
+    else return;
     plus_reanchor=true;
     s_btn_mask=0;
     s_present_on=false;
@@ -155,7 +173,6 @@ static void plus_menu(void *arg)
     s_vlcd_direct=true;
     pm_hold(s_pm_ui,true);
     tone_reset();
-    const char mode=pc_mode(s_emu,s_hexa);
     // Stop the local radio before asking for a room. Never run two drivers.
     irl_game_end();
     const char *error=NULL;
@@ -163,7 +180,11 @@ static void plus_menu(void *arg)
     if(!irl_plus_stopped())error="RADIO BUSY";
     else if(dc_net_choose(pin,mode)){
         irl_strip_release(true);
-        error=plus_connect(mode,pin);
+#ifdef TN_ID_TASK
+        if(!s_date_plus)error=id_connect(mode,pin);
+        else
+#endif
+            error=plus_connect(mode,pin);
         irl_strip_release(false);
     }
     if(error){
@@ -173,7 +194,11 @@ static void plus_menu(void *arg)
     }
     dc_release_keys();
     tc_ir_touched=0;
-    irl_game_start(0,0,M_PLUS,s_emu_task_h);
+#ifdef TN_ID_TASK
+    if(!s_date_plus)irl_game_start(0,id_ctx,id_kind,s_emu_task_h);
+    else
+#endif
+        irl_game_start(0,0,M_PLUS,s_emu_task_h);
     tone_reset();
     s_btn_mask=0;
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
