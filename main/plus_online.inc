@@ -149,6 +149,14 @@ static void plus_menu(void *arg)
         mode=tn4u_online_offer(s_emu);
         if(!mode || mode!=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE))return;
         u4_dismiss=mode;
+        if(arg){
+            // Deferred until parked. Starting the touch chip costs 120 ms
+            // and the native game may otherwise expire during that delay.
+            PlusInput *input=arg;
+            s_touch_game=true;
+            touch_enable(true);
+            input->touch=true;
+        }
     }else
 #else
     const bool four=false;
@@ -232,6 +240,16 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
 {
     bool offer=allowed && __atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE) &&
         !s_shotbar_on && !s_low_exit && !s_power_req && !s_lcd_off_shown;
+#ifdef TN_4U_TASK
+    if(offer && !input->touch && s_emu->dev.nfc_pn512 && !(s_keys&4)){
+        char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
+        if(mode && mode!='r' && mode!=u4_dismiss){
+            input->a=0;
+            s_btn_mask=0;
+            return emu_call_here(plus_menu,input);
+        }
+    }
+#endif
     if(input->touch!=offer){
         input->touch=offer;
         if(offer)s_touch_game=true;

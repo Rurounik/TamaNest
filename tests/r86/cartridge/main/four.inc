@@ -41,6 +41,13 @@ static void four_test(Emu *e,const uint8_t *src)
             if(key!=e->btn_mask)periph_buttons(e,key);
             assert(!tc_run(e,e->cycles+30001));periph_rtc_ms(e);
         }
+        // 1 presses B and parks immediately. Larger values also model a
+        // delayed UI at the boundary between two native activation polls.
+        if(press>1){
+            for(unsigned i=0;i<press;i++){
+                assert(!tc_run(e,e->cycles+30001));periph_rtc_ms(e);
+            }
+        }
         mode=u4_mode(e->a0ram[session],tc_dep_role());
     }
     assert(mode && u4_role(mode)==(role==2?-1:(int)role));

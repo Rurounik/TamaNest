@@ -78,6 +78,13 @@ static inline int u4_step(U4Link *u)
         uint8_t b[64];
         unsigned n=tc_dep_take(b);
         if(n){
+            // The UI can park just before the native 100 ms ATR retry.
+            // Answer a fresh poll locally until the first application byte.
+            // Never rewind or repeat a record once the transfer has begun.
+            if(n==17 && b[1]==0xd4 && b[2]==0 && u->role>0 && !u->turn && !u->pos){
+                u->atr=false;
+                u->pending=0;
+            }
             if(b[0]!=n || n<4 || u->pending)return U4_ERROR;
             u->delay=0;
             if(!u->atr){
@@ -110,7 +117,7 @@ static inline int u4_step(U4Link *u)
                 }
             }else return U4_ERROR;
         }
-        if(u->delay>=(u->pending==18?45u:10u)){
+        if(u->delay>=10){
             int role=tc_dep_role();
             if(u->pending && role>0 && tc_dep_give(u->reply,u->pending)){
                 bool complete=u->pending==4 && u->pos==u->size;
