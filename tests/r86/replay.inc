@@ -32,7 +32,7 @@ static const char *const traces[4][5]={
     },
 };
 static const char pair_modes[4][3]={"CC","HH","TC","CT"};
-enum {M_PLUS=1, SCR_W=480, SCR_H=480};
+enum {M_PLUS=1, M_PS=5, SCR_W=480, SCR_H=480};
 static bool s_emu_parked=true,s_emu_task_alive=true,s_date_plus=true,plus_offer=true;
 static bool plus_reanchor,s_present_on=true,s_presenting,s_vlcd_direct,s_hexa;
 static bool s_ready_new,s_ready_big,s_r02_frame_valid,s_lcd_off_shown,s_clock_redraw;
@@ -54,7 +54,7 @@ static void irl_game_end(void){radio=false;}
 bool irl_plus_stopped(void){return !radio;}
 static bool irl_plus_idle(bool armed){return armed && radio;}
 static void irl_game_start(unsigned x,unsigned y,int type,TaskHandle_t task){
-    assert(!radio && type==(s_date_plus?M_PLUS:3) && task==s_emu_task_h);radio=true;
+    assert(!radio && type==(s_date_plus?M_PLUS:scenario==15?M_PS:3) && task==s_emu_task_h);radio=true;
 }
 uint8_t tc_ir_touched;
 void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);}
@@ -79,7 +79,9 @@ static uint32_t us_of(const char *frame){
 void periph_rtc_ms(Emu *e){}
 void periph_buttons(Emu *e,uint8_t k){e->btn_mask=k;}
 #include "../r88/uart.inc"
+#include "../r92/live.inc"
 bool tc_run(Emu *e,uint64_t until){
+    if(irl_ps)return ps_fake_uart(e,until);
     if(irl_id)return uart_tick(e,until);
     PcLink *p=irl_plus;
     assert(!radio && e==s_emu && p->e==e);
@@ -144,7 +146,18 @@ static void test_room_ui(void){
     s_emu->ioram[0x274]=0x84;
     s_emu->cmu.mclk_hz=20000000;
     s_emu->a0ram[0x2de2]=mode=='H';
-    if(!s_date_plus){
+    if(scenario==15){
+        s_emu->a0ram[0xe63]=0x13;
+        s_emu->a0ram[0xe64]=host?3:4;
+        s_emu->a0ram[0xe65]=host?3:0;
+        s_emu->a0ram[0xe66]=host?1:0;
+        s_emu->a0ram[0xdb3]=host?0:2;
+        s_emu->ioram[0xb15]=!host;
+        s_emu->ioram[0x277]=host?12:4;
+        s_emu->cmu.mclk_hz=18432000;
+        s_emu->pc=host?0x02517f1e:0x0250bdb2;
+        assert(ps_wait_mode(s_emu)==mode);
+    }else if(!s_date_plus){
         s_emu->ioram[0x277]=0x0c;
         s_emu->cmu.mclk_hz=18432000;
         assert(id_armed(s_emu));
@@ -173,7 +186,11 @@ static void test_room_ui(void){
     assert(s_emu==s_emu_buf && s_emu->lcd.gram==s_gram);
     assert(s_date==s_emu->dstram+0x16f && s_emu->fw_ptr==s_emu->a0ram+8);
     if(s_date_plus)assert(s_ready_new && record==5 && !pc_armed(s_emu) && !s_btn_mask);
-    else {
+    else if(scenario==15){
+        assert(s_ready_new && !irl_ps && !irl_id && !id_pages && !tc_pg_wptr && !tc_big_erase);
+        assert(ps_verified==(host?78:63) && !s_btn_mask);
+        printf("TN GROUP %u\n",ps_verified);
+    }else {
         assert(s_ready_new && !irl_id && !id_pages && !tc_pg_wptr && !tc_big_erase);
         assert(sent88==turns88()/2 && received88==sent88 && !s_btn_mask);
         printf("TN UART %u %u\n",sent88,received88);

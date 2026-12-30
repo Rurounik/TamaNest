@@ -135,7 +135,7 @@ static void vlcd_rect(int x,int y,int w,int h,int c){
 static int connected,step;
 static char pin[7],role,mode;
 static void vlcd_text(int x,int y,const char *s,int c){
-    if(!strcmp(s,"CONNECTED")){connected=1;puts("TN PAIRED");}
+    if(!strcmp(s,"CONNECTED") || !strcmp(s,"B START")){connected=1;puts("TN PAIRED");}
     if(!strcmp(s,"ERROR"))puts("TN ERROR");
     if(y==68 && strlen(s)==6 && strspn(s,"0123456789")==6){
         printf("TN PIN %s\n",s);fflush(stdout);
@@ -151,8 +151,8 @@ static uint8_t keys_poll(void){
 }
 static bool touch_panel(int *x,int *y){
     if(step%2)return false;
-    if(step==2){*x=240;*y=role=='H'?150:300;return true;}
-    int i=step/2-2;
+    if(step==2 && scenario!=15){*x=240;*y=role=='H'?150:300;return true;}
+    int i=step/2-(scenario==15?1:2);
     if(i<0 || i>6 || role!='J')return false;
     int k=i==6?11:pin[i]=='0'?10:pin[i]-'1';
     *x=(k%3*2+1)*80;*y=(28+k/3*33+16)*3;
@@ -195,10 +195,14 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=14);
+    assert(scenario<=15);
     if(scenario>=5){
         memcpy(pin,line+2,6);
-        if(scenario>=9)test_id();else test_plus();
+        if(scenario==15){
+            s_date_plus=false;id_kind=M_PS;
+            id_offer=mode=role=='H'?'4':'W';
+            test_room_ui();
+        }else if(scenario>=9)test_id();else test_plus();
         fflush(stdout);
         return;
     }

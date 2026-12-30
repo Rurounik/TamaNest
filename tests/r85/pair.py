@@ -133,3 +133,28 @@ for index,hb,jb in pairs:
         finally:
             h.close()
             j.close()
+
+# Mixed panels. Every S3 owns a separate TLS session and processes its own
+# stream. Use dummy UART data in CI. Never log a PIN or a transferred body.
+for variants in ((A,L,A,L),(L,A,L,A)):
+    deadline=time.monotonic()+160
+    with tempfile.TemporaryDirectory() as folder:
+        peers=[Board(folder,'ps'+str(i),v) for i,v in enumerate(variants)]
+        try:
+            for peer in peers:
+                peer.wait('TN READY')
+            host=peers[0]
+            host.command('H'+chr(48+15)+'000000')
+            code=host.wait('TN PIN ')
+            assert re.fullmatch('[0-9]{6}',code)
+            for peer in peers[1:]:
+                peer.command('J'+chr(48+15)+code)
+            for i,peer in enumerate(peers):
+                peer.wait('TN PASS '+('J W' if i else 'H 4'))
+                assert ('TN GROUP 63' if i else 'TN GROUP 78') in peer.log
+                check_reserve(peer,variants[i])
+            print('R92 P’s: four ESP32-S3 TLS peers confirmed, host',variants[0],
+                  '78 upload parts, 63 parts per guest, all patterns verified')
+        finally:
+            for peer in peers:
+                peer.close()
