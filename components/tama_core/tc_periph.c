@@ -284,7 +284,7 @@ static struct { uint64_t tx_ready_at, rx_next_at; uint32_t mode_flag, ctx_ptr; u
 void tc_irg_tx(int on, uint64_t cyc);
 int  tc_irg_rx_low(uint64_t cyc);
 uint64_t tc_irg_rx_next(uint64_t cyc);           /* guest cycles until the receiver next changes (0 = nothing planned) */
-static struct { uint8_t burst; uint64_t last; } g_irg;
+static struct { uint8_t burst; uint64_t last, carrier; } g_irg;
 #define IRG_TX_BIT 0x08u
 #define IRG_CLOSE_CYC(e) ((uint64_t)mclk(e) * 150u / 1000000u)
 void tc_ir_setup(uint32_t mode_flag, uint32_t ctx_ptr) { memset(&g_ir, 0, sizeof g_ir); memset(&g_irg, 0, sizeof g_irg); g_ir.mode_flag = mode_flag; g_ir.ctx_ptr = ctx_ptr; g_ir.on = 1; tc_ir_quiet = 0; }
@@ -349,6 +349,16 @@ TC_SRAM static void ir_tick(Emu *e)
 {
     if (g_ir.tx_ready_at && e->cycles >= g_ir.tx_ready_at) { g_ir.tx_ready_at = 0; ir_tx_done_raise(e); }
     if (!e->dev.ir_gpio && !e->dev.nfc_pn512) ir_rx_poll(e);
+    // In Plus Color mode iD L counts carrier pulses on P03 (IRQ 68).
+    // A mark is one network event; generate its carrier locally. Schedule
+    // from the last deadline so instruction overshoot cannot accumulate.
+    if (e->dev.ir_gpio && e->dev.ir_gpio_rx_bit==3) {
+        if (!tc_irg_rx_low(e->cycles)) g_irg.carrier=0;
+        else if (e->cycles>=g_irg.carrier) {
+            if (IOB(0x300277)&8) IOB(0x300287)|=8;
+            g_irg.carrier=(g_irg.carrier?g_irg.carrier:e->cycles)+512u;
+        }
+    }
     if (g_irg.burst && e->cycles - g_irg.last > IRG_CLOSE_CYC(e)) { g_irg.burst = 0; tc_irg_tx(0, g_irg.last); }
 }
 TC_SRAM static void ir_write8(Emu *e, uint32_t a, uint8_t v)
@@ -413,7 +423,7 @@ void periph_write8(Emu *e, uint32_t a, uint8_t v)
     }
     if (a >= 0x300280 && a <= 0x30028F) { e->ioram[a - e->dev.io_base] &= (uint8_t)~v; itc_scan(e); return; }
 #ifdef TC_IRLINK
-    if (a == 0x300380 && g_ir.on && e->dev.ir_gpio && ((IOB(0x300380) ^ v) & IRG_TX_BIT)) {   /* carrier edge */
+    if (a == 0x300380 && g_ir.on && e->dev.ir_gpio && ((IOB(0x300380) ^ v) & (e->dev.ir_gpio_rx_bit==3?0x80u:IRG_TX_BIT))) {   /* carrier edge */
         if (!g_irg.burst) { g_irg.burst = 1; tc_irg_tx(1, e->cycles); tc_ir_touched = 1; }
         g_irg.last = e->cycles;
     }
@@ -810,6 +820,10 @@ static uint32_t periph_next_(Emu *e)
         if (g_ir.tx_ready_at) { uint64_t d = g_ir.tx_ready_at > now ? g_ir.tx_ready_at - now : 1u; if (d < best) best = d; }
         if (IOB(IR_TRIG) && tc_ir_avail()) { uint64_t d = g_ir.rx_next_at > now ? g_ir.rx_next_at - now : 1u; if (d < best) best = d; }
         if (g_irg.burst) { uint64_t t = g_irg.last + IRG_CLOSE_CYC(e) + 1u, d = t > now ? t - now : 1u; if (d < best) best = d; }
+        if (g_irg.carrier) {
+            uint64_t d=g_irg.carrier>now?g_irg.carrier-now:1;
+            if (d<best) best=d;
+        }
         if (e->dev.ir_gpio) { uint64_t d = tc_irg_rx_next(now); if (d && d < best) best = d; }
     }
 #endif

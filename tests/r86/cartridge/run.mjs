@@ -19,9 +19,10 @@ function start(i){
   const [rom,save]=args.slice(2*i,2*i+2).map(p=>readFileSync(p));
   const buf=readFileSync(blank);
   assert.equal(buf.length,0x1000000);
-  assert.equal(rom.length,0x400000);
-  assert.equal(save.subarray(0,4).toString(),"R86P");assert(save.length<=0x40000);
-  rom.copy(buf,0x400000); save.copy(buf,0x800000);
+  const id=save.subarray(0,4).toString()==="R88I";
+  assert.equal(rom.length,id?0x800000:0x400000);
+  assert(id || save.subarray(0,4).toString()==="R86P");assert(save.length<=0x200000);
+  rom.copy(buf,0x400000); save.copy(buf,0xc00000);
   const file=join(dir,i+".img");
   writeFileSync(file,buf,{mode:0o600});
   const child=spawn("qemu-system-xtensa",["-machine","esp32s3","-nographic","-no-reboot",
@@ -61,7 +62,7 @@ try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
   for(let i=0;i<2;i++){
-    assert.match(ready[i],/^READY [CHT]$/);
+    assert.match(ready[i],/^READY [CHTX]$/);
     const cmd="HJ"[i]+ready[i].at(-1)+"000001";
     const res=room.fetch(new Request("https://room/plus-color",{headers:{"X-Seat":cmd}}));
     assert.equal(res.status,101);

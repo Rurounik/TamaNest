@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Two independent S3s. This image is always built with an empty fixture slot.
 #include "plus_wire.h"
+#include "id_wire.h"
+#include "id_pages.h"
+static IdPages pages;
 #include "state.h"
 #include "driver/uart.h"
 #include "esp_partition.h"
@@ -30,20 +33,26 @@ void app_main(void){
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,1024,0,0,NULL,0));
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
         ESP_PARTITION_SUBTYPE_ANY,"fixture");
-    assert(part && part->size>=0x440000);
+    assert(part && part->size>=0xa00000);
     esp_partition_mmap_handle_t handle;
     const void *start=NULL;
-    ESP_ERROR_CHECK(esp_partition_mmap(part,0,0x440000,ESP_PARTITION_MMAP_DATA,&start,&handle));
-    const uint8_t *rom=start,*src=rom+0x400000;
-    if(memcmp(src,"R86P",4)){puts("TN EMPTY");return;}
-    src+=4;
+    ESP_ERROR_CHECK(esp_partition_mmap(part,0,0xa00000,ESP_PARTITION_MMAP_DATA,&start,&handle));
+    const uint8_t *rom=start,*src=rom+0x800000;
+    const bool id=!memcmp(src,"R88I",4);
+    if(!id && memcmp(src,"R86P",4)){puts("TN EMPTY");return;}
+    src+=id?8:4;
     Emu *e=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     uint16_t (*gram)[128]=heap_caps_malloc(32768,MALLOC_CAP_SPIRAM);
     uint8_t *ovl=heap_caps_malloc(OVL_SIZE*OVL_SLOTS,MALLOC_CAP_SPIRAM);
     assert(e && gram && ovl);
-    tc_profile_plus_color(&e->dev);
-    if(rom[0]==0x5e)e->dev.debug_strap_high=false;
-    tc_cyc_word=2;
+    if(id){
+        tc_profile_idl(&e->dev);
+        tc_cyc_word=1;tc_hle_mode=1;
+    }else{
+        tc_profile_plus_color(&e->dev);
+        if(rom[0]==0x5e)e->dev.debug_strap_high=false;
+        tc_cyc_word=2;
+    }
     tc_init(e,rom,gram,ovl,OVL_SLOTS);
     tc_ir_setup(0,0);
 #define TAKE(x) memcpy(&e->x,src,sizeof(e->x));src+=sizeof(e->x);
@@ -51,6 +60,10 @@ void app_main(void){
 #undef TAKE
     memcpy(gram,src,32768);src+=32768;
     memcpy(ovl,src,OVL_SIZE*OVL_SLOTS);src+=OVL_SIZE*OVL_SLOTS;
+    if(id){
+        assert(id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset))=='X');
+        e->dev.ir_gpio=true;e->dev.ir_gpio_rx_bit=3;
+    }
     assert(!memcmp(src,"END!",4) && e->ovl.n<=OVL_SLOTS && pc_armed(e));
     s_emu=s_emu_buf=e;
     s_date=e->dstram+0x16f;
@@ -60,7 +73,8 @@ void app_main(void){
     assert(colour_external && esp_ptr_external_ram(e) && e==s_emu_buf);
     assert(e->fw_ptr==e->a0ram && s_date==e->dstram+0x16f);
     irl_plus=&peer;
-    pc_reset(&peer,e,pc_mode(e,rom[0]==0x5e));
+    if(id)id_pages_begin(&pages,e);
+    pc_reset(&peer,e,id?'X':pc_mode(e,rom[0]==0x5e));
     printf("TN READY %c\n",peer.mode);
     for(;;){
         char in[PC_WIRE+2],out[PC_WIRE+1];
@@ -81,7 +95,14 @@ void app_main(void){
         }
         puts("TN WAIT");
     }
-    assert(peer.closed && !pc_armed(e));
+    assert(peer.closed && (!id || id_pages_ok(e)));
+    if(id){
+        tc_ir_off();
+        e->dev.ir_gpio=false;e->dev.ir_gpio_rx_bit=0;
+        id_pages_end(true);
+        assert(!id_armed(e));
+    }
+    assert(!pc_armed(e));
     irl_plus=NULL;
     colour_restore();
     e=s_emu;
