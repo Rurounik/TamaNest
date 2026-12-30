@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker,{BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
+import worker,{Tamagotchi4U,BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
 
 class Socket {
   readyState=1; inbox=[];
@@ -440,5 +440,46 @@ test("Hexagontchi checks checksum and sender type before translating",()=>{
     const {all,join,msg}=room(TamagotchiPlusColor);
     join("HX");join("JH");msg(0,"B");msg(1,packet(0,400000,0xad));msg(0,bad);
     for(const w of all)assert.equal(w.inbox.at(-1),"E");
+  }
+});
+
+for(const roles of ["gr","dr","sl","xr","am","pr"]){
+  for(const reverse of [false,true])test("4U "+roles+" reverse="+reverse,()=>{
+    const {all,join,msg}=room(Tamagotchi4U), order=reverse?roles[1]+roles[0]:roles;
+    const first=Number(reverse), id=2+"gdsxap".indexOf(roles[0]);
+    assert.equal(join("H"+order[0]),101);
+    assert.equal(join("J"+order[0]),404);
+    assert.equal(join("J"+order[1]),101);
+    assert.equal(join("J"+order[1]),404);
+    msg(1,"B");msg(1,"B");
+    assert.equal(all[0].inbox.at(-1),"R"+order);
+    msg(0,"B");
+    assert.equal(all[first].inbox.at(-1),"S");
+    assert.equal(all[1-first].inbox.at(-1),"W");
+    const body=[0,0,160,32,34,36,40,38][id];
+    const ops=id===2?[160,161]:[0,1,body,body+1,144,145];
+    for(const [i,op] of ops.entries()){
+      const size=id===2?364:i===2?20322:262;
+      const b=new Uint8Array(size), v=new DataView(b.buffer);
+      v.setUint32(0,size-4,true);v.setUint32(76,size-4,true);
+      b.set(Buffer.from("TAMAGO"),4);b[80]=id;b[98]=op;
+      const s=first^(i&1);
+      for(let j=0;j<size;j+=2048){
+        const part=b.slice(j,j+2048).buffer;
+        msg(s,part);assert.deepEqual(all[1-s].inbox.at(-1),part);
+      }
+    }
+    msg(0,"A");msg(0,"A");assert.equal(all[0].readyState,1);
+    msg(1,"A");assert.ok(all.every(x=>x.inbox.at(-1)==="K"));
+  });
+}
+test("4U rejects cross-activity, single confirmation, early or malformed messages",()=>{
+  for(const bad of ["A",new ArrayBuffer(2049),new ArrayBuffer(1),new ArrayBuffer(262),"X"]){
+    const {all,join,msg}=room(Tamagotchi4U);
+    assert.equal(join("Ha"),101);assert.equal(join("Jr"),404);
+    assert.equal(join("Jl"),404);assert.equal(join("Jm"),101);
+    msg(0,"B");if(bad!=="A")msg(1,"B");
+    msg(0,bad);
+    assert.ok(all.every(s=>s.inbox.at(-1)===(bad==="X"?"X":"E")));
   }
 });

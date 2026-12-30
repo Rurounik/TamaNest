@@ -160,9 +160,11 @@ void tc_tn4u_field(Emu *e,bool on) {
     if (!tn4u_enabled || !e || !e->dev.nfc_pn512 || g_pn.field==on) return;
     g_pn.field=on; if(on && tn4u_exact) { tn4u_bump_active=true; tn4u_r37_reset(); } pn_field_irq(e,on?2:1);
 }
+#include "tn4u/tn4u_link.inc"
 static void pn_radio_send(void) {
     uint8_t *r=g_pn.reg;
     if (!tn4u_enabled || !g_pn.fifo_n || (r[1]&15)!=0x0c) return;
+    if(dep.live && tc_dep_role()){dep_capture();return;}
     uint8_t cmd=g_pn.fifo[0];
     /* 4U+ decomp: reader WUPA with TxAuto 40, app REQA with TxAuto CF.
        Both modes use the native polling command as the advertising trigger. */
@@ -209,6 +211,7 @@ TC_SRAM static void pn_host_byte(Emu *e, uint8_t b)
         if (a == 0x09) { v = g_pn.real_fifo ? (g_pn.fifo_n ? g_pn.fifo[g_pn.fifo_pos++] : 0) : (uint8_t)(0xF0 ^ g_pn.fifo_n); if (g_pn.fifo_n) g_pn.fifo_n--; }   /* FIFO: some ID bytes */
         else if (a == 0x0A) v = g_pn.fifo_n;
         else if (a == 0x07) v = (uint8_t)(0x60 | (g_pn.field ? 0x84 : 0));
+        else if (a == 0x08 && dep.live && g_pn.real_fifo && r[8]==1) v=1;
         else if (a == 0x08) v = (tn4u_enabled && pn_card.armed && pn_card.pps && g_pn.real_fifo && g_pn.fifo_n) ? 1 : (((r[1] & 0x0F) == 0x0C || (r[1] & 0x0F) == 0x08) ? 0x05 : 0x00);
         a = v;
     } else { g_pn.wr = (uint8_t)(0x40 | b); if(tn4u_enabled) g_pn.tx=1; return; }

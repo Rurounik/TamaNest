@@ -25,23 +25,27 @@ export default {
     if (url.pathname === "/ps/health") {
       return new Response("TamaNest R93 P's PLAY 2-4, EXCHANGE, PROPOSE, VISIT v1\n", {headers:{"Cache-Control":"no-store"}});
     }
+    if (url.pathname === "/4u/health") {
+      return new Response("TamaNest R96 4U and 4U+ v1\n", {headers:{"Cache-Control":"no-store"}});
+    }
+    const four = url.pathname === "/4u";
     const ps = url.pathname === "/ps";
     const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
-    if (!ps && !plus && !id && url.pathname !== "/battle") return reject(404);
+    if (!four && !ps && !plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
     const raw = req.headers.get("X-TamaNest") || "";
-    if((id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
-    const cmd=id||ps?raw.slice(1):raw;
-    if (!(ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if((four && !raw.startsWith("U")) || (id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
+    const cmd=four||id||ps?raw.slice(1):raw;
+    if (!(four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
-    const limiter = ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
-    const rooms = ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
+    const limiter = four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
+    const rooms = four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
     if (!(await limiter.limit({key})).success) return reject(429);
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
       const code = host ? pin() : cmd.slice(2);
-      const stub = rooms.get(rooms.idFromName((ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
+      const stub = rooms.get(rooms.idFromName((four?"u41-":ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
         headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code}
       });
@@ -101,7 +105,7 @@ export class BattleRoom {
     if (!host) live[0].serializeAttachment({...state,seat:0});
     this.schedule(state);
     if (host) ws.send("C"+arg.slice(2));
-    else { const ready=mixed?"P":"R"; live[0].send(ready); ws.send(ready); }
+    else { const ready=this.ready?.(state) ?? (mixed?"P":"R"); live[0].send(ready); ws.send(ready); }
     return new Response(null,{status:101,webSocket:client});
   }
   webSocketMessage(ws,msg) {
@@ -475,5 +479,61 @@ export class TamagotchiPs extends BattleRoom {
     }
     save();
     for(const w of list)if(dest&(1<<this.state(w).seat))w.send(msg);
+  }
+}
+
+// R96. "r" receives at home. Dress Up uses a separate second contact
+// (s/l). Marriage requires the two different native choices (a/m).
+// Keep only counters in socket attachments, never the toys' records.
+export class Tamagotchi4U extends BattleRoom {
+  validSeat(arg){return /^[HJ][rgdsxaplm][0-9]{6}$/.test(arg);}
+  matches(a,b){
+    return ["gr","dr","sl","xr","am","pr"].some(pair=>pair===a+b || pair===b+a);
+  }
+  ready(state){return "R"+state.mode+state.guest;}
+  webSocketMessage(ws,msg){
+    const cur=this.state(ws);
+    if(!cur || ws.readyState!==1)return;
+    const list=this.seats().filter(w=>this.state(w).id===cur.id);
+    const other=list.find(w=>w!==ws);
+    if(!other || cur.until<=Date.now() || msg==="X")return this.finish(list,"X");
+    const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
+    const fail=()=>this.finish(list,"E");
+    if(cur.phase==="paired" && msg==="B"){
+      cur.confirm=(cur.confirm||0)|(1<<cur.seat);
+      if(cur.confirm!==3)return save();
+      cur.first="gdsxap".includes(cur.mode)?0:1;
+      cur.activity=2+"gdsxap".indexOf(cur.first?cur.guest:cur.mode);
+      cur.phase="transfer";cur.until=Date.now()+140000;
+      cur.left=0;cur.done=0;
+      save();this.schedule(cur);
+      for(const w of list)w.send(this.state(w).seat===cur.first?"S":"W");
+      return;
+    }
+    if(cur.phase!=="transfer")return fail();
+    const end=cur.activity===2?2:6;
+    if(msg==="A" && cur.turn===end && !cur.left){
+      cur.done|=1<<cur.seat;
+      return cur.done===3?this.finish(list,"K"):save();
+    }
+    if(cur.turn>=end || cur.seat!==(cur.first^(cur.turn&1)) ||
+       !(msg instanceof ArrayBuffer) || !msg.byteLength || msg.byteLength>2048)return fail();
+    if(!cur.left){
+      if(msg.byteLength<100)return fail();
+      const v=new DataView(msg);
+      const size=v.getUint32(0,true)+4;
+      const op=cur.activity===2?0xa0+cur.turn:
+        [0,1,({3:32,4:34,5:36,6:40,7:38})[cur.activity],null,144,145][cur.turn===3?2:cur.turn]+(cur.turn===3?1:0);
+      if(size<262 || size>49152 || (cur.activity===2?size!==364:
+         (cur.turn<2 || cur.turn>3) && size!==262) ||
+         v.getUint32(4)!==0x54414d41 || v.getUint16(8)!==0x474f ||
+         v.getUint32(76,true)!==size-4 || v.getUint8(80)!==cur.activity ||
+         v.getUint8(98)!==op)return fail();
+      cur.left=size;
+    }
+    if(msg.byteLength!==Math.min(2048,cur.left))return fail();
+    cur.left-=msg.byteLength;
+    if(!cur.left)cur.turn++;
+    save();other.send(msg);
   }
 }

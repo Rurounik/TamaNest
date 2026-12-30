@@ -29,6 +29,7 @@ void tc_irg_tx(int on,uint64_t c){pc_mark(&peer,on,c);}
 int tc_irg_rx_low(uint64_t c){return pc_low(&peer,c);}
 uint64_t tc_irg_rx_next(uint64_t c){return pc_next(&peer,c);}
 
+#include "four.inc"
 void app_main(void){
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,1024,0,0,NULL,0));
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
@@ -50,6 +51,7 @@ void app_main(void){
     if(id){
         if(ctx==0x2bc || ctx==0x2b8)tc_profile_id(&e->dev,ctx==0x2b8);
         else tc_profile_idl(&e->dev);
+        if(ctx==0x553496){e->dev.nfc_pn512=true;e->dev.osc3_hz=30000000;}
         tc_cyc_word=1;tc_hle_mode=1;
     }else{
         tc_profile_plus_color(&e->dev);
@@ -63,6 +65,7 @@ void app_main(void){
 #undef TAKE
     memcpy(gram,src,32768);src+=32768;
     memcpy(ovl,src,OVL_SIZE*OVL_SLOTS);src+=OVL_SIZE*OVL_SLOTS;
+    if(ctx==0x553496){four_test(e,src);return;}
     char mode=id?id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset)):pc_mode(e,rom[0]==0x5e);
     if(id){
         assert(pc_carrier(mode));

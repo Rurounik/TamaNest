@@ -5,6 +5,12 @@
 #include "tn4u_peer.h"
 #include "tc.h"
 /* All calls on guest owner task (or before starting/after stopping it). */
+int tc_dep_role(void);
+bool tc_dep_begin(Emu *e,int role);
+void tc_dep_end(bool commit);
+unsigned tc_dep_take(uint8_t *b);
+bool tc_dep_give(const uint8_t *b,unsigned n);
+bool tc_dep_finished(void);
 void tc_tn4u_enable(bool enabled);
 void tc_tn4u_exact(bool exact);
 void tc_tn4u_bump_end(void);
