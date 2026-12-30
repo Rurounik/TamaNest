@@ -1,0 +1,42 @@
+name: R86 Plus Color S3 cartridge and live rooms
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/plus_wire.h','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r86/cartridge/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r86-offline-qemu
+          path: tests/r86/cartridge/empty.img
+          if-no-files-found: error
+          retention-days: 1
+  rooms:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test isolated production rooms
+        run: |
+          node --test online/cloudflare/room.test.mjs
+          python3 -m venv "$RUNNER_TEMP/rooms"
+          "$RUNNER_TEMP/rooms/bin/python" -m pip install -q websockets==15.0.1
+          curl -4fsS --retry 6 --retry-all-errors --max-time 12 https://tamanest-link.tamanest.workers.dev/plus-color/health | grep -Fx 'TamaNest R86 Plus Color v1'
+          "$RUNNER_TEMP/rooms/bin/python" tests/r86/rooms.py
