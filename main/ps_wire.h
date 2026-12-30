@@ -10,7 +10,7 @@ enum { PS_FIND,PS_IDENT,PS_INVITE,PS_FETCH,PS_UPLOAD,PS_COLLECT,PS_HOST,PS_SEND,
        PS_DATA,PS_REPLAY,PS_CHECK,PS_END,PS_CLOSED };
 typedef struct {
     Emu *e;
-    unsigned tick,due,stage,scan,step,mask,final,requests,retries;
+    unsigned tick,due,release,stage,scan,step,mask,final,requests,retries;
     uint16_t r,w,n;
     uint8_t seat,total,got[4],sent,parts,peer;
     bool started,closed,fault;
@@ -38,7 +38,7 @@ static inline void ps_tx(PsLink *p,uint8_t b)
     if(p->n<sizeof p->tx)p->tx[p->n++]=b;
     else p->fault=true;
 }
-static inline int ps_avail(const PsLink *p){return p->r<p->w;}
+static inline int ps_avail(const PsLink *p){return p->tick>=p->release && p->r<p->w;}
 static inline int ps_get(PsLink *p){return ps_avail(p)?p->rx[p->r++]:-1;}
 static inline uint8_t ps_sum(const uint8_t *b,unsigned n)
 {
@@ -48,7 +48,7 @@ static inline uint8_t ps_sum(const uint8_t *b,unsigned n)
 }
 static inline bool ps_packet(PsLink *p,int op,int seq,unsigned who,const void *data,unsigned len)
 {
-    if(ps_avail(p) || who>=p->total || len>PS_PART)return false;
+    if(p->r!=p->w || who>=p->total || len>PS_PART)return false;
     uint8_t *b=p->rx;
     memset(b,0,36+len);
     b[0]=2;b[1]=seq;b[6]=0x38;b[8]=op;
@@ -60,6 +60,9 @@ static inline bool ps_packet(PsLink *p,int op,int seq,unsigned who,const void *d
     if(data)memcpy(b+28,data,len);
     b[28+len]=op==0xee?p->end[who][0]:ps_sum(b+8,20+len);
     b[32+len]=3;b[33+len]=ps_sum(b,33+len);
+    // tc_ir_out fires on the UART write. Let the final byte leave the
+    // transmitter and the ROM arm RX before exposing the first reply.
+    p->release=p->tick+(p->seat?0:3);
     p->r=0;p->w=36+len;
     return true;
 }
@@ -89,7 +92,7 @@ static inline int ps_blocks(PsLink *p)
 static inline int ps_start(PsLink *p,unsigned seat,unsigned total)
 {
     if(total<2 || total>4 || seat>=total || p->started ||
-       ps_armed(p->e)!=(seat?'W':'0'+total))return -1;
+       ps_armed(p->e)!=(seat?'W':'0'+(int)total))return -1;
     p->started=true;p->seat=seat;p->total=total;
     p->stage=seat?PS_FIND:PS_IDENT;
     p->due=2;
@@ -294,7 +297,7 @@ static inline int ps_step(PsLink *p)
         }
     }
     if(p->requests && !e->ioram[0xb15]){
-        if(ps_avail(p) || p->n || e->a0ram[0xdb3] || p->final!=(p->seat?1u:(1u<<p->total)-2))return -1;
+        if(p->r!=p->w || p->n || e->a0ram[0xdb3] || p->final!=(p->seat?1u:(1u<<p->total)-2))return -1;
         p->closed=true;p->step=0;
         if(!p->seat){p->stage=PS_SEND;return PS_RUN;}
         p->stage=PS_CLOSED;p->msg[0]='A';return 1;

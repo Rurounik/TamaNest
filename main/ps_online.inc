@@ -80,7 +80,7 @@ static const char *ps_exchange(esp_transport_handle_t ws,void *context,const cha
                (!guest && ps_armed(p->e)!='0'+(int)cap))return "BAD ROOM";
             seat=who;total=cap;joined=count;
             char label[20];
-            snprintf(label,sizeof label,"P'S ONLINE  %u/%u",count,cap);
+            snprintf(label,sizeof label,"P'S ONLINE  %c/%c",'0'+(int)count,'0'+(int)cap);
             if(count==cap){
                 dc_net_card(label,guest?"WAIT HOST":"B START","C  CANCEL");
                 until=esp_timer_get_time()+48000000;

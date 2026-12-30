@@ -1,3 +1,12 @@
+# Rurounik R92 · Tamagotchi P's online
+
+Play HIDESEEK or COOKING over Wi-Fi with two, three or four devices.
+In PLAY the host picks INVITE and one to three friends. Each friend picks
+GO PLAY. Hold A for 0.8 seconds or tap at the connection prompt. The host
+presses B once the room is full. Local ESP-NOW still pairs two devices.
+
+[Room codes, controls, updates and tests](docs/R92_ONLINE.md)
+
 # Rurounik R91 · AMOLED TLS 008D
 
 Update AMOLED 2.16 first if creating or joining a room stops at TLS 008D.
