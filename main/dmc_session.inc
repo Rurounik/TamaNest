@@ -1526,6 +1526,7 @@ static void dmc_session(const char *filename)
         dc_error(DMC_CORE, pen);
     }
     dmc_close(d); dc_guest = NULL;
+    dc_net_return();
     s_ui_poke = esp_timer_get_time();
     if (s_low_exit) low_battery_screen();
 }

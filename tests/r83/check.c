@@ -78,17 +78,18 @@ static void wifi_creds_load(void){loads++;s_wifi_ssid[0]=configured?'x':0;}
 static void wifi_txt_import(void){}
 static void dc_release_keys(void){s_keys=0;}
 static int wifi_connect(const char *s,const char *p,int ms,const char **why){
-    assert(s[0]=='x' && !p[0] && ms>0 && !why && g_wifi_lean);
+    assert(s[0]=='x' && !p[0] && ms>0 && why && g_wifi_lean);
     return ESP_OK;
 }
 static void wifi_off(void){assert(!g_wifi_lean);offs++;}
 static void *esp_transport_ssl_init(void){return &saved;}
 #define esp_crt_bundle_attach 1
+#include "../r84/fake_http.h"
 static void esp_transport_ssl_crt_bundle_attach(void *s,int bundle){assert(s && bundle);}
 static void *esp_transport_ws_init(void *s){assert(s);return &clock_us;}
 static void esp_transport_ws_set_path(void *ws,const char *p){assert(ws && !strcmp(p,"/functions/v1/tn83-wire"));}
 static int esp_transport_connect(void *ws,const char *host,int port,int ms){
-    assert(ws && host && port==443 && ms>0);return bad_tls?-1:0;
+    assert(ws && host && port==443 && ms>0);ws_connects++;return bad_tls?-1:0;
 }
 static void esp_transport_close(void *ws){assert(ws);}
 static void esp_transport_destroy(void *s){assert(s);}
@@ -130,6 +131,7 @@ static void run(int mode,const char *buttons,const char **messages,int fail){
     assert(loads==load+1 && undos==old+(fail && configured) && offs==off+configured);
     if(fail)assert(!d.turn && dc_net_port(dmc_pins(&d)));
 }
+#include "../r84/check_http.inc"
 int main(void){
     int64_t held=0;
     assert(!dc_net_hold(&held,true,1,1) && !dc_net_hold(&held,true,1,800000));
@@ -180,4 +182,5 @@ int main(void){
     bad_tls=true;run('D',"B",empty,1);
     configured=false;run('D',"B",empty,1);
     puts("R83 menu 240/480, WSS splits 1..33, guest turns, cancel, timeout and cleanup OK");
+    check_https();
 }

@@ -164,33 +164,101 @@ static const char *dc_net_exchange(esp_transport_handle_t ws,DcBattle *b,const c
     }
     return NULL;
 }
+#include "dmc_https.inc"
+
+#ifdef ESP_PLATFORM
+/* The color Tamagotchi buffer is idle in DMC. Guarantee a replacement
+ * BEFORE yielding it to Wi-Fi, so a fragmented heap cannot force a reset.
+ * Never release DMC's own buffers or touch another active emulator. */
+static bool dc_borrowed;
+static void dc_net_memory(Dmc *d)
+{
+    if(!d || d!=dc_guest || dc_state()!=DC_PAUSED || !s_dmc_active || dc_borrowed ||
+       s_emu || s_t18 || s_cls || s_emu_lent || s_bt_lent || !s_emu_buf ||
+       !esp_ptr_internal(s_emu_buf))return;
+    portal_prepare();
+    Emu *alternate=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if(!alternate)return;
+    Emu *idle=s_emu_buf;
+    s_emu_buf=alternate;
+    heap_caps_free(idle);
+    dc_borrowed=true;
+}
+static void dc_net_return(void)
+{
+    if(!dc_borrowed || !s_emu_buf || s_emu || s_t18 || s_cls || s_emu_lent || s_bt_lent)return;
+    for(int i=0;i<5;i++){
+        Emu *fast=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+        if(fast){
+            Emu *old=s_emu_buf;
+            s_emu_buf=fast;
+            heap_caps_free(old);
+            dc_borrowed=false;
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+    }
+    ESP_LOGW(TAG,"[R84] idle emulator buffer kept in PSRAM");
+}
+#endif
+static const char *dc_net_wss(DcBattle *b,const char *pin,const char *original)
+{
+    /* Only reached if no room command went out. Retry via the original
+     * WebSocket service, allowing TLS version negotiation on this pass. */
+    dc_net_card("ONLINE","RETRY","VAULT   WSS");
+    esp_transport_handle_t ssl=esp_transport_ssl_init();
+    if(!ssl)return "TLS LOW MEMORY";
+    esp_transport_ssl_crt_bundle_attach(ssl,esp_crt_bundle_attach);
+    esp_transport_ssl_set_addr_family(ssl,ESP_TLS_AF_INET);
+    esp_transport_handle_t ws=esp_transport_ws_init(ssl);
+    const char *error="WSS LOW MEMORY";
+    if(ws){
+        esp_transport_ws_set_path(ws,"/functions/v1/tn83-wire");
+        if(esp_transport_connect(ws,DC_VAULT_HOST,443,15000)==0){
+            error=dc_net_exchange(ws,b,pin);
+        }else{
+            int code=0,flags=0;
+            esp_err_t e=esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(ssl),&code,&flags);
+            int status=esp_transport_ws_get_upgrade_request_status(ws);
+            error=original;
+            if(e>0 || code || flags || status>0){
+                dc_net_diagnose(dc_net_detail,0,e,code,flags,status);
+                error=dc_net_detail;
+            }
+        }
+        esp_transport_close(ws);
+        esp_transport_destroy(ws);
+    }
+    esp_transport_destroy(ssl);
+    return error;
+}
 static const char *dc_net_connect(Dmc *d,uint8_t mode,const char *pin)
 {
     DcBattle b={.guest=d,.mode=mode};
     const char *error="WI-FI FAILED";
-    esp_transport_handle_t ssl=NULL,ws=NULL;
     dc_release_keys();
     dc_net_card("ONLINE","WI-FI","CONNECTING");
+#ifdef ESP_PLATFORM
+    dc_net_memory(d);
+    ESP_LOGW(TAG,"[R84] Wi-Fi begin free=%u largest=%u psram=%u loan=%d",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),dc_borrowed);
+#endif
     g_wifi_lean=true;
-    esp_err_t e=wifi_connect(s_wifi_ssid,s_wifi_pass,10000,NULL);
+    esp_err_t e=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,&error);
     g_wifi_lean=false;
     if(e==ESP_OK){
-        error="TLS FAILED";
-        ssl=esp_transport_ssl_init();
-        if(ssl){
-            esp_transport_ssl_crt_bundle_attach(ssl,esp_crt_bundle_attach);
-            ws=esp_transport_ws_init(ssl);
-        }
-        if(ws){
-            esp_transport_ws_set_path(ws,"/functions/v1/tn83-wire");
-            if(esp_transport_connect(ws,"iimyaheqigbmwlrvdela.supabase.co",443,8500)>=0)
-                error=dc_net_exchange(ws,&b,pin);
-            esp_transport_close(ws);
-            esp_transport_destroy(ws);
-        }
-        if(ssl)esp_transport_destroy(ssl);
+        bool retry=false;
+        error=dc_net_https(&b,pin,&retry);
+        if(retry)error=dc_net_wss(&b,pin,error);
     }
     wifi_off();
+#ifdef ESP_PLATFORM
+    dc_net_return();
+    ESP_LOGW(TAG,"[R84] %s, UI stack min %u",error?error:"battle confirmed",
+             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+#endif
     return error;
 }
 static void dc_net_menu(Dmc *d)
@@ -208,8 +276,8 @@ static void dc_net_menu(Dmc *d)
         if(error && !dmc_online_checkpoint(d,true))error="RESTORE FAILED";
     }
     if(error){
-        dc_net_card("ONLINE","BACK",error);
-        int64_t until=esp_timer_get_time()+1900000;
-        while(esp_timer_get_time()<until && !keys_poll() && !s_power_req)vTaskDelay(1);
+        dc_net_card("ONLINE   C BACK","ERROR",error);
+        int64_t until=esp_timer_get_time()+20000000;
+        while(esp_timer_get_time()<until && !keys_poll() && !s_power_req)vTaskDelay(pdMS_TO_TICKS(10)?pdMS_TO_TICKS(10):1);
     }
 }

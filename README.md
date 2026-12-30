@@ -1,3 +1,10 @@
+# Rurounik R84 · Online rooms over HTTPS
+
+[Room setup and troubleshooting](docs/R84_ONLINE.md) for Digimon Color and
+Pendulum Color on AMOLED and LCD. Online uses a persistent HTTPS client,
+with the previous secure WebSocket as a pre-registration fallback.
+Pressing B directly at BATTLE still starts local ESP-NOW.
+
 # Rurounik R83 · Digimon Color and Pendulum Color
 
 Touch the battle waiting screen or hold A to open HOST / JOIN.
