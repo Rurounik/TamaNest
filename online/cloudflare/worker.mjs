@@ -33,7 +33,7 @@ export default {
     const raw = req.headers.get("X-TamaNest") || "";
     if((id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=id||ps?raw.slice(1):raw;
-    if (!(ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!(ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHX]$|^J[CTHX][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
     const limiter = ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
     const rooms = ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
@@ -92,13 +92,16 @@ export class BattleRoom {
     if (!host && (!prev || prev.phase!=="wait" || !this.matches(prev.mode,mode) || prev.seat!==0)) return reject(404);
     const [client,ws]=Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(ws);
-    const state={id:host?crypto.randomUUID():prev.id,mode:host?mode:prev.mode,phase:host?"wait":"paired",
+    // Only P's in its iD L menu may join an iD L PLAY or PROPOSE.
+    // Tell both clients to request explicit consent before starting.
+    const mixed=!host && ("UB".includes(mode) || "UB".includes(prev.mode));
+    const state={mixed,guest:host?null:mode,id:host?crypto.randomUUID():prev.id,mode:host?mode:prev.mode,phase:host?"wait":"paired",
                  turn:0,first:-1,until:now+(host?90000:32000)};
     ws.serializeAttachment({...state,seat:host?0:1});
     if (!host) live[0].serializeAttachment({...state,seat:0});
     this.schedule(state);
     if (host) ws.send("C"+arg.slice(2));
-    else { live[0].send("R"); ws.send("R"); }
+    else { const ready=mixed?"P":"R"; live[0].send(ready); ws.send(ready); }
     return new Response(null,{status:101,webSocket:client});
   }
   webSocketMessage(ws,msg) {
@@ -138,8 +141,8 @@ export class BattleRoom {
 // C = Plus Color. T = Hexagontchi using TMGC+COLOR. H = HEXAGONTCHI.
 // The two cartridges, rather than the relay, select and resolve the activity.
 export class TamagotchiPlusColor extends BattleRoom {
-  validSeat(arg) { return /^[HJ][CTH][0-9]{6}$/.test(arg); }
-  matches(a,b) { return ["CC","CT","TC","HH"].includes(a+b); }
+  validSeat(arg) { return /^[HJ][CTHX][0-9]{6}$/.test(arg); }
+  matches(a,b) { return ["CC","CT","TC","HH","CX","XC"].includes(a+b); }
   webSocketMessage(ws,msg) {
     const cur=this.state(ws);
     const list=this.seats().filter(w=>this.state(w).id===cur.id);
@@ -149,9 +152,12 @@ export class TamagotchiPlusColor extends BattleRoom {
     const fail=()=>this.finish(list,"E");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if (msg==="B" && cur.phase==="paired") {
-      Object.assign(cur,{phase:"link",first:cur.seat,until:Date.now()+30000,retries:0,ack:0});
+      // The Plus Color calls the iD L even if it joined as guest.
+      const first=cur.mode==="X"?1:cur.guest==="X"?0:cur.seat;
+      Object.assign(cur,{phase:"link",first,until:Date.now()+30000,retries:0,ack:0});
       save(); this.schedule(cur);
-      other.send("W"); ws.send("S"); return;
+      for(const w of list)w.send(this.state(w).seat===first?"S":"W");
+      return;
     }
     if (cur.phase!=="link") return fail();
     if (msg==="B") return;
@@ -295,8 +301,8 @@ function idBlock(msg,cur,seat){
 
 // I = iD, V = iD L set to iD. Two iD L games need the native iD L menu.
 export class TamagotchiId extends BattleRoom {
-  validSeat(arg){return /^[HJ][IVLGRFM][0-9]{6}$/.test(arg);}
-  matches(a,b){return ["II","IV","VI","LL","GR","RG","FF","MM"].includes(a+b);}
+  validSeat(arg){return /^[HJ][IVLGRFMUB][0-9]{6}$/.test(arg);}
+  matches(a,b){return ["II","IV","VI","LL","GR","RG","FF","MM","UL","LU","BM","MB"].includes(a+b);}
   webSocketMessage(ws,msg){
     const cur=this.state(ws);
     const list=this.seats().filter(w=>this.state(w).id===cur.id);
@@ -306,10 +312,17 @@ export class TamagotchiId extends BattleRoom {
     const fail=()=>this.finish(list,"E");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if(cur.phase==="paired" && msg==="B"){
-      Object.assign(cur,{phase:"stream",first:cur.seat,until:Date.now()+150000,ack:0,
+      if(cur.mixed){
+        cur.ready=(cur.ready||0)|(1<<cur.seat);
+        save();
+        if(cur.ready!==3)return;
+      }
+      const first=cur.mixed?0:cur.seat;
+      Object.assign(cur,{phase:"stream",first,until:Date.now()+150000,ack:0,
                          stage:"put",block:0,objects:0});
       save();this.schedule(cur);
-      other.send("w");ws.send("s");return;
+      for(const w of list)w.send(this.state(w).seat===first?"s":"w");
+      return;
     }
     if(cur.phase!=="stream")return fail();
     if(msg==="B" && !cur.turn)return;

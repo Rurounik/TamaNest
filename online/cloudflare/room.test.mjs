@@ -383,3 +383,27 @@ test("P's proposal cancellation and no implicit approval on disconnect or bad in
     assert.equal(r.all[1].inbox.at(-1),action==="early"?"E":"X");
   }
 });
+
+for(const pair of ["UL","LU","MB","BM"])test("P's + iD L "+pair+" require both players",()=>{
+  const {all,join,msg}=room(TamagotchiId);
+  assert.equal(join("H"+pair[0]),101);
+  for(const mode of "IVLGRFMUB") {
+    if(mode===pair[1] || (mode===pair[0] && "LM".includes(mode)))continue;
+    assert.equal(join("J"+mode),404);
+  }
+  assert.equal(join("J"+pair[1]),101);
+  assert.equal(all[0].inbox.at(-1),"P");assert.equal(all[1].inbox.at(-1),"P");
+  msg(1,"B");msg(1,"B");
+  assert.equal(all[0].inbox.at(-1),"P");assert.equal(all[1].inbox.at(-1),"P");
+  msg(0,"B");
+  assert.equal(all[0].inbox.at(-1),"s");assert.equal(all[1].inbox.at(-1),"w");
+});
+for(const pair of ["CX","XC"])for(const starter of [0,1])test(pair+" Plus calls iD L, B at "+starter,()=>{
+  const {all,join,msg}=room(TamagotchiPlusColor);
+  assert.equal(join("H"+pair[0]),101);
+  if(pair[0]==="X")for(const mode of "XTH")assert.equal(join("J"+mode),404);
+  assert.equal(join("J"+pair[1]),101);
+  msg(starter,"B");
+  assert.equal(all[pair.indexOf("C")].inbox.at(-1),"S");
+  assert.equal(all[pair.indexOf("X")].inbox.at(-1),"W");
+});

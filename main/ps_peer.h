@@ -9,7 +9,9 @@ static inline bool ps_peer_armed(const Emu *e)
 {
     if(!id_armed(e))return false;
     const uint8_t *a=e->a0ram;
-    return !a[0xdb3] && a[0xe62]==1 && a[0xe63]>=0x14 && a[0xe63]<=0x16;
+    if(a[0xdb3])return false;
+    if(a[0xe62]==2)return a[0xe63]==2 || a[0xe63]==3; // TAMA iD L
+    return a[0xe62]==1 && a[0xe63]>=0x14 && a[0xe63]<=0x16;
 }
 
 static inline char ps_peer_wait_mode(const Emu *e)
@@ -21,6 +23,10 @@ static inline char ps_peer_wait_mode(const Emu *e)
     uint32_t stack[9];
     memcpy(stack,e->a0ram+e->sp,sizeof stack);
     if(stack[2]!=0x02500a40u)return 0;
+    if(e->a0ram[0xe62]==2){
+        if(e->a0ram[0xe63]==2)return stack[6]==0x024fe618u && stack[8]==0x024ff444u?'U':0;
+        return stack[6]==0x024fe710u?'B':0; // iD L proposal
+    }
     switch(e->a0ram[0xe63]){
     case 0x14:
         if(stack[6]==0x024fe55eu)return 'N'; // RECEIVE

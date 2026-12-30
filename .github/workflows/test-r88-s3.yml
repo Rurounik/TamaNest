@@ -1,4 +1,4 @@
-name: R93 P's, iD and iD L ESP32-S3 memory and cartridge
+name: R94 P's, iD and iD L ESP32-S3 memory and cartridge
 on:
   push:
     branches: [Digimon-Color]
@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tn-r93-offline-qemu
+          name: tn-r94-offline-qemu
           path: tests/r88/cartridge/empty.img
           if-no-files-found: error
           retention-days: 1

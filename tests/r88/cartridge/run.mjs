@@ -63,18 +63,20 @@ try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
   for(let i=0;i<2;i++){
-    assert.match(ready[i],/^READY [IVLFGRMSNAOQ]$/);
+    assert.match(ready[i],/^READY [IVLFGRMSNAOQUB]$/);
     if(!i)room=/[SNAOQ]$/.test(ready[i])?new TamagotchiPs(ctx):new TamagotchiId(ctx);
     const cmd="HJ"[i]+ready[i].at(-1)+"000001";
     const res=room.fetch(new Request("https://room/id",{headers:{"X-Seat":cmd}}));
     assert.equal(res.status,101);
   }
-  assert.deepEqual(sockets[0].inbox.splice(0),["C000001","R"]);
-  assert.deepEqual(sockets[1].inbox.splice(0),["R"]);
+  const mixed=ready.some(m=>/[UB]$/.test(m));
+  const paired=mixed?"P":"R";
+  assert.deepEqual(sockets[0].inbox.splice(0),["C000001",paired]);
+  assert.deepEqual(sockets[1].inbox.splice(0),[paired]);
   const digest=createHash("sha256");
   let count=0,acks=0;
   message(0,"B");
-  if(room instanceof TamagotchiPs)message(1,"B");
+  if(mixed || room instanceof TamagotchiPs)message(1,"B");
   // Each VM stops its guest clock when it needs input from the peer.
   for(let round=0;round<800 && acks!==2;round++){
     for(let i=0;i<2;i++){

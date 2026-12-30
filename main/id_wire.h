@@ -19,22 +19,23 @@ static inline bool id_armed(const Emu *e)
     return e && !e->stopped && !e->dev.ir_gpio && !e->dev.nfc_pn512 &&
         (e->ioram[0x277]&8) && !e->ioram[0xb15] && e->cmu.mclk_hz==18432000;
 }
-// Only recognise the native peer STAND BY loop. DOWNLOAD, SPECIAL and
-// the slower Plus Color / Hexagontchi IR modes have different wait PCs.
+// Recognise only peer STAND BY loops. X is the dedicated iD L
+// Plus Color entry (carrier, not UART). Exclude DOWNLOAD and SPECIAL.
 static inline char id_wait_mode(const Emu *e,uint32_t rv)
 {
     if(!id_armed(e))return 0;
-    uint32_t pc=e->pc,play,legacy,sel;
+    uint32_t pc=e->pc,play,legacy,plus,sel;
     switch(rv){
     case 0x00c907fa: return pc==0xc91146?'I':0;
     case 0x00c939ea: return pc==0xc94356?'I':0;
-    case 0x024ca8fe: play=0x24cbf1c;legacy=0x24cccbc;sel=0x126;break;
-    case 0x024ca942: play=0x24cbf92;legacy=0x24ccd32;sel=0x12a;break;
-    case 0x024caa72: play=0x24cc0ca;legacy=0x24cce6a;sel=0x12a;break;
-    case 0x024bd18a: play=0x24be774;legacy=0x24bf542;sel=0x103;break;
-    case 0x024c14f6: play=0x24c2ae0;legacy=0x24c38ae;sel=0x103;break;
+    case 0x024ca8fe: play=0x24cbf1c;legacy=0x24cccbc;plus=0x24cdb22;sel=0x126;break;
+    case 0x024ca942: play=0x24cbf92;legacy=0x24ccd32;plus=0x24cdb98;sel=0x12a;break;
+    case 0x024caa72: play=0x24cc0ca;legacy=0x24cce6a;plus=0x24cdcd0;sel=0x12a;break;
+    case 0x024bd18a: play=0x24be774;legacy=0x24bf542;plus=0x24c03ae;sel=0x103;break;
+    case 0x024c14f6: play=0x24c2ae0;legacy=0x24c38ae;plus=0x24c471a;sel=0x103;break;
     default:return 0;
     }
+    if(pc==plus)return 'X';
     if(pc==legacy)return 'V';
     if(pc!=play)return 0;
     switch(e->dstram[sel]){
