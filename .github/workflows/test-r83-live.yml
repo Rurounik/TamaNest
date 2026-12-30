@@ -1,0 +1,21 @@
+name: R83 live relay
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['online/**','tests/r83/live.mjs','.github/workflows/test-r83-live.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relay:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node tests/r83/live.mjs
