@@ -104,6 +104,15 @@ if(typeof Deno!=="undefined") Deno.serve(async (req:Request)=>{
   const gate=[...new Uint8Array(bucket,0,16)].map(n=>n.toString(16).padStart(2,"0")).join("");
   const sid=crypto.randomUUID();
   const {socket,response}=Deno.upgradeWebSocket(req);
+  // The HTTP upgrade immediately finishes the request. Keep this worker
+  // alive for the socket even while the host is just displaying the PIN.
+  const runtime=(globalThis as typeof globalThis & {
+    EdgeRuntime?:{waitUntil(p:Promise<void>):void}
+  }).EdgeRuntime;
+  runtime?.waitUntil(new Promise<void>(resolve=>{
+    const timer=setTimeout(resolve,146000);
+    socket.addEventListener("close",()=>{clearTimeout(timer);resolve();},{once:true});
+  }));
   session(socket,async(op,val="")=>{
     const r=await fetch(uri,{method:"POST",signal:AbortSignal.timeout(5000),
       headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json"},

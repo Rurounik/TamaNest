@@ -40,6 +40,12 @@ for(const svc of ["D","P"]){
   if(svc==="D"){
     let wrong=await station("JP"+code);
     await wrong.take("N");wrong.close();
+    const delay=Number(process.env.R83_JOIN_MS||0);
+    if(delay){
+      assert(delay>0 && delay<85000);
+      console.log("Testing a waiting host for",delay,"ms");
+      await pause(delay);
+    }
   }
   const join=await station("J"+svc+code);
   await Promise.all([host.take("R"),join.take("R")]);
