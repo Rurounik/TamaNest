@@ -271,7 +271,10 @@ static bool notify(uint16_t c,uint8_t code,const uint8_t*p,size_t n){
  uint8_t b[20];if(n>15||!tn4u_header(b,code,n))return false;if(n)memcpy(b+5,p,n);
  struct os_mbuf*m=ble_hs_mbuf_from_flat(b,n+5);return m&&ble_gatts_notify_custom(c,txh,m)==0;
 }
+static bool dress_follow;
+void tn4u_dress_follow(bool listen){dress_follow=listen;}
 void tn4u_ble_begin(Emu *e,const char *rom_path){
+ dress_follow=false;
  native_ready=false;boot_disabled=false;tc_tn4u_enable(false);
  if(atomic_load(&state)!=0){ESP_LOGE(TAG,"R05 previous host not released; restart required");return;}
  tc_tn4u_end();tc_tn4u_begin(NULL);last_allowed=false;link_start=last_payload=0;hold=(tn4u_hold){.down=true,.consumed=true};last_poll=activity=0;last_rf=retry=field_off=0;mode=phase=0;read_logged=false;
@@ -315,6 +318,10 @@ char tn4u_online_offer(Emu *e)
 {
  if(!native_ready || !native_profile || native_screen || boot_disabled ||
     !e->dev.nfc_pn512 || tn4u_ble_busy() || field_off || e->stopped)return 0;
+ if(!e->a0ram[room.comm])dress_follow=false;
+ // Only the visitor from the first completed Dress Up waits for a
+ // second field-on edge. The other pet will issue its own ATR.
+ if(dress_follow && e->a0ram[native_profile->session]==4 && tc_tn4u_field_ready())return 'l';
  if(tn4u_ble_touch_allowed() && tc_tn4u_field_ready() &&
     tn4u_room_idle(&room,e->a0ram,sizeof e->a0ram))return 'r';
  if(!e->a0ram[room.comm])return 0;

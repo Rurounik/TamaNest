@@ -246,7 +246,10 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
 #ifdef TN_4U_TASK
     if(s_emu->dev.nfc_pn512){
         char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
-        if(!mode || mode=='r')u4_dismiss=0;
+        static int64_t last_offer;
+        if(mode)last_offer=now;
+        // A cancelled transaction may retry ATR three times in 300 ms.
+        if(mode=='r' || (!mode && now-last_offer>350000))u4_dismiss=0;
         // The native ATR window is shorter than a human reaction. Park
         // immediately on the first offer, allow an explicit tap to retry.
         hold=offer && mode && !(s_keys&4) &&

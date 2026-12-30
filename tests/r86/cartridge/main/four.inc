@@ -34,7 +34,8 @@ static void four_test(Emu *e,const uint8_t *src)
     for(int b=0;b<128;b++)tc_blk_update(e,b);
     tc_tn4u_enable(true);tc_tn4u_exact(true);tc_tn4u_resume_idle(e);
     char mode='r';
-    if(role){
+    if(role==2 && activity==4 && e->a0ram[session]==4 && tc_tn4u_field_ready())mode='l';
+    else if(role){
         for(unsigned i=0;i<7200 && !tc_dep_role();i++){
             int key=(press && i<90)?2:0;
             if(key!=e->btn_mask)periph_buttons(e,key);

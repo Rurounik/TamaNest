@@ -37,7 +37,12 @@ static inline unsigned u4_count(const U4Link *u){return u->activity==2?2:6;}
 static inline bool u4_record(const U4Link *u)
 {
     const uint8_t *p=u->data;
-    return u->turn<u4_count(u) && u->size>=100 && u->size<=U4_MAX &&
+    static const uint8_t op[]={0,0,0xa0,0x20,0x22,0x24,0x28,0x26};
+    if(u->activity<2 || u->activity>7 || u->turn>=u4_count(u))return false;
+    bool payload=u->turn==2 || u->turn==3;
+    unsigned kind=u->activity==2 || payload?op[u->activity]:u->turn<2?0:0x90;
+    return u->size>=262 && u->size<=U4_MAX && p[98]==kind+(u->turn&1) &&
+           (u->activity==2?u->size==364:payload || u->size==262) &&
            u4_length(p)==u->size-4 && !memcmp(p+4,"TAMAGO",6) &&
            u4_length(p+76)==u->size-4 && p[80]==u->activity;
 }
@@ -53,7 +58,7 @@ static inline bool u4_start(U4Link *u,Emu *e,char mode,uint8_t activity)
     int role=u4_role(mode);
     if(activity<2 || activity>7 ||
        (role?u4_mode(activity,role)!=mode:(activity==4 || activity==6)) ||
-       !tc_dep_begin(e,role))return false;
+       !tc_dep_begin(e,mode=='l' && tc_tn4u_field_ready()?0:role))return false;
     memset(u,0,offsetof(U4Link,data));
     u->e=e;
     u->role=role;

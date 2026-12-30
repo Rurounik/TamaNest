@@ -210,6 +210,7 @@ static const char *id_connect(char mode,const char *pin)
         if(four){
             error=colour_room(mode,pin,room,exchange,started);
             if(*started)tc_dep_end(!error);
+            if(!error)tn4u_dress_follow(mode=='r' && ((U4Room *)room)->activity==3);
         }else
 #endif
         {
