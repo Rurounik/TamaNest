@@ -180,9 +180,9 @@ static const char *dc_net_exchange(esp_transport_handle_t ws,void *context,const
 #include <stdio.h>
 #define DC_ROOM_HOST "tamanest-link.tamanest.workers.dev"
 static char dc_net_detail[21];
-#if CONFIG_TAMANEST_BOARD_LCD154
+#ifdef TN_PLUS_TASK
 #include "psa/crypto.h"
-static const char plus_lcd_tls_ram[]="TLS LOW RAM 008D";
+static const char colour_tls_ram[]="TLS LOW RAM 008D";
 #endif
 static void dc_net_diagnose(char dst[21],esp_err_t e,esp_err_t tls,int code,int flags,int status)
 {
@@ -306,14 +306,14 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
             int status=esp_transport_ws_get_upgrade_request_status(ws);
             dc_net_diagnose(dc_net_detail,rc,e,code,flags,status);
             error=dc_net_detail;
-#if CONFIG_TAMANEST_BOARD_LCD154
+#ifdef TN_PLUS_TASK
             if(!battle && status<=0 && !flags &&
                (code==PSA_ERROR_INSUFFICIENT_MEMORY || code==-PSA_ERROR_INSUFFICIENT_MEMORY)){
-                ESP_LOGW(TAG,"[R87 LCD] TLS %d internal=%u largest=%u psram=%u",code,
+                ESP_LOGW(TAG,"[R91] TLS %d internal=%u largest=%u psram=%u",code,
                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                     (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-                error=plus_lcd_tls_ram;
+                error=colour_tls_ram;
             }
 #endif
         }

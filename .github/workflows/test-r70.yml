@@ -1,4 +1,4 @@
-name: Digimon-Color R90 iD and iD L
+name: Digimon-Color R91 AMOLED TLS
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R90
+            rev: R91
           - board: lcd
-            rev: R90
+            rev: R91
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -112,12 +112,10 @@ jobs:
               config = target.config.read_text().splitlines()
               assert 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' in config
               assert 'CONFIG_WS_BUFFER_SIZE=4096' in config
-              lcd = target is tn.LCD
-              assert (b'TLS LOW RAM 008D' in app) == lcd
-              if lcd:
-                  assert '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' in config
-                  assert 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' in config
-                  assert b'WI-FI START %04X' in app
+              assert b'TLS LOW RAM 008D' in app
+              assert '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' in config
+              assert 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' in config
+              assert b'WI-FI START %04X' in app
               for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'/id', b'PACKETS %u', b'SYNC %.6s %u/%u', b'iD L PLAY ONLINE', b'iD L PHOTO ONLINE', b'iD ONLINE', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
                              b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'ROOM CODE', b'B START'):
                   assert marker in app, marker

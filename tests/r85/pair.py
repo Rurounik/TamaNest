@@ -62,20 +62,22 @@ cases += [
     ("TC", "18390af9c0e76535a9fe8245f64ca30c0821419332836c547d220f8b6365257d"),
     ("CT", "027ea0526d6b08baa93990689713e1e343bf6b7aa2cfd240132fc7019ad413ee"),
 ]
-seen=set()
-# Exercise both HOST/JOIN directions with mixed firmware and an LCD pair.
 cases += [(m,None) for m in ("II","VI","LL","FF","GR","MM")]
-for index in [*range(9),5,6,9,10,11,12,13,14]:
+
+def check_reserve(board,variant):
+    lines=[l for l in board.log if l.startswith("TN RAM RESERVE ")]
+    assert len(lines)==1 and int(lines[0].split()[3]) >= 65536-2048
+    assert lines[0].split()[-1]==variant
+    print(board.name,lines[0])
+
+# Run iD L PLAY in every direction and on both same-panel combinations.
+A,L="amoled","lcd"
+pairs=[(i,A,L) for i in range(5)]
+pairs.extend([(5,L,A),(6,A,L),(7,L,A),(8,A,L),(5,L,L),(6,L,L)])
+pairs.extend([(9,L,A),(10,A,L),(11,A,L),(11,L,A),(11,A,A),(11,L,L),
+              (12,A,A),(13,L,A),(14,A,L)])
+for index,hb,jb in pairs:
     label,digest=cases[index]
-    if index>=9:
-        hb,jb=[("lcd","amoled"),("amoled","lcd"),("lcd","lcd"),("amoled","amoled"),("lcd","amoled"),("amoled","lcd")][index-9]
-    elif index<5:
-        hb,jb="amoled","lcd"
-    elif index in seen:
-        hb,jb="lcd","lcd"
-    else:
-        hb,jb=("lcd","amoled") if index%2 else ("amoled","lcd")
-    seen.add(index)
     mode="P" if index==1 else "D"
     deadline=time.monotonic()+175
     with tempfile.TemporaryDirectory() as folder:
@@ -100,10 +102,10 @@ for index in [*range(9),5,6,9,10,11,12,13,14]:
                 for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:
                     board.wait('TN PASS '+role+' '+symbol)
                     assert 'TN UART %d %d'%(turns//2,turns//2) in board.log
-                    assert any(x.startswith("TN LCD RESERVE ") for x in board.log)==(variant=="lcd")
+                    check_reserve(board,variant)
                 begin=(h if index&1 else j).marks["TN START"]
                 elapsed=max(q.marks["TN CLOSED"] for q in (h,j))-begin
-                print('R90',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
+                print('R91',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
                 continue
             if index>=5:
                 first=0 if index%2 else 1
@@ -117,10 +119,8 @@ for index in [*range(9),5,6,9,10,11,12,13,14]:
                 received=hashlib.sha256(''.join(wire).encode()).hexdigest()
                 assert received==digest
                 for board,variant in ((h,hb),(j,jb)):
-                    mem=[s for s in board.log if s.startswith('TN LCD RESERVE ')]
-                    assert len(mem)==int(variant=='lcd')
-                    if mem:print(board.name,mem[0])
-                print('R87',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
+                    check_reserve(board,variant)
+                print('R91',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
                 continue
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)

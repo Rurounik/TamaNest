@@ -89,7 +89,7 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             if(n==1 && *in=='K'){
                 if(!p->closed || io->stage!=IS_DONE || !id_pages_ok(p->e))return id_problem(room,"COMMIT");
 #ifdef ESP_PLATFORM
-                ESP_LOGI(TAG,"R90 link %u messages, %u ms",4+io->serial,
+                ESP_LOGI(TAG,"R91 link %u messages, %u ms",4+io->serial,
                     (unsigned)((esp_timer_get_time()-began)/1000));
 #endif
                 return NULL;
@@ -115,9 +115,7 @@ static const char *id_connect(char mode,const char *pin)
     portal_prepare();
     IdRoom *room=heap_caps_malloc(sizeof(*room),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!room)return "LOW MEMORY";
-#if CONFIG_TAMANEST_BOARD_LCD154
-    plus_lcd_reserve();
-#endif
+    colour_reserve();
     Emu *e=s_emu;
     PlusSnapshot *backup=(PlusSnapshot *)(void *)s_snap;
     memcpy(&backup->original,e,sizeof(*e));
@@ -133,18 +131,7 @@ static const char *id_connect(char mode,const char *pin)
         id_pages_begin(&room->pages,e);
         tc_ir_setup(0,id_ctx);tc_ir_quiet=1;
         irl_id=&room->link;
-        error=dc_net_room(mode,pin,room,id_exchange);
-        plus_sync();
-#if CONFIG_TAMANEST_BOARD_LCD154
-        if(error==plus_lcd_tls_ram && !room->link.started){
-            vTaskDelay(pdMS_TO_TICKS(150));
-            if(dc_net_cancel())error="CANCELLED";
-            else{
-                error=dc_net_room(mode,pin,room,id_exchange);
-                plus_sync();
-            }
-        }
-#endif
+        error=colour_room(mode,pin,room,id_exchange,&room->link.started);
         irl_id=NULL;
         tc_ir_off();
         id_pages_end(!error);
@@ -158,8 +145,6 @@ static const char *id_connect(char mode,const char *pin)
         for(int i=0;i<OVL_SLOTS;i++)memcpy(e->ovl.mem[i],backup->sectors[i],OVL_SIZE);
     }
     heap_caps_free(room);
-#if CONFIG_TAMANEST_BOARD_LCD154
-    plus_lcd_restore();
-#endif
+    colour_restore();
     return error;
 }

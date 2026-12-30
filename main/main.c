@@ -67,7 +67,7 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#define TN_REVISION "R90"
+#define TN_REVISION "R91"
 #include "id_wire.h"
 #define TN_ID_TASK 1
 static uint32_t id_rv,id_ctx;

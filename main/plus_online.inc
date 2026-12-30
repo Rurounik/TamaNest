@@ -48,17 +48,12 @@ typedef struct {
     uint8_t sectors[OVL_SLOTS][OVL_SIZE];
     uint16_t gram[GRAM_H][GRAM_W];
 } PlusSnapshot;
-#if CONFIG_TAMANEST_BOARD_LCD154
 #include "plus_lcd_memory.inc"
 _Static_assert(sizeof(PlusSnapshot)==sizeof(Emu)+SAVE_POOL_BYTES+SAVE_GRAM_BYTES,"Plus snapshot layout");
-#else
-typedef struct { PcLink link; PlusSnapshot snapshot; } PlusCheckpoint;
-#endif
 
 static esp_err_t colour_station(const char **why)
 {
     g_wifi_lean=true;
-#if CONFIG_TAMANEST_BOARD_LCD154
     esp_err_t status=wifi_on();
     if(status!=ESP_OK){
         wifi_off();
@@ -70,11 +65,22 @@ static esp_err_t colour_station(const char **why)
         snprintf(reason,sizeof reason,"WI-FI START %04X",(unsigned)status&65535u);
         *why=reason;
     }else status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,why);
-#else
-    esp_err_t status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,why);
-#endif
     g_wifi_lean=false;
     return status;
+}
+// Retry once only for a pre-upgrade PSA allocation failure, after the
+// previous transport and its TLS job have both finished. Never replay data.
+static const char *colour_room(char mode,const char *pin,void *ctx,
+                               RoomExchange exchange,const bool *started)
+{
+    const char *error=dc_net_room(mode,pin,ctx,exchange);
+    plus_sync();
+    if(error!=colour_tls_ram || *started)return error;
+    vTaskDelay(pdMS_TO_TICKS(150));
+    if(dc_net_cancel())return "CANCELLED";
+    error=dc_net_room(mode,pin,ctx,exchange);
+    plus_sync();
+    return error;
 }
 #ifdef TN_ID_TASK
 #include "id_online.inc"
@@ -85,7 +91,6 @@ static const char *plus_connect(char mode,const char *pin)
     wifi_creds_load();
     wifi_txt_import();
     if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
-#if CONFIG_TAMANEST_BOARD_LCD154
     // Reuse the reserved snapshot only while its producer and writer are
     // blocked in this menu. No SD write or second full PSRAM checkpoint.
     if(!s_snap || s_snap_req || s_save_hold)return "SAVE BUFFER BUSY";
@@ -93,13 +98,7 @@ static const char *plus_connect(char mode,const char *pin)
     PcLink *link=heap_caps_malloc(sizeof(*link),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!link)return "LOW MEMORY";
     portal_prepare();
-    plus_lcd_reserve();
-#else
-    PlusCheckpoint *storage=heap_caps_malloc(sizeof(*storage),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!storage)return "LOW MEMORY";
-    PlusSnapshot *backup=&storage->snapshot;
-    PcLink *link=&storage->link;
-#endif
+    colour_reserve();
     Emu *e=s_emu;
     memcpy(&backup->original,e,sizeof(*e));
     memcpy(backup->gram,e->lcd.gram,sizeof backup->gram);
@@ -108,9 +107,6 @@ static const char *plus_connect(char mode,const char *pin)
     const char *error="WI-FI FAILED";
     dc_release_keys();
     dc_net_card("ONLINE","WI-FI","CONNECTING");
-#if !CONFIG_TAMANEST_BOARD_LCD154
-    portal_prepare();
-#endif
     esp_err_t status=colour_station(&error);
     if(status==ESP_OK){
         // No host LCD, sound or save side effects until both guests finish.
@@ -118,20 +114,7 @@ static const char *plus_connect(char mode,const char *pin)
         tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
         tc_ir_setup(0,0);
         irl_plus=link;
-        error=dc_net_room(mode,pin,irl_plus,plus_exchange);
-        plus_sync();
-#if CONFIG_TAMANEST_BOARD_LCD154
-        // Only a pre-upgrade allocation failure can be retried. Never
-        // reopen a joined room or replay any cartridge activity.
-        if(error==plus_lcd_tls_ram && !link->started){
-            vTaskDelay(pdMS_TO_TICKS(150));
-            if(dc_net_cancel())error="CANCELLED";
-            else{
-                error=dc_net_room(mode,pin,irl_plus,plus_exchange);
-                plus_sync();
-            }
-        }
-#endif
+        error=colour_room(mode,pin,irl_plus,plus_exchange,&link->started);
         irl_plus=NULL;
         tc_ir_off();
         tc_io_write_hook=tone_hook;tc_flash_hook=flash_hook;
@@ -143,12 +126,8 @@ static const char *plus_connect(char mode,const char *pin)
         memcpy(e->lcd.gram,backup->gram,sizeof backup->gram);
         for(int i=0;i<OVL_SLOTS;i++)memcpy(e->ovl.mem[i],backup->sectors[i],OVL_SIZE);
     }
-#if CONFIG_TAMANEST_BOARD_LCD154
     heap_caps_free(link);
-    plus_lcd_restore();
-#else
-    heap_caps_free(storage);
-#endif
+    colour_restore();
     return error;
 }
 

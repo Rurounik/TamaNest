@@ -1,4 +1,4 @@
-name: R90 iD and iD L live ESP32-S3 room pair
+name: R91 AMOLED and LCD live ESP32-S3 room pair
 on:
   push:
     branches: [Digimon-Color]

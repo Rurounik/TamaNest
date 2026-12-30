@@ -10,7 +10,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-// Exercise the production LCD memory transition with a real cartridge.
+// Exercise the shared room memory transition with a real cartridge.
 // The fixture keeps ESP-NOW, display and autosave quiescent throughout.
 static const char *TAG="R87-fixture";
 static PcLink peer,*irl_plus;
@@ -55,9 +55,9 @@ void app_main(void){
     s_emu=s_emu_buf=e;
     s_date=e->dstram+0x16f;
     e->fw_ptr=e->a0ram;e->fw_len=0;
-    plus_lcd_reserve();
+    colour_reserve();
     e=s_emu;
-    assert(plus_lcd_external && esp_ptr_external_ram(e) && e==s_emu_buf);
+    assert(colour_external && esp_ptr_external_ram(e) && e==s_emu_buf);
     assert(e->fw_ptr==e->a0ram && s_date==e->dstram+0x16f);
     irl_plus=&peer;
     pc_reset(&peer,e,pc_mode(e,rom[0]==0x5e));
@@ -83,9 +83,9 @@ void app_main(void){
     }
     assert(peer.closed && !pc_armed(e));
     irl_plus=NULL;
-    plus_lcd_restore();
+    colour_restore();
     e=s_emu;
-    assert(!plus_lcd_external && e==s_emu_buf && esp_ptr_internal(e));
+    assert(!colour_external && e==s_emu_buf && esp_ptr_internal(e));
     assert(s_date==e->dstram+0x16f && e->lcd.gram==gram && e->ovl.mem[0]==ovl);
     uint64_t writes=e->lcd_writes;
     unsigned changes=0;

@@ -216,8 +216,8 @@ def migrate_r85(config):
     return True
 
 
-def migrate_r87_lcd(config):
-    """Select the LCD SHA backend once for an existing IDF build."""
+def migrate_room_sha(config):
+    """Use software SHA on both boards, including existing incremental builds."""
     if not config.is_file():
         return False
     original = config.read_bytes()
@@ -228,7 +228,7 @@ def migrate_r87_lcd(config):
     if len(keep) == len(lines)-1 and off in lines:
         return False
     nl = b'\r\n' if b'\r\n' in original else b'\n'
-    temp = config.with_suffix('.r87.tmp')
+    temp = config.with_suffix('.r91.tmp')
     temp.write_bytes(nl.join([*keep, off]) + nl)
     temp.replace(config)
     return True
@@ -240,7 +240,7 @@ def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
-    if target is LCD and migrate_r87_lcd(target.config):
+    if migrate_room_sha(target.config):
         fast = False
     migrate_log_default(target.config)
     migrate_r83(target.config)

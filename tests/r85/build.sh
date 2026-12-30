@@ -4,11 +4,8 @@ cd tests/r85/qemu
 # Keep the TLS, RAM, CPU, transport and tick choices from the actual firmware.
 grep -E '^(# )?CONFIG_(MBEDTLS_|WS_|SPIRAM|FREERTOS_HZ=|ESP_DEFAULT_CPU_FREQ_MHZ_|COMPILER_OPTIMIZATION_SIZE=|LWIP_TCP_SND_BUF_DEFAULT=)' \
     ../../../sdkconfig.defaults > selected
-# GDMA reads of PSRAM by the S3 hash peripheral fail in this QEMU build.
-# Isolate the peripheral without relaxing certificate or name validation.
-sed -i '/CONFIG_MBEDTLS_HARDWARE_SHA/d' selected
+# R91 ships the same software SHA configuration used in these VMs.
 cat >>selected <<'CFG'
-# CONFIG_MBEDTLS_HARDWARE_SHA is not set
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ETH_USE_OPENETH=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

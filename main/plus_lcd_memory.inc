@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// LCD 1.54 only. The LCD driver owns both of its DMA strips throughout a
-// game. Free space for the station and TLS without taking either strip.
-// The UI has the emulator parked, presentation drained and autosave idle.
-static bool plus_lcd_external;
+// Shared by the LCD and AMOLED builds. Keep the historic include path for
+// incremental installs. The UI parks the guest, drains presentation and
+// waits for saves before borrowing the internal allocation for Wi-Fi/TLS.
+static bool colour_external;
 
-static bool plus_lcd_move(uint32_t caps)
+static bool colour_move(uint32_t caps)
 {
     Emu *old=s_emu;
 #ifdef TN_ID_TASK
@@ -29,25 +29,25 @@ static bool plus_lcd_move(uint32_t caps)
     heap_caps_free(old);
     return true;
 }
-static void plus_lcd_reserve(void)
+static void colour_reserve(void)
 {
     if(esp_ptr_internal(s_emu))
-        plus_lcd_external=plus_lcd_move(MALLOC_CAP_SPIRAM);
-    ESP_LOGW(TAG,"[R87 LCD] before Wi-Fi: moved=%d internal=%u largest=%u external=%u",
-        plus_lcd_external,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+        colour_external=colour_move(MALLOC_CAP_SPIRAM);
+    ESP_LOGW(TAG,"[R91] before Wi-Fi: moved=%d internal=%u largest=%u external=%u",
+        colour_external,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
-static void plus_lcd_restore(void)
+static void colour_restore(void)
 {
-    if(!plus_lcd_external)return;
+    if(!colour_external)return;
     for(unsigned i=0;i<8;i++){
-        if(plus_lcd_move(MALLOC_CAP_INTERNAL)){
-            plus_lcd_external=false;
+        if(colour_move(MALLOC_CAP_INTERNAL)){
+            colour_external=false;
             return;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     // A fragmented heap cannot cost the user the current game.
-    ESP_LOGW(TAG,"[R87 LCD] keeping the running guest in PSRAM");
+    ESP_LOGW(TAG,"[R91] keeping the running guest in PSRAM");
 }
