@@ -26,8 +26,15 @@ static const char *u4_exchange(esp_transport_handle_t ws,void *context,const cha
 {
     U4Room *r=context;
     U4Link *u=&r->link;
-    bool code=false,paired=false,confirm=false,released=false;
+    const bool resume=u4_returning(r->mode);
+    bool code=false,paired=resume,confirm=resume,released=false;
+    char issued[7]={0};
     int64_t until=esp_timer_get_time()+12000000;
+    if(resume){
+        r->activity=4;
+        until=u4_dress.until;
+        dc_net_card(u4_title(r->mode),"WAIT PEER","C  CANCEL");
+    }
     unsigned got=0,size=0;
     char *in=r->input;
     r->result=U4_READ;
@@ -79,6 +86,7 @@ static const char *u4_exchange(esp_transport_handle_t ws,void *context,const cha
             }
         }else if(n==7 && *in=='C' && !pin[0] && !code && !paired){
             for(int i=1;i<7;i++)if(in[i]<'0'||in[i]>'9')return "BAD CODE";
+            memcpy(issued,in+1,7);
             code=true;dc_net_card("ROOM CODE",in+1,"WAITING   C BACK");
             until=esp_timer_get_time()+93000000;
         }else if(n==3 && *in=='R' && !paired && (pin[0] || code)){
@@ -92,8 +100,10 @@ static const char *u4_exchange(esp_transport_handle_t ws,void *context,const cha
             paired=true;released=!(s_keys&2);
             dc_net_card(u4_title(a),a=='a'?"B MARRY?":"B START","C  CANCEL");
             until=esp_timer_get_time()+34000000;
-        }else if(n==1 && *in=='K'){
+        }else if((n==1 || n==33) && *in=='K'){
             if(!u->closed || r->result!=U4_DONE || !id_pages_ok(s_emu))return "EARLY END";
+            if(n==33 && (r->activity!=3 ||
+               !u4_remember(r->mode,code?issued:pin,in+1,esp_timer_get_time())))return "BAD TICKET";
             return NULL;
         }else if(n==1 && *in=='X')return "ROOM CLOSED";
         else if(n==1 && *in=='E')return "SERVER ERROR";

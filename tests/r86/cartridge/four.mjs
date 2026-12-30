@@ -51,59 +51,86 @@ class Endpoint{
 }
 globalThis.WebSocketPair=class{constructor(){this[0]={};this[1]=new Endpoint();}};
 globalThis.Response=class{constructor(body,init){Object.assign(this,init);}};
-const sockets=[];
+const sockets=[],db=new Map();
+let offset=0;
 const ctx={acceptWebSocket:s=>sockets.push(s),getWebSockets:()=>sockets,
-           waitUntil:()=>{},storage:{setAlarm:()=>{}}};
+           waitUntil:()=>{},storage:{get:k=>db.get(k),put:(k,v)=>db.set(k,v),
+               delete:k=>db.delete(k),setAlarm:()=>{}}};
 const room=new Tamagotchi4U(ctx);
-const message=(i,s)=>room.webSocketMessage(sockets[i],s);
+const message=(i,s)=>room.webSocketMessage(sockets[offset+i],s);
 try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
-  const pair=ready.map(r=>r.at(-1)).join("");
+  let pair=ready.map(r=>r.at(-1)).join("");
   console.log('ready',pair)
   for(let i=0;i<2;i++){
     assert.match(ready[i],/^READY [rgdsxaplm]$/);
     const cmd="HJ"[i]+pair[i]+"000001";
-    assert.equal(room.fetch(new Request("https://room/4u",{headers:{"X-Seat":cmd}})).status,101);
+    assert.equal((await room.fetch(new Request("https://room/4u",{
+      headers:{"X-Seat":cmd,"X-Follow":"1"}}))).status,101);
   }
   assert.deepEqual(sockets[0].inbox.splice(0),["C000001","R"+pair]);
   assert.deepEqual(sockets[1].inbox.splice(0),["R"+pair]);
   message(0,"B");message(1,"B");
-  let tx=sockets[0].inbox[0]==="S"?0:1;
-  const act=2+"gdsxap".indexOf(pair[tx]);
-  machines.forEach((m,i)=>{assert.equal(sockets[i].inbox.shift(),tx===i?'S':'W');m.send(String(act));});
-  const total=act===2?2:6;
-  let bytes=0,parts=0;
-  for(let j=0;j<total;j++){
-    const [s,r]=[machines[tx],machines[1-tx]];
-    const [a,b]=await Promise.all([s.read(),r.read()]);
-    assert.match(a,/^WRITE [0-9]+$/);assert.equal(b,"READ");
-    const n=Number(a.slice(6));
-    let hx='';
-    while(hx.length<n*2)hx+=await s.read();
-    assert.equal(hx.length,n*2);
-    const data=Buffer.from(hx,'hex');
-    for(let i=0;i<n;i+=2048){
-      message(tx,Uint8Array.from(data.subarray(i,i+2048)).buffer);
-      parts++;
+  for(;;){
+    const active=sockets.slice(offset);
+    let tx=active[0].inbox[0]==="S"?0:1;
+    const act=2+"gdsxap".indexOf(pair[tx]);
+    machines.forEach((m,i)=>{assert.equal(active[i].inbox.shift(),tx===i?'S':'W');m.send(String(act));});
+    const total=act===2?2:6;
+    let bytes=0,parts=0;
+    for(let j=0;j<total;j++){
+      const [s,r]=[machines[tx],machines[1-tx]];
+      const [a,b]=await Promise.all([s.read(),r.read()]);
+      assert.match(a,/^WRITE [0-9]+$/);assert.equal(b,"READ");
+      const n=Number(a.slice(6));
+      let hx='';
+      while(hx.length<n*2)hx+=await s.read();
+      assert.equal(hx.length,n*2);
+      const data=Buffer.from(hx,'hex');
+      for(let i=0;i<n;i+=2048){
+        message(tx,Uint8Array.from(data.subarray(i,i+2048)).buffer);
+        parts++;
+      }
+      const recv=Buffer.concat(active[1-tx].inbox.splice(0).map(v=>{assert(v instanceof ArrayBuffer);return Buffer.from(v)}));
+      assert.equal(recv.compare(data),0);bytes+=n;
+      r.send(n.toString(16).padStart(4,"0"));
+      for(let i=0;i<n;i+=192){
+        assert.equal(await r.read(),'NEXT');
+        r.send(recv.subarray(i,i+192).toString('hex'));
+      }
+      tx=1-tx;console.log("received",j,n);
     }
-    const recv=Buffer.concat(sockets[1-tx].inbox.splice(0).map(v=>{assert(v instanceof ArrayBuffer);return Buffer.from(v)}));
-    assert.equal(recv.compare(data),0);bytes+=n;
-    r.send(n.toString(16).padStart(4,"0"));
-    for(let i=0;i<n;i+=192){
-      assert.equal(await r.read(),'NEXT');
-      r.send(recv.subarray(i,i+192).toString('hex'));
+    const done=await Promise.all(machines.map(m=>m.read()));
+    assert.deepEqual(done,['DONE '+total,'DONE '+total]);
+    await message(1,'A');await message(0,'A');
+    console.log('PASS records',pair,bytes,'bytes',parts,'frames',total,'records');
+    if(act===3){
+      const keys=active.map(s=>{
+        const k=s.inbox.shift();
+        assert.match(k,/^K[0-9a-f]{32}$/);
+        return k.slice(1);
+      });
+      assert.notEqual(keys[0],keys[1]);
+      offset=2;
+      machines.forEach((m,i)=>m.send("2"+keys[i]));
+      const returns=await Promise.all(machines.map(m=>m.read()));
+      pair=pair==="dr"?"sl":"ls";
+      for(let i=0;i<2;i++){
+        assert.equal(returns[i],"RETURN "+pair[i]+"000001"+keys[i]);
+        const headers={"X-Seat":"Z"+pair[i]+"000001","X-Return":keys[i],"X-Follow":"1"};
+        assert.equal((await room.fetch(new Request("https://room/4u",{headers}))).status,101);
+      }
+      assert.equal(db.size,0);
+      continue;
     }
-    tx=1-tx;console.log("received",j,n);
+    for(let i=0;i<2;i++){
+      assert.equal(active[i].inbox.shift(),'K');machines[i].send("1");
+    }
+    assert.deepEqual(await Promise.all(machines.map(m=>m.read())),['OK','OK']);
+    console.log('PASS',pair,offset?'both contacts, same room':'single contact');
+    break;
   }
-  const done=await Promise.all(machines.map(m=>m.read()));
-  assert.deepEqual(done,['DONE '+total,'DONE '+total]);
-  message(1,'A');message(0,'A');
-  for(let i=0;i<2;i++){
-    assert.equal(sockets[i].inbox.shift(),'K');machines[i].send("1");
-  }
-  assert.deepEqual(await Promise.all(machines.map(m=>m.read())),['OK','OK']);
-  console.log('PASS',pair,bytes,'bytes',parts,'frames',total,'records');
 }finally{
   clearTimeout(watchdog);
   for(const m of machines)m.child.kill("SIGKILL");

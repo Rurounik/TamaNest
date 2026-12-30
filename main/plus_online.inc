@@ -190,8 +190,12 @@ static void plus_menu(void *arg)
     if(!four)irl_game_end();
     const char *error=NULL;
     char pin[7]={0};
+    bool resume=false;
+#ifdef TN_4U_TASK
+    if(four)resume=u4_rejoin(mode,pin,esp_timer_get_time());
+#endif
     if(!four && !irl_plus_stopped())error="RADIO BUSY";
-    else if(dc_net_choose(pin,mode)){
+    else if(resume || dc_net_choose(pin,mode)){
         irl_strip_release(true);
 #ifdef TN_ID_TASK
         if(!s_date_plus)error=id_connect(mode,pin);
@@ -199,6 +203,11 @@ static void plus_menu(void *arg)
 #endif
             error=plus_connect(mode,pin);
         irl_strip_release(false);
+#ifdef TN_4U_TASK
+        // Single use, including cancellation or a failed return. The TLS
+        // memory retry within id_connect still uses the same ticket.
+        if(resume)u4_forget();
+#endif
     }
     if(error){
         dc_net_card("ONLINE   C BACK","ERROR",error);

@@ -2,6 +2,7 @@
 // Offline only. The host supplies both cartridges and the two initial
 // states locally. No game or save content is included in the CI image.
 #include "u4_link.h"
+#include "u4_dress.h"
 static unsigned hex_digit(void)
 {
     uint8_t c;
@@ -51,54 +52,87 @@ static void four_test(Emu *e,const uint8_t *src)
         mode=u4_mode(e->a0ram[session],tc_dep_role());
     }
     assert(mode && u4_role(mode)==(role==2?-1:(int)role));
-    s_emu=s_emu_buf=e;
-    e->fw_len=0;e->fw_ptr=e->a0ram;
-    colour_reserve();e=s_emu;
-    assert(colour_external);
-    U4Link *u=heap_caps_malloc(sizeof *u,MALLOC_CAP_SPIRAM);
-    assert(u);
-    id_pages_begin(&pages,e);
-    printf("TN READY %c\n",mode);
-    assert(hex_digit()==activity);line_end();
-    assert(u4_start(u,e,mode,activity));
     for(;;){
-        int r=u4_step(u);
-        if(r==U4_MORE)continue;
-        if(r<0)printf("TN ERROR %u/%u pc=%lx\n",u->turn,u->ticks,(unsigned long)e->pc);
-        assert(r>0 && id_pages_ok(e));
-        if(r==U4_DONE)break;
-        if(r==U4_READ){
-            puts("TN READ");
-            unsigned n=0;
-            for(int i=0;i<4;i++)n=16*n+hex_digit();
-            line_end();
-            assert(n && n<=U4_MAX);
-            for(unsigned j=0;j<n;){
-                puts("TN NEXT");
-                unsigned end=n-j>192?j+192:n;
-                for(;j<end;j++){
-                    unsigned h=hex_digit();
-                    u->data[j]=h*16+hex_digit();
-                }
+        s_emu=s_emu_buf=e;
+        e->fw_len=0;e->fw_ptr=e->a0ram;
+        colour_reserve();e=s_emu;
+        assert(colour_external);
+        U4Link *u=heap_caps_malloc(sizeof *u,MALLOC_CAP_SPIRAM);
+        assert(u);
+        id_pages_begin(&pages,e);
+        if(u4_returning(mode)){
+            char pin[7]={0};
+            assert(u4_rejoin(mode,pin,0));
+            printf("TN RETURN %c%s%s\n",mode,pin,u4_dress.key);
+            u4_forget();
+        }else printf("TN READY %c\n",mode);
+        assert(hex_digit()==activity);line_end();
+        assert(u4_start(u,e,mode,activity));
+        for(;;){
+            int r=u4_step(u);
+            if(r==U4_MORE)continue;
+            if(r<0)printf("TN ERROR %u/%u pc=%lx\n",u->turn,u->ticks,(unsigned long)e->pc);
+            assert(r>0 && id_pages_ok(e));
+            if(r==U4_DONE)break;
+            if(r==U4_READ){
+                puts("TN READ");
+                unsigned n=0;
+                for(int i=0;i<4;i++)n=16*n+hex_digit();
                 line_end();
-            }
-            assert(u4_accept(u,n));
-        }else{
-            printf("TN WRITE %u\n",u->size);
-            for(unsigned j=0;j<u->size;){
-                char out[385];unsigned at=0;
-                while(j<u->size && at<384){
-                    unsigned v=u->data[j++];
-                    out[at++]=hex[v>>4];out[at++]=hex[v&15];
+                assert(n && n<=U4_MAX);
+                for(unsigned j=0;j<n;){
+                    puts("TN NEXT");
+                    unsigned end=n-j>192?j+192:n;
+                    for(;j<end;j++){
+                        unsigned h=hex_digit();
+                        u->data[j]=h*16+hex_digit();
+                    }
+                    line_end();
                 }
-                out[at]=0;printf("TN %s\n",out);
+                assert(u4_accept(u,n));
+            }else{
+                printf("TN WRITE %u\n",u->size);
+                for(unsigned j=0;j<u->size;){
+                    char out[385];unsigned at=0;
+                    while(j<u->size && at<384){
+                        unsigned v=u->data[j++];
+                        out[at++]=hex[v>>4];out[at++]=hex[v&15];
+                    }
+                    out[at]=0;printf("TN %s\n",out);
+                }
+                u->size=0;
             }
-            u->size=0;
         }
+        printf("TN DONE %u\n",u->turn);
+        unsigned ack=hex_digit();
+        assert(ack==1 || (ack==2 && activity==3));
+        if(ack==2){
+            char key[33]={0};
+            for(unsigned i=0;i<32;i++)key[i]=hex[hex_digit()];
+            assert(u4_remember(mode,"000001",key,0));
+        }
+        line_end();
+        tc_dep_end(true);id_pages_end(true);
+        heap_caps_free(u);
+        colour_restore();
+        if(ack==1)break;
+        // Keep these same two guests running through outfit selection. No
+        // snapshot reload, second code entry or second start confirmation.
+        e=s_emu;
+        activity=4;
+        mode=0;
+        for(unsigned i=0;i<90000 && !mode;i++){
+            int key=role==1 && ((i>=6200 && i<6296) || (i>=8100 && i<8196) ||
+                                (i>=9900 && i<9996))?2:0;
+            if(key!=e->btn_mask)periph_buttons(e,key);
+            unsigned hz=e->cmu.mclk_hz?e->cmu.mclk_hz:20000000;
+            assert(!tc_run(e,e->cycles+hz/1000+1));periph_rtc_ms(e);
+            if(e->a0ram[session]!=4)continue;
+            if(role==0 && tc_tn4u_field_ready())mode='l';
+            if(role==1 && tc_dep_role()>0)mode='s';
+        }
+        assert(mode==u4_dress.mode && !e->stopped && !e->flash_lost_writes);
     }
-    printf("TN DONE %u\n",u->turn);
-    assert(hex_digit()==1);line_end();
-    tc_dep_end(true);id_pages_end(true);colour_restore();
     for(unsigned i=0;i<900;i++){
         assert(!tc_run(s_emu,s_emu->cycles+30001));periph_rtc_ms(s_emu);
     }

@@ -1,4 +1,4 @@
-name: R96 4U, 4U+ and earlier Color S3 cartridge and live rooms
+name: R97 4U, 4U+ and earlier Color S3 cartridge and live rooms
 on:
   push:
     branches: [Digimon-Color]
@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tn-r96-plus-offline-qemu
+          name: tn-r97-plus-offline-qemu
           path: tests/r86/cartridge/empty.img
           if-no-files-found: error
           retention-days: 1
@@ -40,5 +40,8 @@ jobs:
           "$RUNNER_TEMP/rooms/bin/python" -m pip install -q websockets==15.0.1
           curl -4fsS --retry 6 --retry-all-errors --max-time 12 https://tamanest-link.tamanest.workers.dev/plus-color/health | grep -Fx 'TamaNest R86 Plus Color v1'
           "$RUNNER_TEMP/rooms/bin/python" tests/r86/rooms.py
-          curl -4fsS --retry 7 --retry-all-errors --max-time 12 https://tamanest-link.tamanest.workers.dev/4u/health | grep -Fx 'TamaNest R96 4U and 4U+ v1'
+          for retry in {1..18}; do
+            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/4u/health | grep -Fx 'TamaNest R97 4U and 4U+ v2'; then break; fi
+            sleep 5
+          done
           "$RUNNER_TEMP/rooms/bin/python" tests/r96/rooms.py

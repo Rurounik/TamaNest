@@ -283,6 +283,10 @@ static void dc_net_dial_task(void *arg)
 typedef const char *(*RoomExchange)(esp_transport_handle_t,void *,const char *);
 static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomExchange exchange)
 {
+#ifdef TN_4U_TASK
+    if(u4_returning(mode))dc_net_card(u4_title(mode),"REJOIN","CONNECTING   C BACK");
+    else
+#endif
     dc_net_card("ONLINE",pin[0]?"JOIN":"HOST","CONNECTING   C BACK");
     esp_transport_handle_t ssl=esp_transport_ssl_init();
     if(!ssl)return "TLS LOW MEMORY";
@@ -292,11 +296,16 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
     const char *error="WSS LOW MEMORY";
     if(ws){
         /* Register in the upgrade. Never log the PIN or put it in the URL. */
-        char header[32];
+        char header[64];
         bool four=mode>='a' && mode<='z';
         bool ps=strchr("WSNAOQ",mode)!=NULL || (mode>='2' && mode<='4');
         bool stream=strchr("IVLGRFMUB",mode)!=NULL;
-        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",four?"U":stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
+#ifdef TN_4U_TASK
+        if(u4_returning(mode))
+            snprintf(header,sizeof header,"X-TamaNest: VZ%c%.6s%.32s\r\n",mode,pin,u4_dress.key);
+        else
+#endif
+        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",four?"V":stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
         esp_transport_ws_set_path(ws,battle?"/battle":four?"/4u":stream?"/id":ps?"/ps":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;

@@ -70,7 +70,8 @@
 #define TN_4U_TASK 1
 static char u4_offer,u4_dismiss;
 static bool u4_request;
-#define TN_REVISION "R96"
+#include "u4_dress.h"
+#define TN_REVISION "R97"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -6996,7 +6997,7 @@ static void emu_task(void *arg)
     int64_t  irl_defer = 0;            /* (infrared link) lag put aside during an exchange, skipped after it */
     uint64_t plus_since=0;
     id_offer=0;
-    u4_request=false;u4_dismiss=0;
+    u4_request=false;u4_dismiss=0;u4_forget();
     __atomic_store_n(&u4_offer,0,__ATOMIC_RELEASE);
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     bool ps_visit_checked = false;      /* one verification per completed Designer exchange */
@@ -9421,7 +9422,7 @@ static void game_stop(void)
     s_emu_running = false;
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
     if (s_mix_audio) mix_now_shutdown();
-    if (s_emu && !s_t18 && !s_cls && s_emu->dev.nfc_pn512) tn4u_ble_end();
+    if (s_emu && !s_t18 && !s_cls && s_emu->dev.nfc_pn512) {u4_forget();tn4u_ble_end();}
     irl_game_end();                               /* (infrared link: radio off) */
     s_game_hz = 0;
     s_mix_audio = false;
@@ -13501,7 +13502,7 @@ static void game_restart(void)
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
     Emu *e = s_emu;
     if (s_mix_audio) mix_now_shutdown();
-    if (e->dev.nfc_pn512) tn4u_ble_end();
+    if (e->dev.nfc_pn512) {u4_forget();tn4u_ble_end();}
     Overlay ovl = e->ovl;
     uint32_t ovl_blk[4], pg_blk[4];
     static EXT_RAM_BSS_ATTR uint8_t pg_map[1024];

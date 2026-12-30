@@ -15,9 +15,13 @@ globalThis.Response=class { constructor(body,opts={}){Object.assign(this,opts);}
 function room(Room=BattleRoom) {
   const all=[];
   const ctx={acceptWebSocket:s=>all.push(s),getWebSockets:()=>all,waitUntil:()=>{},
-             storage:{setAlarm(t){ctx.end=t;}}};
+             storage:{setAlarm(t){ctx.end=t;},get(k){return structuredClone(ctx[k]);},
+                      put(k,v){ctx[k]=structuredClone(v);},delete(k){delete ctx[k];}}};
   const make=()=>new Room(ctx);
-  const join=arg=>make().fetch(new Request("https://room/battle",{headers:{"X-Seat":arg+"000124"}})).status;
+  const join=arg=>{
+    const result=make().fetch(new Request("https://room/battle",{headers:{"X-Seat":arg+"000124"}}));
+    return result.then?result.then(r=>r.status):result.status;
+  };
   return {all,ctx,make,join,msg:(who,m)=>make().webSocketMessage(all[who],m)};
 }
 function frame(mode,i) {
@@ -444,13 +448,13 @@ test("Hexagontchi checks checksum and sender type before translating",()=>{
 });
 
 for(const roles of ["gr","dr","sl","xr","am","pr"]){
-  for(const reverse of [false,true])test("4U "+roles+" reverse="+reverse,()=>{
+  for(const reverse of [false,true])test("4U "+roles+" reverse="+reverse,async()=>{
     const {all,join,msg}=room(Tamagotchi4U), order=reverse?roles[1]+roles[0]:roles;
     const first=Number(reverse), id=2+"gdsxap".indexOf(roles[0]);
-    assert.equal(join("H"+order[0]),101);
-    assert.equal(join("J"+order[0]),404);
-    assert.equal(join("J"+order[1]),101);
-    assert.equal(join("J"+order[1]),404);
+    assert.equal(await join("H"+order[0]),101);
+    assert.equal(await join("J"+order[0]),404);
+    assert.equal(await join("J"+order[1]),101);
+    assert.equal(await join("J"+order[1]),404);
     msg(1,"B");msg(1,"B");
     assert.equal(all[0].inbox.at(-1),"R"+order);
     msg(0,"B");
@@ -473,13 +477,123 @@ for(const roles of ["gr","dr","sl","xr","am","pr"]){
     msg(1,"A");assert.ok(all.every(x=>x.inbox.at(-1)==="K"));
   });
 }
-test("4U rejects cross-activity, single confirmation, early or malformed messages",()=>{
+test("4U rejects cross-activity, single confirmation, early or malformed messages",async()=>{
   for(const bad of ["A",new ArrayBuffer(2049),new ArrayBuffer(1),new ArrayBuffer(262),"X"]){
     const {all,join,msg}=room(Tamagotchi4U);
-    assert.equal(join("Ha"),101);assert.equal(join("Jr"),404);
-    assert.equal(join("Jl"),404);assert.equal(join("Jm"),101);
+    assert.equal(await join("Ha"),101);assert.equal(await join("Jr"),404);
+    assert.equal(await join("Jl"),404);assert.equal(await join("Jm"),101);
     msg(0,"B");if(bad!=="A")msg(1,"B");
     msg(0,bad);
     assert.ok(all.every(s=>s.inbox.at(-1)===(bad==="X"?"X":"E")));
   }
+});
+
+// Re-create the object for every event, including the gap without sockets.
+async function dressRoom(order="dr",versions="VV"){
+  const ctx=room(Tamagotchi4U);
+  const {all,make,msg}=ctx;
+  const open=async(arg,v="V",key="")=>{
+    const headers={"X-Seat":arg+"000124","X-Follow":v==="V"?"1":"0","X-Return":key};
+    return (await make().fetch(new Request("https://room/4u",{headers}))).status;
+  };
+  assert.equal(await open("H"+order[0],versions[0]),101);
+  assert.equal(await open("J"+order[1],versions[1]),101);
+  msg(0,"B");msg(1,"B");
+  const play=(base,first,body)=>{
+    for(const [turn,op] of [0,1,body,body+1,144,145].entries()){
+      const b=new Uint8Array(262),v=new DataView(b.buffer);
+      v.setUint32(0,258,true);v.setUint32(76,258,true);
+      b.set(Buffer.from("TAMAGO"),4);b[80]=body===32?3:4;b[98]=op;
+      msg(base+(first^(turn&1)),b.buffer);
+    }
+  };
+  const first=order.indexOf("d");
+  play(0,first,32);
+  await msg(0,"A");
+  assert.equal(ctx.ctx.dress,undefined);
+  await msg(1,"A");
+  const k=all.map(w=>w.inbox.at(-1));
+  if(versions!=="VV"){
+    assert.deepEqual(k,["K","K"]);
+    assert.equal(ctx.ctx.dress,undefined);
+    return;
+  }
+  k.forEach(v=>assert.match(v,/^K[0-9a-f]{32}$/));
+  assert.notEqual(k[0],k[1]);
+  assert.ok(all.every(w=>w.readyState===3));
+  assert.deepEqual(Object.keys(ctx.ctx.dress).sort(),["l","s","until"]);
+  const keys={s:k[first].slice(1),l:k[1-first].slice(1)};
+  return {...ctx,open,keys,play};
+}
+for(const order of ["dr","rd"])for(const back of ["sl","ls"]){
+  test("Dress Up "+order+" returns "+back+" without code entry or B",async()=>{
+    const {ctx,all,make,msg,play,keys,open}=await dressRoom(order);
+    await make().alarm();
+    assert.equal(ctx.end,ctx.dress.until);
+    assert.equal(await open("Hd"),409);
+    assert.equal(await open("Jr","U"),404);
+    assert.equal(await open("Zs","V",keys.l),404);
+    assert.equal(await open("Zl","V",keys.s),404);
+    assert.equal(await open("Zl","V","bad"),400);
+    const [a,b]=back;
+    assert.equal(await open("Z"+a,"V",keys[a]),101);
+    assert.equal(ctx.dress,undefined);
+    assert.equal(await open("Z"+a,"V",keys[a]),404);
+    assert.equal(await open("J"+b),404);
+    assert.equal(await open("Z"+b,"V",keys[a]),404);
+    make().webSocketClose(all[0]);
+    assert.deepEqual(all[2].inbox,[]);
+    assert.equal(await open("Z"+b,"V",keys[b]),101);
+    assert.equal(await open("Z"+b,"V",keys[b]),404);
+    const first=back.indexOf("s");
+    assert.deepEqual(all[2+first].inbox,["S"]);
+    assert.deepEqual(all[3-first].inbox,["W"]);
+    assert(!("key" in all[2].saved));
+    play(2,first,34);
+    await msg(3,"A");await msg(2,"A");
+    assert.ok(all.slice(2).every(w=>w.inbox.at(-1)==="K" && w.readyState===3));
+    assert.equal(await open("Zs","V",keys.s),404);
+    assert.equal(await open("Hl"),101);
+  });
+}
+test("R96 peer keeps explicit second contact in either seat",async()=>{
+  await dressRoom("dr","UV");
+  await dressRoom("rd","VU");
+});
+test("Dress Up expiry, cancellation and early data invalidate both tickets",async()=>{
+  for(const end of ["expire","cancel","early","disconnect","timeout"]){
+    const {ctx,make,all,msg,keys,open}=await dressRoom();
+    if(end==="expire"){
+      ctx.dress.until=Date.now()-1;
+      await make().alarm();
+    }else{
+      assert.equal(await open("Zs","V",keys.s),101);
+      if(end==="timeout"){all[2].saved.until=Date.now()-1;await make().alarm();}
+      if(end==="disconnect"){all[2].close();make().webSocketClose(all[2]);}
+      if(end==="cancel" || end==="early")msg(2,end==="cancel"?"X":"B");
+      assert.equal(all[2].readyState,3);
+    }
+    assert.equal(await open("Zl","V",keys.l),404);
+    assert.equal(await open("Zs","V",keys.s),404);
+    assert.equal(await open("Hd"),101);
+  }
+});
+test("4U return routes to the same room number, no credentials in URL or name",async()=>{
+  const names=[],key="a".repeat(32);
+  const env={FOUR_ATTEMPTS:{limit:()=>({success:true})},
+    FOUR_ROOMS:{idFromName:n=>{names.push(n);return n;},get:()=>({fetch(url,opts){
+      assert.equal(url,"https://room/4u");
+      if(opts.headers["X-Seat"]==="Zs012345"){
+        assert.equal(opts.headers["X-Follow"],"1");
+        assert.equal(opts.headers["X-Return"],key);
+      }
+      return {status:101};
+    }})}};
+  const ask=async s=>(await worker.fetch(new Request("https://server/4u",{
+    headers:{Upgrade:"websocket","X-TamaNest":s}}),env)).status;
+  assert.equal(await ask("VJr012345"),101);
+  assert.equal(await ask("VZs012345"+key),101);
+  for(const bad of ["UZs012345"+key,"VZr012345"+key,"VZs012345","VZs012345"+key+"f"])
+    assert.equal(await ask(bad),400);
+  assert.deepEqual(names,["u41-012345","u41-012345"]);
 });

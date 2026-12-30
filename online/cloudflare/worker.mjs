@@ -26,7 +26,7 @@ export default {
       return new Response("TamaNest R93 P's PLAY 2-4, EXCHANGE, PROPOSE, VISIT v1\n", {headers:{"Cache-Control":"no-store"}});
     }
     if (url.pathname === "/4u/health") {
-      return new Response("TamaNest R96 4U and 4U+ v1\n", {headers:{"Cache-Control":"no-store"}});
+      return new Response("TamaNest R97 4U and 4U+ v2\n", {headers:{"Cache-Control":"no-store"}});
     }
     const four = url.pathname === "/4u";
     const ps = url.pathname === "/ps";
@@ -35,19 +35,22 @@ export default {
     if (!four && !ps && !plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
     const raw = req.headers.get("X-TamaNest") || "";
-    if((four && !raw.startsWith("U")) || (id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
+    const follow = four && raw.startsWith("V");
+    const resume = follow && /^VZ[sl][0-9]{6}[0-9a-f]{32}$/.test(raw);
+    if((four && !follow && !raw.startsWith("U")) || (id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=four||id||ps?raw.slice(1):raw;
-    if (!(four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!resume && !(four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
     const limiter = four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
     const rooms = four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
     if (!(await limiter.limit({key})).success) return reject(429);
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
-      const code = host ? pin() : cmd.slice(2);
+      const code = host ? pin() : cmd.slice(2,8);
       const stub = rooms.get(rooms.idFromName((four?"u41-":ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
-        headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code}
+        headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code,
+                  ...(follow?{"X-Follow":"1"}:{}),...(resume?{"X-Return":cmd.slice(8)}:{})}
       });
       if (!host || res.status !== 409) return res;
     }
@@ -482,15 +485,83 @@ export class TamagotchiPs extends BattleRoom {
   }
 }
 
-// R96. "r" receives at home. Dress Up uses a separate second contact
-// (s/l). Marriage requires the two different native choices (a/m).
-// Keep only counters in socket attachments, never the toys' records.
+// "r" receives at home. Marriage requires the two native choices (a/m).
+// Only two V clients can reserve their room for Dress Up. No toy records
+// survive the first contact. The two temporary tickets are role-specific.
 export class Tamagotchi4U extends BattleRoom {
   validSeat(arg){return /^[HJ][rgdsxaplm][0-9]{6}$/.test(arg);}
   matches(a,b){
     return ["gr","dr","sl","xr","am","pr"].some(pair=>pair===a+b || pair===b+a);
   }
   ready(state){return "R"+state.mode+state.guest;}
+  async fetch(req){
+    const arg=req.headers.get("X-Seat")||"";
+    const returning=/^Z[sl][0-9]{6}$/.test(arg);
+    if(!returning && !this.validSeat(arg))return reject(400);
+    const follow=req.headers.get("X-Follow")==="1";
+    const db=this.ctx.storage;
+    let hold=await db.get("dress");
+    const now=Date.now();
+    if(hold && hold.until<=now){await db.delete("dress");hold=null;}
+    if(!returning){
+      if(hold)return reject(arg[0]==="H"?409:404);
+      const both=follow && (arg[0]==="H" || this.stateOfHost()?.follow===true);
+      const response=super.fetch(req);
+      if(response.status===101 && both){
+        for(const w of this.seats())w.serializeAttachment({...this.state(w),follow:true});
+      }
+      return response;
+    }
+    const key=req.headers.get("X-Return")||"";
+    if(!follow || !/^[0-9a-f]{32}$/.test(key))return reject(400);
+    const mode=arg[1],peer=mode==="s"?"l":"s";
+    const live=this.seats();
+    let state;
+    if(hold && !live.length && hold[mode]===key){
+      // Move the remaining ticket into the waiting socket's attachment.
+      // Disconnecting, cancelling or timing out invalidates both tickets.
+      await db.delete("dress");
+      state={phase:"resume",id:crypto.randomUUID(),mode,until:hold.until,key:hold[peer]};
+    }else{
+      const prev=live.length===1?this.state(live[0]):null;
+      if(!prev || prev.phase!=="resume" || prev.until<=now ||
+         prev.mode!==peer || prev.key!==key)return reject(404);
+      state={phase:"transfer",id:prev.id,mode:peer,guest:mode,activity:4,
+             turn:0,first:mode==="s"?1:0,left:0,done:0,until:now+140000};
+    }
+    const [client,ws]=Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(ws);
+    ws.serializeAttachment({...state,seat:live.length});
+    if(live.length){
+      live[0].serializeAttachment({...state,seat:0});
+      live[0].send(state.first?"W":"S");
+      ws.send(state.first?"S":"W");
+    }
+    this.schedule(state);
+    return new Response(null,{status:101,webSocket:client});
+  }
+  stateOfHost(){
+    const live=this.seats();
+    return live.length===1?this.state(live[0]):null;
+  }
+  async reserve(list,first){
+    const ticket=()=>crypto.randomUUID().replaceAll("-","");
+    const db=this.ctx.storage;
+    const hold={s:ticket(),l:ticket(),until:Date.now()+240000};
+    try{
+      await Promise.all([db.put("dress",hold),db.setAlarm(hold.until)]);
+    }catch{
+      return this.finish(list,"E");
+    }
+    for(const w of list)this.finish([w],"K"+(this.state(w).seat===first?hold.s:hold.l));
+  }
+  async alarm(){
+    const db=this.ctx.storage;
+    const hold=await db.get("dress");
+    if(hold && hold.until>Date.now())return db.setAlarm(hold.until);
+    if(hold)await db.delete("dress");
+    await super.alarm();
+  }
   webSocketMessage(ws,msg){
     const cur=this.state(ws);
     if(!cur || ws.readyState!==1)return;
@@ -514,7 +585,12 @@ export class Tamagotchi4U extends BattleRoom {
     const end=cur.activity===2?2:6;
     if(msg==="A" && cur.turn===end && !cur.left){
       cur.done|=1<<cur.seat;
-      return cur.done===3?this.finish(list,"K"):save();
+      if(cur.done!==3)return save();
+      if(cur.activity===3 && cur.follow){
+        cur.phase="holding";save();
+        return this.reserve(list,cur.first);
+      }
+      return this.finish(list,"K");
     }
     if(cur.turn>=end || cur.seat!==(cur.first^(cur.turn&1)) ||
        !(msg instanceof ArrayBuffer) || !msg.byteLength || msg.byteLength>2048)return fail();
