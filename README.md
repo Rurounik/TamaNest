@@ -1,6 +1,14 @@
+# Rurounik R91 · AMOLED TLS 008D
+
+Update AMOLED 2.16 first if creating or joining a room stops at TLS 008D.
+LCD 1.54 can stay on R90. R91 uses the same optimized room protocol and
+keeps the LCD keyboard touch controls.
+
+[Wi-Fi memory fix, application-only updates and hardware checks](docs/R91_ONLINE.md)
+
 # Rurounik R90 · repeat iD and iD L connections
 
-Update both consoles to R90 for online iD and iD L play. This fixes a
+Use R90 or R91 on both consoles for online iD and iD L play. This fixes a
 SYNC ERROR on repeat connections, including Princess Spacy and 15th
 Anniversary. It keeps the optimized transfer and LCD keyboard touch.
 
