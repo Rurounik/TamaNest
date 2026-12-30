@@ -1,3 +1,10 @@
+# Rurounik R83 · Digimon Color and Pendulum Color
+
+Touch the battle waiting screen or hold A to open HOST / JOIN.
+Press B directly on the original screen for local ESP-NOW.
+The [R83 guide](docs/R83_ONLINE.md) covers pairing, supported modes,
+the relay and reproducible tests for both AMOLED and LCD.
+
 # Rurounik R82 · Classics
 
 The [R82 controls](docs/R82_CLASSICS.md) keep the native physical order

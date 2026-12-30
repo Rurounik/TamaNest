@@ -103,6 +103,9 @@ static int dc_net_read(esp_transport_handle_t ws,char *p)
     int m=esp_transport_poll_read(ws,18);
     if(m<=0)return m;
     int n=esp_transport_read(ws,p,33,1500);
+    /* With control propagation off the IDF answers ping and consumes pong
+     * internally. Both return zero with a cleared frame header. */
+    if(n==0 && esp_transport_ws_get_read_opcode(ws)==WS_TRANSPORT_OPCODES_NONE)return 0;
     if(n<1)return -1;
     int size=esp_transport_ws_get_read_payload_len(ws);
     if(size<n || size>33 || !esp_transport_ws_get_fin_flag(ws) ||
@@ -196,7 +199,10 @@ static void dc_net_menu(Dmc *d)
     if(!dc_net_port(port))return;
     char pin[7]={0};
     if(!dc_net_choose(pin,port.service))return;
+    wifi_creds_load();
+    wifi_txt_import();
     const char *error="SET WI-FI FIRST";
+    if(s_wifi_ssid[0])error="NOT READY";
     if(s_wifi_ssid[0] && dmc_online_checkpoint(d,false)){
         error=dc_net_connect(d,port.service,pin);
         if(error && !dmc_online_checkpoint(d,true))error="RESTORE FAILED";

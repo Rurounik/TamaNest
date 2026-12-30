@@ -15,6 +15,14 @@ static inline bool dc_net_port(DmcPins p)
 {
     return p.ready && !p.driving && (p.service==DMC_PORT_COLOR || p.service==DMC_PORT_PEN);
 }
+/* A alone is idle at BATTLE. Also support units with no touch controller.
+ * Never consume an ordinary game key or use the local B as a shortcut. */
+static inline bool dc_net_hold(int64_t *since,bool available,uint8_t keys,int64_t now)
+{
+    if(!available || keys!=1)*since=0;
+    else if(!*since)*since=now;
+    return *since && now-*since>=800000;
+}
 static inline bool dc_net_ready(DcBattle *b)
 {
     for (unsigned i=0;i<64;i++) {

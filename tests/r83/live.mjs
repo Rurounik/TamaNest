@@ -53,6 +53,7 @@ for(const svc of ["D","P"]){
     const f=frame(svc,n);
     tx.send(f);
     assert.equal(await rx.take("F"),f);
+    if(n===0)rx.send("B"); // crossed start after the first record
     [tx,rx]=[rx,tx];
   }
   tx.send("A");

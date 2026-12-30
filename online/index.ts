@@ -47,7 +47,11 @@ export function session(socket:WebSocket,db:RequestDB){
         phase=1;
         if(host)send("C"+pin);
         deadline=born+92000;
-      }else if(s==="B" && phase>=2 && cursor===0){
+      }else if(s==="B" && phase===3){
+        // A late button can cross the grant and even frame zero in flight.
+        // Never grant twice or abort a battle for a redundant start.
+        return;
+      }else if(s==="B" && phase===2){
         state=await db("B");
       }else if(s.startsWith("F") && phase===3 && first===(cursor%2===0)
               && validFrame(s.slice(1),mode,cursor)){

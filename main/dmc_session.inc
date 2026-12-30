@@ -1352,6 +1352,7 @@ static void dmc_session(const char *filename)
     bool quit = false, force = true;
     DcHostKeys host={0};
     bool online_touch=false,net_down=false;
+    int64_t online_a=0;
     int64_t low = 0, autosave = esp_timer_get_time() + 60000000;
     while (!quit && dc_state() != DC_FAULT) {
         keys_poll();
@@ -1408,7 +1409,9 @@ static void dmc_session(const char *filename)
         bool finger=online_touch && touch_panel(&net_x,&net_y);
         bool tap=finger && !net_down && !s_keys && !s_btn_mask && !host.held;
         net_down=finger;
-        if(tap && dc_net_open(d)){
+        bool shortcut=dc_net_hold(&online_a,offer && !host.held,s_keys,now);
+        if((tap || shortcut) && dc_net_open(d)){
+            online_a=0;
             force=true;
             host=(DcHostKeys){0};
             display_at=esp_timer_get_time();
