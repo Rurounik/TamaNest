@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker,{BattleRoom,TamagotchiPlusColor,TamagotchiId,idRecord} from "./worker.mjs";
+import worker,{BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
 
 class Socket {
   readyState=1; inbox=[];
@@ -285,4 +285,51 @@ test("iD rejects a stale address even with a correct FCS",()=>{
     }
     for(const w of r.all)assert.equal(w.inbox.at(-1),"E");
   }
+});
+
+const psFrame=(cmd,seat,data,off=0,last=1)=>new Uint8Array([cmd.charCodeAt(0),seat,off,last,...data]).buffer;
+function psLobby(n){
+  const r=room(TamagotchiPs);
+  assert.equal(r.join("JW"),404);
+  assert.equal(r.join("H"+n),101);
+  assert.equal(r.join("H"+n),409);
+  for(let i=1;i<n;i++)assert.equal(r.join("JW"),101);
+  assert.equal(r.join("JW"),404);
+  r.all.forEach((w,i)=>assert.equal(w.inbox.at(-1),"L"+i+n+n));
+  return r;
+}
+for(const n of [2,3,4])test("P's PLAY "+n+" seats, targeted replies and all acknowledgements",()=>{
+  const {msg,all}=psLobby(n);
+  msg(0,"B");
+  all.forEach((w,i)=>assert.equal(w.inbox.at(-1),"S"+i+n));
+  for(let i=n-1;i;i--)msg(i,psFrame("D",i,[i,0,0,0,0,0,0]));
+  msg(0,psFrame("I",0,[1,...new Uint8Array(35)]));
+  for(let i=1;i<n;i++)msg(i,psFrame("U",i,new Uint8Array(1904),0,0));
+  for(let i=n-1;i;i--)msg(i,psFrame("U",i,new Uint8Array(476),4));
+  const group=psFrame("V",0,new Uint8Array(476));msg(0,group);
+  for(let i=1;i<n;i++){
+    assert.equal(all[i].inbox.at(-1),group);
+    const end=psFrame("Z",i,[0,1,...new Uint8Array(7),n-1,i,...new Uint8Array(6)]);
+    msg(0,end);assert.equal(all[i].inbox.at(-1),end);
+    msg(i,"A");
+  }
+  assert(all.every(w=>w.readyState===1));msg(0,"A");
+  assert(all.every(w=>w.inbox.at(-1)==="K" && w.readyState===3));
+});
+test("P's rejects premature start, wrong seat, replay, invalid length and premature commit",()=>{
+  for(const [who,data] of [[1,"B"],[3,"A"],[1,psFrame("D",2,new Uint8Array(7))],
+      [3,psFrame("D",3,new Uint8Array(8))],[1,psFrame("D",1,new Uint8Array(7))],
+      [2,psFrame("U",2,new Uint8Array(476))],[0,new ArrayBuffer(1909)]]){
+    const r=psLobby(4);r.msg(0,"B");r.msg(1,psFrame("D",1,new Uint8Array(7)));
+    r.msg(who,data);assert(r.all.every(w=>w.inbox.at(-1)==="E"));
+  }
+  const r=room(TamagotchiPs);r.join("H4");r.join("JW");r.msg(0,"B");
+  assert(r.all.every(w=>w.inbox.at(-1)==="E"));
+});
+test("P's expired lobby, stale close and cancellation",async()=>{
+  const r=room(TamagotchiPs);r.join("H4");r.join("JW");r.all[0].saved.until=0;
+  await r.make().alarm();assert(r.all.every(w=>w.inbox.at(-1)==="X"));
+  r.join("H3");r.join("JW");r.make().webSocketClose(r.all[1]);
+  assert.equal(r.all[2].inbox.at(-1),"L023");r.msg(3,"X");
+  assert(r.all.every(w=>w.inbox.at(-1)==="X"));
 });

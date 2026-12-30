@@ -22,22 +22,26 @@ export default {
     if (url.pathname === "/id/health") {
       return new Response("TamaNest R90 iD and iD L v2\n", {headers:{"Cache-Control":"no-store"}});
     }
+    if (url.pathname === "/ps/health") {
+      return new Response("TamaNest R92 P's PLAY 2-4 v1\n", {headers:{"Cache-Control":"no-store"}});
+    }
+    const ps = url.pathname === "/ps";
     const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
-    if (!plus && !id && url.pathname !== "/battle") return reject(404);
+    if (!ps && !plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
     const raw = req.headers.get("X-TamaNest") || "";
-    if(id && !raw.startsWith("9"))return reject(400);
-    const cmd=id?raw.slice(1):raw;
-    if (!(id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if((id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
+    const cmd=id||ps?raw.slice(1):raw;
+    if (!(ps ? /^H[234]$|^JW[0-9]{6}$/ : id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
-    const limiter = id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
-    const rooms = id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
+    const limiter = ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
+    const rooms = ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
     if (!(await limiter.limit({key})).success) return reject(429);
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
       const code = host ? pin() : cmd.slice(2);
-      const stub = rooms.get(rooms.idFromName((id?"id2-":plus?"pc1-":"dp1-")+code));
+      const stub = rooms.get(rooms.idFromName((ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
         headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code}
       });
@@ -324,5 +328,94 @@ export class TamagotchiId extends BattleRoom {
       cur.next=rec.next;cur.turn++;
     }else if(!idBlock(msg,cur,cur.seat))return fail();
     save();other.send(msg);
+  }
+}
+
+// P's PLAY: seat zero invites 1..3 friends. Attachments contain only room
+// bookkeeping (including offsets). Pet records are forwarded, never stored.
+export class TamagotchiPs extends BattleRoom {
+  fetch(req){
+    const arg=req.headers.get("X-Seat")||"";
+    if(!/^(H[234]|JW)[0-9]{6}$/.test(arg))return reject(400);
+    let live=this.seats();
+    const now=Date.now(),host=arg[0]==="H";
+    if(live.length && this.state(live[0]).until<=now){
+      this.finish(live,"X");live=[];
+    }
+    if(host && live.length)return reject(409);
+    const cur=host?{id:crypto.randomUUID(),total:Number(arg[1]),phase:"lobby",
+      until:now+120000,joined:0}:live.length?this.state(live[0]):null;
+    if(!cur || cur.phase!=="lobby" || cur.joined!==live.length || live.length>=cur.total)return reject(404);
+    const [client,ws]=Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(ws);
+    ws.serializeAttachment({...cur,seat:cur.joined++});
+    live.push(ws);
+    if(cur.joined===cur.total){cur.phase="ready";cur.until=now+45000;}
+    if(host)ws.send("C"+arg.slice(2));
+    for(const w of live){
+      const seat=this.state(w).seat;
+      w.serializeAttachment({...cur,seat});
+      w.send("L"+seat+cur.joined+cur.total);
+    }
+    this.schedule(cur);
+    return new Response(null,{status:101,webSocket:client});
+  }
+  webSocketMessage(ws,msg){
+    const cur=this.state(ws);
+    const list=this.seats().filter(w=>this.state(w).id===cur.id);
+    if(!list.includes(ws))return;
+    if(cur.until<=Date.now() || msg==="X" || list.length!==cur.joined)return this.finish(list,"X");
+    const fail=()=>this.finish(list,"E");
+    const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
+    const me=cur.seat,bit=1<<me,all=(1<<cur.total)-1,guests=all-1;
+    if(cur.phase==="ready" && me===0 && msg==="B"){
+      Object.assign(cur,{phase:"discover",seen:0,acks:0,offset:[0,0,0,0],until:Date.now()+180000});
+      save();this.schedule(cur);
+      for(const w of list)w.send("S"+this.state(w).seat+cur.total);
+      return;
+    }
+    if(cur.phase==="ack" || (cur.phase==="end" && msg==="A" && (cur.seen&bit))){
+      if(msg!=="A" || cur.acks&bit)return fail();
+      cur.acks|=bit;
+      if(cur.acks===all)return this.finish(list,"K");
+      save();return;
+    }
+    if(!(msg instanceof ArrayBuffer) || msg.byteLength<5 || msg.byteLength>1908)return fail();
+    const b=new Uint8Array(msg),[kind,seat,off,last]=b,len=b.length-4;
+    const cmd=String.fromCharCode(kind),single=!off && last===1;
+    if(seat>=cur.total || last>1)return fail();
+    let dest=me?1:guests;
+    switch(cur.phase){
+      case "discover":
+        if(cmd!=="D" || !me || seat!==me || !single || len!==7 || cur.seen&bit)return fail();
+        cur.seen|=bit;
+        if(cur.seen===guests){cur.phase="invite";cur.seen=0;}
+        break;
+      case "invite":
+        if(cmd!=="I" || me || seat || !single || len!==36 || (b[4]!==1 && b[4]!==2) ||
+            b[5] || b[6] || b[7])return fail();
+        cur.game=b[4];cur.phase="upload";break;
+      case "upload":
+      case "group":{
+        const upload=cur.phase==="upload";
+        if(cmd!==(upload?"U":"V") || upload!==!!me || seat!==me || cur.seen&bit ||
+            off!==cur.offset[me] || len%476 || (!last && len!==1904))return fail();
+        const next=off+len/476;
+        if(next>(upload?72:144))return fail();
+        cur.offset[me]=next;
+        if(last)cur.seen|=bit;
+        if(cur.seen===(upload?guests:1)){cur.phase=upload?"group":"end";cur.seen=0;}
+        break;
+      }
+      case "end":
+        if(cmd!=="Z" || me || !seat || !single || len!==17 || cur.seen&(1<<seat) ||
+           b[5]!==cur.game || b[13]!==cur.total-1 || !b[14] || b[14]>=cur.total)return fail();
+        dest=1<<seat;cur.seen|=dest;
+        if(cur.seen===guests){cur.phase="ack";cur.seen=0;}
+        break;
+      default:return fail();
+    }
+    save();
+    for(const w of list)if(dest&(1<<this.state(w).seat))w.send(msg);
   }
 }

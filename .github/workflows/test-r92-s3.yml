@@ -1,0 +1,44 @@
+name: R92 P’s group ESP32-S3 memory and cartridge
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['tests/r92/cartridge/**','.github/workflows/test-r92-s3.yml','main/ps_wire.h','online/cloudflare/worker.mjs','main/id_pages.h','main/plus_lcd_memory.inc','components/tama_core/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r92/cartridge/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r92-offline-qemu
+          path: tests/r92/cartridge/empty.img
+          if-no-files-found: error
+          retention-days: 1
+
+  relay:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test room transitions, expiry and limits
+        run: node --test online/cloudflare/room.test.mjs
+      - name: Connect 2, 3 and 4 synthetic peers to the deployed P's worker
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ps"
+          "$RUNNER_TEMP/ps/bin/pip" install websockets==15.0.1
+          curl -4fsS --retry 20 --retry-delay 6 --retry-all-errors --max-time 10 https://tamanest-link.tamanest.workers.dev/ps/health | grep -F "R92 P's PLAY"
+          "$RUNNER_TEMP/ps/bin/python" -u tests/r92/rooms.py
