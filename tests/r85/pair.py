@@ -60,9 +60,12 @@ cases += [
 ]
 seen=set()
 # Exercise both HOST/JOIN directions with mixed firmware and an LCD pair.
-for index in [*range(len(cases)), 5, 6]:
+cases += [(m,None) for m in ("II","VI","LL","FF")]
+for index in [*range(9),5,6,9,10,11,12]:
     label,digest=cases[index]
-    if index<5:
+    if index>=9:
+        hb,jb=[("lcd","amoled"),("amoled","lcd"),("lcd","lcd"),("amoled","amoled")][index-9]
+    elif index<5:
         hb,jb="amoled","lcd"
     elif index in seen:
         hb,jb="lcd","lcd"
@@ -70,7 +73,7 @@ for index in [*range(len(cases)), 5, 6]:
         hb,jb=("lcd","amoled") if index%2 else ("amoled","lcd")
     seen.add(index)
     mode="P" if index==1 else "D"
-    deadline=time.monotonic()+110
+    deadline=time.monotonic()+175
     with tempfile.TemporaryDirectory() as folder:
         h=Board(folder,'host',hb)
         j=Board(folder,'join',jb)
@@ -78,16 +81,24 @@ for index in [*range(len(cases)), 5, 6]:
             h.wait('TN READY')
             j.wait('TN READY')
             start=time.monotonic()
-            h.command('H'+str(index)+'000000')
+            h.command('H'+chr(48+index)+'000000')
             pin=h.wait('TN PIN ')
             assert re.fullmatch('[0-9]{6}',pin)
             print('HOST displayed six digits after %.2fs'%(time.monotonic()-start),flush=True)
             time.sleep(2)
-            j.command('J'+str(index)+pin)
+            j.command('J'+chr(48+index)+pin)
             # Report the actual JOIN failure before HOST's room expires.
             j.wait('TN PAIRED')
             h.wait('TN PAIRED')
             paired=time.monotonic()
+            if index>=9:
+                turns=[52,106,156,194][index-9]
+                for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:
+                    board.wait('TN PASS '+role+' '+symbol)
+                    assert 'TN UART %d %d'%(turns//2,turns//2) in board.log
+                    assert any(x.startswith("TN LCD RESERVE ") for x in board.log)==(variant=="lcd")
+                print('R88',label,hb,'to',jb,'passed',turns,'synthetic UART bursts and dual confirmation in %.2fs'%(time.monotonic()-paired))
+                continue
             if index>=5:
                 first=0 if index%2 else 1
                 h.wait('TN PASS H '+label[first])

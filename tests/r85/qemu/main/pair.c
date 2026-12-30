@@ -192,10 +192,10 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<9);
+    assert(scenario<=12);
     if(scenario>=5){
         memcpy(pin,line+2,6);
-        test_plus();
+        if(scenario>=9)test_id();else test_plus();
         fflush(stdout);
         return;
     }

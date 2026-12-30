@@ -54,7 +54,7 @@ static void irl_game_end(void){radio=false;}
 bool irl_plus_stopped(void){return !radio;}
 static bool irl_plus_idle(bool armed){return armed && radio;}
 static void irl_game_start(unsigned x,unsigned y,int type,TaskHandle_t task){
-    assert(!radio && type==M_PLUS && task==s_emu_task_h);radio=true;
+    assert(!radio && type==(s_date_plus?M_PLUS:3) && task==s_emu_task_h);radio=true;
 }
 uint8_t tc_ir_touched;
 void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);}
@@ -78,7 +78,9 @@ static uint32_t us_of(const char *frame){
 }
 void periph_rtc_ms(Emu *e){}
 void periph_buttons(Emu *e,uint8_t k){e->btn_mask=k;}
+#include "../r88/uart.inc"
 bool tc_run(Emu *e,uint64_t until){
+    if(irl_id)return uart_tick(e,until);
     PcLink *p=irl_plus;
     assert(!radio && e==s_emu && p->e==e);
     e->cycles=until;
@@ -120,27 +122,35 @@ bool tc_run(Emu *e,uint64_t until){
     record++;
     return false;
 }
-#if CONFIG_TAMANEST_BOARD_LCD154
 #define SAVE_POOL_BYTES (OVL_SIZE*OVL_SLOTS)
 #define SAVE_GRAM_BYTES (128*128*2)
-static uint8_t *s_snap,*s_date;
+static uint8_t *s_snap;
 static bool s_snap_req,s_save_hold;
+#if CONFIG_TAMANEST_BOARD_LCD154
+static uint8_t *s_date;
 _Static_assert(PSA_ERROR_INSUFFICIENT_MEMORY==-141,"PSA memory status");
 #endif
 #include "plus_online.inc"
 static void parked(void *arg){
     for(;;){plus_service();vTaskDelay(1);}
 }
-static void test_plus(void){
+static void test_room_ui(void){
     bool host=role=='H';
-    mode=pair_modes[scenario-5][host==((scenario&1)!=0)?0:1];
-    s_hexa=mode!='C';
+    if(s_date_plus){
+        mode=pair_modes[scenario-5][host==((scenario&1)!=0)?0:1];
+        s_hexa=mode!='C';
+    }
     s_dmc_active=false;
     s_emu=s_emu_buf;
-    s_emu->dev.ir_gpio=true;
+    s_emu->dev.ir_gpio=s_date_plus;
     s_emu->ioram[0x274]=0x84;
     s_emu->cmu.mclk_hz=20000000;
     s_emu->a0ram[0x2de2]=mode=='H';
+    if(!s_date_plus){
+        s_emu->ioram[0x277]=0x0c;
+        s_emu->cmu.mclk_hz=18432000;
+        assert(id_armed(s_emu));
+    }
     s_ready=heap_caps_calloc(1,32768,MALLOC_CAP_SPIRAM);
     s_emu->lcd.gram=s_gram=heap_caps_calloc(1,32768,MALLOC_CAP_SPIRAM);
     assert(s_gram && s_ready);
@@ -151,9 +161,9 @@ static void test_plus(void){
     s_ready_mtx=xSemaphoreCreateMutex();
     s_present_req=xSemaphoreCreateBinary();
     assert(xTaskCreatePinnedToCore(parked,"guest",16384,NULL,7,&s_emu_task_h,1)==pdPASS);
-#if CONFIG_TAMANEST_BOARD_LCD154
     s_snap=heap_caps_malloc(sizeof(Emu)+SAVE_POOL_BYTES+SAVE_GRAM_BYTES,MALLOC_CAP_SPIRAM);
     assert(s_snap && esp_ptr_internal(s_emu));
+#if CONFIG_TAMANEST_BOARD_LCD154
     s_date=s_emu->dstram+0x16f;
     s_emu->fw_ptr=s_emu->a0ram+8;
     internal_before=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
@@ -168,6 +178,19 @@ static void test_plus(void){
     assert(s_emu==s_emu_buf && s_emu->lcd.gram==s_gram);
     assert(s_date==s_emu->dstram+0x16f && s_emu->fw_ptr==s_emu->a0ram+8);
 #endif
-    assert(s_ready_new && record==5 && !pc_armed(s_emu) && !s_btn_mask);
+    if(s_date_plus)assert(s_ready_new && record==5 && !pc_armed(s_emu) && !s_btn_mask);
+    else {
+        assert(s_ready_new && !irl_id && !id_pages && !tc_pg_wptr && !tc_big_erase);
+        assert(sent88==turns88()/2 && received88==sent88 && !s_btn_mask);
+        printf("TN UART %u %u\n",sent88,received88);
+    }
     printf("TN PASS %c %c\n",role,mode);
+}
+
+static void test_plus(void){test_room_ui();}
+static void test_id(void){
+    const char *pairs[]={"II","VI","LL","FF"};
+    s_date_plus=false;id_kind=3;
+    id_offer=mode=pairs[scenario-9][role!='H'];
+    test_room_ui();
 }
