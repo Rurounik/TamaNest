@@ -1,12 +1,13 @@
-# Rurounik R88 · Tamagotchi iD and iD L online
+# Rurounik R89 · faster iD and iD L rooms
 
-Install R88 on both boards. Choose iD on both sides for an iD ↔ iD L visit.
-For two iD L games, choose iD L and matching activities. At STAND BY,
-hold A for 0.8 seconds or tap the AMOLED, then choose HOST or JOIN.
-Press B on one board after both show CONNECTED. B at the original
-waiting screen still starts local ESP-NOW.
+Update both consoles to R89 for online iD and iD L play. At STAND BY,
+hold A for 0.8 seconds or tap the screen. Select iD L on both iD L games.
+Select iD on both sides when pairing with an original iD or Lovely Melody.
+The LCD 1.54 now supports touch on the Wi-Fi keyboard.
 
-[Pairing and troubleshooting for iD, Lovely Melody, iD L, 15th and Princess Spacy](docs/R88_ONLINE.md)
+[Menus, transfer behavior and verification](docs/R89_ONLINE.md)
+
+[Archived R88 test notes](docs/R88_ONLINE.md). The R88 protocol is retired.
 
 # Rurounik R87 LCD 1.54 · Plus Color online
 
@@ -428,7 +429,7 @@ Everything works the same on both boards, with a few differences on the smaller 
 - **Screen:** 240 x 240 pixels, so the game is drawn at 1.5 screen pixels per game pixel with softened edges (the
   AMOLED 2.16 shows each game pixel as a crisp 3 x 3 block). SIZE offers NORMAL, LARGE and FULL, plus SHARP: each
   game pixel as a crisp 2 x 2 block, filling the screen and cutting a little off the edges.
-- **Typing:** Wi-Fi passwords are typed with the buttons, or use SET UP BY PHONE.
+- Enter the Wi-Fi name and password by touch, with A/B/C or with SET UP BY PHONE.
 - **Clock:** the board has no clock chip with its own battery, so the clock stops while it is switched off. TamaNest
   remembers the time it was switched off and asks at the next start: CONTINUE FROM that time, SET FROM INTERNET (a few
   seconds) or set it BY HAND.
@@ -578,7 +579,7 @@ example the Digimon can have their buttons on the side and the Tamagotchis at th
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download, delete, rename, move and copy files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
 | **Battery friendly** | The device sleeps while the ROM sleeps (about 0.7 % per hour for the colour toys on the AMOLED 2.16; the On and Meets sleep too, in short naps between bursts of game time); the TamaNest menus sleep after 1 minute of inactivity. |
-| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen (AMOLED 2.16) or with the buttons, set it up from your phone with SET UP BY PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
+| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen of either board or with the buttons, set it up from your phone with SET UP BY PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
 | **Safe updates** | Updates must be signed by TamaNest, so a changed or unofficial file is refused. A new version that fails to start falls back to the previous one automatically. |
 
 ## If something goes wrong

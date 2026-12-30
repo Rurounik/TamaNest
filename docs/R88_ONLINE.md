@@ -1,3 +1,6 @@
+> Archived. Install R89 on both consoles and see the [R89 guide](R89_ONLINE.md).
+> The old iD L to iD L pairing in iD mode was rejected by the games.
+
 # R88 · iD and iD L online
 
 Install R88 on both consoles and configure Wi-Fi in Settings → Update → Wi-Fi.
@@ -13,7 +16,6 @@ Open the heart menu on both consoles at 1× speed.
 | Two iD, including Lovely Melody | たまごっち iD | たまごっち iD |
 | iD and iD L | たまごっち iD | iD |
 | Two iD L, including 15th and Princess Spacy | iD L | iD L |
-| Two iD L using the older protocol | iD | iD |
 
 For iD L mode, both players select PLAY, TAKE PHOTO or PROPOSE.
 For SWAP ITEM, choose GIVE and select an item on one console and choose

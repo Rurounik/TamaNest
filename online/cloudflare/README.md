@@ -10,16 +10,24 @@ SQLite-backed Durable Object class, room namespace and rate limiter.
 | /id | /id/health | TamagotchiId | iD, Lovely Melody and iD L editions |
 
 Each seat sends the X-TamaNest header at upgrade. HOST sends H and a mode.
-JOIN sends J, a compatible mode and the six digits. The Worker accepts two
-seats per room. Never log headers, PINs or payloads. The upgrade limit per
-route is 18 attempts per IP per minute at each Cloudflare location.
+JOIN sends J, a compatible mode and the six digits. For /id only, prefix
+these commands with 9 (e.g. 9HL). Earlier iD clients cannot join. Each
+route allows 18 upgrades per IP per minute at each location. Keep codes,
+headers and payloads out of logs.
 
-For /id, I is iD and V is the iD option on an iD L. These two modes can
-mix. L is PLAY, F is TAKE PHOTO and M is PROPOSE. Each must match itself.
-G and R are GIVE and TAKE and must be paired with each other. U messages
-carry timed UART bursts. Both clients acknowledge the completed exchange
-before the relay sends K. The room keeps session metadata in WebSocket
-attachments and uses an alarm to expire abandoned sessions.
+For /id, I is iD and V is the iD option on an iD L. Allow II, IV and VI.
+Both iD L games must select iD L to play together. L is PLAY, F is TAKE
+PHOTO and M is PROPOSE. Each must match itself. G and R are GIVE and TAKE
+and must be paired with each other.
+
+After B, the relay assigns s and w to the two clients. Only the four
+native discovery messages use timed U records. Binary messages start
+with 0x89 and a zero-based block index, then one or more frames, each
+prefixed by its two-byte big-endian length. They are bounded at 3584
+bytes and cannot cross a change of direction. The relay checks length,
+IrLAP FCS, turn, and OBEX object order. The clients reply A after
+disconnect and both must do so before the relay sends K. Only session
+metadata survives hibernation. Abandoned rooms expire via alarm.
 
 Use Node 24 to run `npm test`. For manual deployment, install the development
 dependency with `npm install` and run `npm run deploy` in an authenticated
