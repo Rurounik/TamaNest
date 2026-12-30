@@ -119,6 +119,11 @@ static void four_test(Emu *e,const uint8_t *src)
         // Keep these same two guests running through outfit selection. No
         // snapshot reload, second code entry or second start confirmation.
         e=s_emu;
+        // The production game restores its normal flash pager between
+        // contacts. The standalone fixture has no SD pager, so give the
+        // outfit selection its own writable pages, separate from either
+        // transfer. The ROM erases a sector before requesting contact 2.
+        id_pages_begin(&pages,e);
         activity=4;
         mode=0;
         for(unsigned i=0;i<90000 && !mode;i++){
@@ -131,11 +136,16 @@ static void four_test(Emu *e,const uint8_t *src)
             if(role==0 && tc_tn4u_field_ready())mode='l';
             if(role==1 && tc_dep_role()>0)mode='s';
         }
-        assert(mode==u4_dress.mode && !e->stopped && !e->flash_lost_writes);
+        assert(id_pages_ok(e) && !e->flash_lost_writes);
+        id_pages_end(true);
+        assert(mode==u4_dress.mode && !e->stopped);
     }
+    id_pages_begin(&pages,s_emu);
     for(unsigned i=0;i<900;i++){
         assert(!tc_run(s_emu,s_emu->cycles+30001));periph_rtc_ms(s_emu);
     }
+    assert(id_pages_ok(s_emu));
+    id_pages_end(true);
     assert(!s_emu->flash_lost_writes && !s_emu->stopped);
     puts("TN OK");
 }
