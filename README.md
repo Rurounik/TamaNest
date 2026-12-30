@@ -1,11 +1,14 @@
-# Rurounik R89 · faster iD and iD L rooms
+# Rurounik R90 · repeat iD and iD L connections
 
-Update both consoles to R89 for online iD and iD L play. At STAND BY,
-hold A for 0.8 seconds or tap the screen. Select iD L on both iD L games.
+Update both consoles to R90 for online iD and iD L play. This fixes a
+SYNC ERROR on repeat connections, including Princess Spacy and 15th
+Anniversary. It keeps the optimized transfer and LCD keyboard touch.
+
+At STAND BY, hold A for 0.8 seconds or tap the screen.
+Select iD L on both iD L games.
 Select iD on both sides when pairing with an original iD or Lovely Melody.
-The LCD 1.54 now supports touch on the Wi-Fi keyboard.
 
-[Menus, transfer behavior and verification](docs/R89_ONLINE.md)
+[Menus, transfer behavior and verification](docs/R90_ONLINE.md)
 
 [Archived R88 test notes](docs/R88_ONLINE.md). The R88 protocol is retired.
 

@@ -25,8 +25,12 @@ native discovery messages use timed U records. Binary messages start
 with 0x89 and a zero-based block index, then one or more frames, each
 prefixed by its two-byte big-endian length. They are bounded at 3584
 bytes and cannot cross a change of direction. The relay checks length,
-IrLAP FCS, turn, and OBEX object order. The clients reply A after
-disconnect and both must do so before the relay sends K. Only session
+IrLAP FCS, turn, and OBEX object order. Starting with R90, it reads
+the assigned IrLAP address from the last SNRM frame in the third record
+and verifies the fourth record (UA). Binary command frames use the same
+address with bit 0 set, and responses clear that bit. This value is local
+to a single room and can change on every new connection. Both clients
+must reply A after disconnect before the relay sends K. Only session
 metadata survives hibernation. Abandoned rooms expire via alarm.
 
 Use Node 24 to run `npm test`. For manual deployment, install the development
