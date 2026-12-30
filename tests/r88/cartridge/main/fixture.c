@@ -72,6 +72,7 @@ void app_main(void)
     }
     assert(link88.closed && id_pages_ok(e));
     id_pages_end(true);
+    id_pages_begin(&pages,e);
     tc_ir_off();
     uint64_t writes=e->lcd_writes;
     unsigned changes=0;
@@ -80,6 +81,7 @@ void app_main(void)
         periph_rtc_ms(e);
         if(e->lcd_writes!=writes){changes++;writes=e->lcd_writes;}
     }
-    assert(!e->stopped && changes>2);
+    assert(!e->stopped && changes>2 && id_pages_ok(e));
+    id_pages_end(true);
     printf("TN DONE %u %u\n",changes,link88.turn);
 }

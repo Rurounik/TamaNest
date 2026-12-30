@@ -7,6 +7,9 @@
 typedef struct {
     uint8_t *old[1024];
     uint32_t lost;
+    int (*erase)(Emu *,uint32_t);
+    int (*evict)(Emu *);
+    uint8_t *(*write)(Emu *,uint32_t);
     bool failed;
 } IdPages;
 static IdPages *id_pages;
@@ -49,6 +52,7 @@ static void id_pages_begin(IdPages *pages,Emu *e)
 {
     memcpy(pages->old,tc_pg_page,sizeof(pages->old));
     pages->lost=e->flash_lost_writes;pages->failed=false;
+    pages->erase=tc_big_erase;pages->write=tc_pg_wptr;pages->evict=tc_ovl_evict;
     id_pages=pages;
     tc_big_erase=id_erase;tc_pg_wptr=id_write;
     tc_ovl_evict=NULL;
@@ -65,5 +69,6 @@ static void id_pages_end(bool commit)
         if(commit)heap_caps_free(old);
         else{heap_caps_free(tc_pg_page[k]);tc_pg_page[k]=old;}
     }
+    tc_big_erase=id_pages->erase;tc_pg_wptr=id_pages->write;tc_ovl_evict=id_pages->evict;
     id_pages=NULL;
 }
