@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Two isolated S3 network stacks, sharing only the public endpoint and a PIN."""
-import subprocess, re, tempfile, shutil, time, atexit, queue, threading
+import hashlib, subprocess, re, tempfile, shutil, time, atexit, queue, threading
 from pathlib import Path
 deadline=0
 class Board:
@@ -41,7 +41,17 @@ class Board:
             self.proc.kill()
             self.proc.wait()
 
-for mode in "DP":
+# SHA-256 of F + 32 lowercase hex digits four times without delimiters.
+# Reference values from tests/r85/cartridge/run.mjs, no private inputs in CI.
+cases=[
+    ("DMC-DMC", "629490b790a19743decf921a4c536b1cab57c0234e395ed0bc8d36c6f14b5042"),
+    ("Pen-Pen (P)", "9742993bc664a2c856551c91a1287c7be76141f5ee261d5b4855f67ebca5aaed"),
+    ("DMC-Pen", "6c8f7f2b938b05747f838347ff5f8202956a025da5bbf6f9e55b67a13b1cd092"),
+    ("Pen-DMC", "4d0469fa2d153b7b47c71902ae9eca47a81f268509593d9407534d30a3f18bd6"),
+    ("Pen-Pen (D)", "eb1a203d4aa7941c07b2710f0c5b1a9567da40992832b6077d3b51a98fcaa887"),
+]
+for index,(label,digest) in enumerate(cases):
+    mode="P" if index==1 else "D"
     deadline=time.monotonic()+110
     with tempfile.TemporaryDirectory() as folder:
         h=Board(folder,'host')
@@ -50,19 +60,24 @@ for mode in "DP":
             h.wait('TN READY')
             j.wait('TN READY')
             start=time.monotonic()
-            h.command('H'+mode+'000000')
+            h.command('H'+str(index)+'000000')
             pin=h.wait('TN PIN ')
             assert re.fullmatch('[0-9]{6}',pin)
             print('HOST displayed six digits after %.2fs'%(time.monotonic()-start),flush=True)
             time.sleep(2)
-            j.command('J'+mode+pin)
+            j.command('J'+str(index)+pin)
             # Report the actual JOIN failure before HOST's room expires.
             j.wait('TN PAIRED')
             h.wait('TN PAIRED')
             paired=time.monotonic()
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)
-            print(mode,'two ESP32-S3 VMs passed (4 records and confirmation), %.2fs from pairing'%(time.monotonic()-paired))
+            frames=sorted((int(t),f) for board in (h,j) for line in board.log
+                          for t,f in re.findall(r'TN RX ([0-3]) (F[0-9a-f]{32})',line))
+            assert [t for t,_ in frames]==list(range(4))
+            received=hashlib.sha256(''.join(f for _,f in frames).encode()).hexdigest()
+            assert received==digest, "public records differ from the cartridge pair"
+            print(label,'two ESP32-S3 VMs passed (4 records and confirmation), %.2fs from pairing'%(time.monotonic()-paired),received)
         finally:
             h.close()
             j.close()
