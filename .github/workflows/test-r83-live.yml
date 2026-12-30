@@ -2,7 +2,7 @@ name: R84 live HTTPS and WebSocket rooms
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['online/**','tests/r84/live.mjs','tests/r83/live.mjs','.github/workflows/test-r83-live.yml']
+    paths: ['online/index.ts','online/install.sql','online/https/**','tests/r84/live.mjs','tests/r83/live.mjs','.github/workflows/test-r83-live.yml']
   workflow_dispatch:
 permissions:
   contents: read
