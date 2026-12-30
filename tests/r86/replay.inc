@@ -50,14 +50,17 @@ static void tone_reset(void){}
 static void panel_fill_black(int x,int y,int w,int h){}
 static void irl_strip_release(bool off){}
 static bool radio=true;
+static bool is_ps_seat(void){
+    return scenario>=15 && (scenario<=20 || mode=='U' || mode=='B');
+}
 static void irl_game_end(void){radio=false;}
 bool irl_plus_stopped(void){return !radio;}
 static bool irl_plus_idle(bool armed){return armed && radio;}
 static void irl_game_start(unsigned x,unsigned y,int type,TaskHandle_t task){
-    assert(!radio && type==(s_date_plus?M_PLUS:scenario>=15?M_PS:3) && task==s_emu_task_h);radio=true;
+    assert(!radio && type==(s_date_plus?M_PLUS:is_ps_seat()?M_PS:3) && task==s_emu_task_h);radio=true;
 }
 uint8_t tc_ir_touched;
-void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);if(scenario>=15)assert(flag==0xdb3 && !ptr);}
+void tc_ir_setup(uint32_t flag,uint32_t ptr){assert(!radio);if(is_ps_seat())assert(flag==0xdb3 && !ptr);else assert(!flag);}
 void tc_ir_off(void){}
 void (*tc_flash_hook)(Emu *,int,uint32_t);
 void (*tc_lcd_done_hook)(Emu *,int,int,int,int);
@@ -162,13 +165,19 @@ static void test_room_ui(void){
         s_emu->ioram[0x277]=0x0c;
         s_emu->cmu.mclk_hz=18432000;
         assert(id_armed(s_emu));
-        if(scenario>=16){
+        if(is_ps_seat()){
             uint32_t stack[9]={4,0,0x02500a40};
             s_emu->pc=0x02500fc6;s_emu->sp=0x4e00;
             s_emu->a0ram[0xe62]=1;
             s_emu->a0ram[0xe63]=mode=='A'?0x15:mode=='O'||mode=='Q'?0x16:0x14;
             stack[6]=mode=='A'?0x024fe710:mode=='S'?0x024fe5be:mode=='N'?0x024fe55e:0x024fe618;
             stack[8]=mode=='Q'?0x024ffd0c:0x024ffa34;
+            if(scenario>=21){
+                s_emu->a0ram[0xe62]=2;
+                s_emu->a0ram[0xe63]=mode=='U'?2:3;
+                stack[6]=mode=='U'?0x024fe618:0x024fe710;
+                stack[8]=mode=='U'?0x024ff444:0;
+            }
             memcpy(s_emu->a0ram+s_emu->sp,stack,sizeof stack);
             assert(ps_online_mode(s_emu)==mode);
         }
@@ -188,11 +197,17 @@ static void test_room_ui(void){
     s_date=s_emu->dstram+0x16f;
     s_emu->fw_ptr=s_emu->a0ram+8;
     internal_before=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-    // Enter through the actual long-A shortcut and touch the room keypad.
-    s_keys=1;
-    assert(!plus_poll(&(PlusInput){0},1000000,true));
-    PlusInput input={.a=1000000,.touch=true};
-    assert(plus_poll(&input,1800000,true));
+    // Exercise a tap from STAND BY on both sides of the P's + iD L link.
+    PlusInput input={0};
+    if(scenario>=21){
+        s_keys=0;
+        assert(plus_poll(&input,1000000,true));
+        assert(input.touch && input.down);
+    }else{
+        s_keys=1;
+        assert(!plus_poll(&input,1000000,true));
+        assert(plus_poll(&input,1800000,true));
+    }
     assert(plus_reanchor && s_present_on && !s_vlcd_direct && radio && !irl_plus);
     assert(s_emu==s_emu_buf && s_emu->lcd.gram==s_gram);
     assert(s_date==s_emu->dstram+0x16f && s_emu->fw_ptr==s_emu->a0ram+8);
@@ -211,8 +226,9 @@ static void test_room_ui(void){
 
 static void test_plus(void){test_room_ui();}
 static void test_id(void){
-    const char *pairs[]={"II","VI","LL","FF","GR","MM",NULL,"SN","NS","AA","OO","QQ"};
-    s_date_plus=false;id_kind=scenario>=16?M_PS:3;
+    const char *pairs[]={"II","VI","LL","FF","GR","MM",NULL,"SN","NS","AA","OO","QQ","UL","LU","BM","MB"};
+    s_date_plus=false;
     id_offer=mode=pairs[scenario-9][role!='H'];
+    id_kind=is_ps_seat()?M_PS:3;
     test_room_ui();
 }

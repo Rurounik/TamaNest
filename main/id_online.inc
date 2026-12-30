@@ -3,7 +3,14 @@
 #include "id_pages.h"
 #include "id_stream.h"
 extern IdLink *irl_id;
-typedef struct { IdLink link; IdPages pages; IdStream io; int result; char ps_pair; } IdRoom;
+typedef struct {
+    // Both iD L receivers use the same memory handoff and flash rollback.
+    union { IdLink link; PcLink plus; };
+    IdPages pages;
+    IdStream io;
+    int result;
+    char ps_pair,mode;
+} IdRoom;
 
 static void id_run(void *arg)
 {
@@ -31,7 +38,7 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
     memset(io,0,sizeof *io);
     room->result=ID_WAIT;
     bool paired=false,asked=false,code=false,released=true;
-    const char pair=room->ps_pair;
+    char pair=room->ps_pair;
     int64_t until=esp_timer_get_time()+12000000;
     unsigned progress=0;
 #ifdef ESP_PLATFORM
@@ -86,13 +93,18 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             for(int i=1;i<=6;i++)if(in[i]<'0'||in[i]>'9')return "BAD CODE";
             code=true;dc_net_card("ROOM CODE",in+1,"WAITING   C BACK");
             until=esp_timer_get_time()+93000000;
-        }else if(n==1 && *in=='R' && !paired && (code||pin[0])){
+        }else if(n==1 && (*in=='R' || *in=='P') && !paired && (code||pin[0])){
+            if(*in=='P'){
+                if(!strchr("UBLM",room->mode))return "BAD ROOM";
+                pair=(room->mode=='U' || room->mode=='L')?'U':'B';
+            }else if(pair=='U' || pair=='B')return "BAD ROOM";
             paired=true;
             if(pair){
                 released=!(s_keys&2);
                 const char *label=pair=='S'?"EXCHANGE - GIVE":pair=='N'?"EXCHANGE - RECEIVE":
+                    pair=='U'?"P'S + iD L PLAY":pair=='B'?"P'S + iD L PROPOSE":
                     pair=='A'?"PROPOSE":pair=='Q'?"GOODBYE":pin[0]?"VISIT - GO":"VISIT - WELCOME";
-                dc_net_card(label,pair=='A'?"B MARRY?":"B START","C  CANCEL");
+                dc_net_card(label,(pair=='A' || pair=='B')?"B MARRY?":"B START","C  CANCEL");
             }else dc_net_card("CONNECTED","B START","C  CANCEL");
             until=esp_timer_get_time()+34000000;
         }else{
@@ -130,6 +142,7 @@ static const char *id_connect(char mode,const char *pin)
     if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     if(!s_snap || s_snap_req || s_save_hold || !s_pg_on)return "SAVE BUFFER BUSY";
     portal_prepare();
+    const bool plus=mode=='X';
     size_t bytes=sizeof(IdRoom);
 #ifdef TN_PS_TASK
     const bool play=id_kind==M_PS && (mode=='W' || (mode>='2' && mode<='4'));
@@ -158,9 +171,16 @@ static const char *id_connect(char mode,const char *pin)
 #endif
     {
         IdRoom *id=room;
-        id->ps_pair=flag?mode:0;
-        id_reset(&id->link,e);
-        pages=&id->pages;started=&id->link.started;exchange=id_exchange;
+        pages=&id->pages;
+        if(plus){
+            pc_reset(&id->plus,e,mode);
+            started=&id->plus.started;exchange=plus_exchange;
+        }else{
+            id->mode=mode;
+            id->ps_pair=flag?mode:0;
+            id_reset(&id->link,e);
+            started=&id->link.started;exchange=id_exchange;
+        }
     }
     const char *error="WI-FI FAILED";
     dc_release_keys();
@@ -169,18 +189,26 @@ static const char *id_connect(char mode,const char *pin)
         tc_io_write_hook=NULL;tc_flash_hook=NULL;
         tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
         id_pages_begin(pages,e);
-        tc_ir_setup(flag,id_ctx);tc_ir_quiet=1;
+        tc_ir_setup(flag,plus?0:id_ctx);tc_ir_quiet=1;
 #ifdef TN_PS_TASK
         if(play)irl_ps=&((PsRoom *)room)->link;
         else
 #endif
-            irl_id=&((IdRoom *)room)->link;
-        error=colour_room(mode,pin,room,exchange,started);
+        if(plus){
+            e->dev.ir_gpio=true;e->dev.ir_gpio_rx_bit=3;
+            irl_plus=&((IdRoom *)room)->plus;
+        }else irl_id=&((IdRoom *)room)->link;
+        error=colour_room(mode,pin,plus?(void *)irl_plus:room,exchange,started);
 #ifdef TN_PS_TASK
         irl_ps=NULL;
 #endif
         irl_id=NULL;
         tc_ir_off();
+        if(plus){
+            irl_plus=NULL;
+            e->dev.ir_gpio=backup->original.dev.ir_gpio;
+            e->dev.ir_gpio_rx_bit=backup->original.dev.ir_gpio_rx_bit;
+        }
         id_pages_end(!error);
         tc_io_write_hook=tone_hook;tc_flash_hook=flash_hook;
         tc_lcd_row_hook=lcd_row_hook;tc_lcd_done_hook=lcd_done_hook;

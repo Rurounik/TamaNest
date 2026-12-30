@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included by main.c after the shared Wi-Fi room UI and transport.
+#ifdef TN_ID_TASK
+#include "id_pages.h"
+#endif
 extern PcLink *irl_plus;
 extern bool irl_plus_stopped(void);
 
@@ -31,6 +34,9 @@ static void plus_run(void *arg)
     PlusJob *job=arg;
     for(int i=0;i<24;i++){
         job->result=pc_step(job->link,job->out);
+#ifdef TN_ID_TASK
+        if(job->link->mode=='X' && !id_pages_ok(job->link->e)){job->result=-1;break;}
+#endif
         if(job->result!=PC_MORE)break;
     }
 }
@@ -146,7 +152,7 @@ static void plus_menu(void *arg)
     else if(id_kind==M_PS){
         if(!id_offer || !irl_id_idle())return;
         if(ps_peer_armed(s_emu)){
-            if(!strchr("SNAOQ",id_offer))return;
+            if(!strchr("SNAOQUB",id_offer))return;
             if(s_emu->pc==0x02500fc6u && ps_peer_wait_mode(s_emu)!=id_offer)return;
         }else if(ps_armed(s_emu)!=id_offer)return;
         mode=id_offer;

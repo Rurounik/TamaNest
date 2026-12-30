@@ -67,7 +67,7 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#define TN_REVISION "R93"
+#define TN_REVISION "R94"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1

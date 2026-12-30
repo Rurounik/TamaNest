@@ -19,17 +19,17 @@ def reject(cmd):
         assert error.response.status_code == 404
 
 
-for modes in ('CC', 'CT', 'TC', 'HH'):
+for modes in ('CC', 'CT', 'TC', 'HH', 'XC', 'CX'):
     with seat('H'+modes[0]) as host:
         code = host.recv(5)
         assert re.fullmatch('C[0-9]{6}', code)
-        reject('J'+dict(C='H', T='T', H='C')[modes[0]]+code[1:])
+        reject('J'+dict(C='H', T='T', H='C', X='T')[modes[0]]+code[1:])
         with seat('J'+modes[1]+code[1:]) as guest:
             assert host.recv(5) == guest.recv(5) == 'R'
             if modes == 'CC':
                 reject('JC'+code[1:])
-            tx, rx = (guest, host) if modes[0] in 'TH' else (host, guest)
-            tx.send('B')
+            tx, rx = (guest, host) if modes[0] in 'THX' else (host, guest)
+            (rx if 'X' in modes else tx).send('B')
             assert tx.recv(5) == 'S' and rx.recv(5) == 'W'
             prefix = 0xad if modes == 'HH' else 0x8d
             tail = 4 if modes[0] in 'TH' else 2

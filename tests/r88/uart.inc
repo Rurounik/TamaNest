@@ -22,12 +22,14 @@ static const unsigned lengths[][4]={
     {8528,8528,16616,7360},{8520,8520,34980,7360},{8520,8520,7360,7360},
     {0}, // 15 uses the separate P's group protocol
     {8672,8656,8164,7368},{8656,8672,7368,8164},{8672,8656,7396,7368},
-    {8672,8656,16796,16752},{8672,8656,22936,16752}
+    {8672,8656,16796,16752},{8672,8656,22936,16752},
+    {8672,8520,7396,7360},{8520,8672,7360,7396},
+    {8656,8520,7368,7360},{8520,8656,7360,7368}
 };
 // Different native links on successive attempts. 0xc0, 0xc1 and
 // 0x7d also exercise escaping on both the UART and discovery path.
 static uint8_t test_address(void){
-    static const uint8_t address[]={4,0x34,0x0e,0xc0,0x7c,0x9a,0,4,0xc0,0x7c,0x34,0x0e};
+    static const uint8_t address[]={4,0x34,0x0e,0xc0,0x7c,0x9a,0,4,0xc0,0x7c,0x34,0x0e,4,4,4,4};
     return address[scenario-9];
 }
 static unsigned parts89(unsigned n){return (n+495)/496;}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// One room per native connection. The console that presses B first sends
-// the first call, irrespective of who created the room.
+// One room per native connection. Either player can press B. In a mixed
+// room the Plus Color always calls the iD L, regardless of who hosted.
 static const char *plus_exchange(esp_transport_handle_t ws,void *context,const char *pin)
 {
     PcLink *p=context;

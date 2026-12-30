@@ -150,6 +150,7 @@ static uint8_t keys_poll(void){
     return s_keys=0;
 }
 static bool touch_panel(int *x,int *y){
+    if(scenario>=21 && step==0){*x=240;*y=240;return true;}
     if(step%2)return false;
     if(step==2 && scenario!=15){*x=240;*y=role=='H'?150:300;return true;}
     int i=step/2-(scenario==15?1:2);
@@ -195,7 +196,7 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=20);
+    assert(scenario<=24);
     if(scenario>=5){
         memcpy(pin,line+2,6);
         if(scenario==15){
