@@ -5,10 +5,20 @@
 #include "driver/uart.h"
 #include "esp_partition.h"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
+#include "esp_log.h"
 #include <assert.h>
 #include <stdio.h>
 
-static PcLink peer;
+// Exercise the production LCD memory transition with a real cartridge.
+// The fixture keeps ESP-NOW, display and autosave quiescent throughout.
+static const char *TAG="R87-fixture";
+static PcLink peer,*irl_plus;
+static Emu *s_emu,*s_emu_buf;
+static uint8_t *s_date;
+static bool s_date_plus=true,s_emu_parked=true,s_present_on;
+static bool s_emu_lent,s_bt_lent,s_snap_req,s_save_hold;
+#include "plus_lcd_memory.inc"
 int tc_ir_avail(void){return 0;}
 int tc_ir_in(void){return -1;}
 void tc_ir_out(uint8_t b){abort();}
@@ -27,7 +37,7 @@ void app_main(void){
     const uint8_t *rom=start,*src=rom+0x400000;
     if(memcmp(src,"R86P",4)){puts("TN EMPTY");return;}
     src+=4;
-    Emu *e=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_SPIRAM);
+    Emu *e=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     uint16_t (*gram)[128]=heap_caps_malloc(32768,MALLOC_CAP_SPIRAM);
     uint8_t *ovl=heap_caps_malloc(OVL_SIZE*OVL_SLOTS,MALLOC_CAP_SPIRAM);
     assert(e && gram && ovl);
@@ -42,6 +52,14 @@ void app_main(void){
     memcpy(gram,src,32768);src+=32768;
     memcpy(ovl,src,OVL_SIZE*OVL_SLOTS);src+=OVL_SIZE*OVL_SLOTS;
     assert(!memcmp(src,"END!",4) && e->ovl.n<=OVL_SLOTS && pc_armed(e));
+    s_emu=s_emu_buf=e;
+    s_date=e->dstram+0x16f;
+    e->fw_ptr=e->a0ram;e->fw_len=0;
+    plus_lcd_reserve();
+    e=s_emu;
+    assert(plus_lcd_external && esp_ptr_external_ram(e) && e==s_emu_buf);
+    assert(e->fw_ptr==e->a0ram && s_date==e->dstram+0x16f);
+    irl_plus=&peer;
     pc_reset(&peer,e,pc_mode(e,rom[0]==0x5e));
     printf("TN READY %c\n",peer.mode);
     for(;;){
@@ -64,6 +82,11 @@ void app_main(void){
         puts("TN WAIT");
     }
     assert(peer.closed && !pc_armed(e));
+    irl_plus=NULL;
+    plus_lcd_restore();
+    e=s_emu;
+    assert(!plus_lcd_external && e==s_emu_buf && esp_ptr_internal(e));
+    assert(s_date==e->dstram+0x16f && e->lcd.gram==gram && e->ovl.mem[0]==ovl);
     uint64_t writes=e->lcd_writes;
     unsigned changes=0;
     for(int ms=0;ms<12000;ms++){

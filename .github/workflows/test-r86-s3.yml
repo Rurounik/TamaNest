@@ -1,8 +1,8 @@
-name: R86 Plus Color S3 cartridge and live rooms
+name: R87 LCD Plus Color S3 cartridge and live rooms
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/plus_wire.h','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+    paths: ['tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/plus_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tn-r86-offline-qemu
+          name: tn-r87-offline-qemu
           path: tests/r86/cartridge/empty.img
           if-no-files-found: error
           retention-days: 1
