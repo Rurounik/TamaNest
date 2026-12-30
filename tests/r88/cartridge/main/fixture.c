@@ -10,6 +10,19 @@ static IdStream stream;
 #include <assert.h>
 #include <stdio.h>
 #include "id_pages.h"
+#include "esp_log.h"
+#include "plus_wire.h"
+
+// Exercise the production memory handoff, including pointers into guest RAM.
+// Both private cartridges start and resume in internal memory.
+#define TN_ID_TASK 1
+static const char *TAG="R91-fixture";
+static PcLink *irl_plus;
+static Emu *s_emu,*s_emu_buf;
+static uint8_t *s_date,id_kind;
+static bool s_date_plus,s_emu_parked=true,s_present_on;
+static bool s_emu_lent,s_bt_lent,s_snap_req,s_save_hold;
+#include "plus_lcd_memory.inc"
 static IdLink link88;
 static IdPages pages;
 static char input[2*ID_BIN+4],output[2*ID_BIN+4];
@@ -32,7 +45,7 @@ void app_main(void)
     src+=4;
     uint32_t ctx;
     memcpy(&ctx,src,4);src+=4;
-    Emu *e=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    Emu *e=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     uint16_t (*gram)[128]=heap_caps_malloc(32768,MALLOC_CAP_SPIRAM);
     uint8_t *ovl=heap_caps_malloc(OVL_SIZE*OVL_SLOTS,MALLOC_CAP_SPIRAM);
     assert(e && gram && ovl);
@@ -48,7 +61,15 @@ void app_main(void)
     memcpy(ovl,src,OVL_SIZE*OVL_SLOTS);src+=OVL_SIZE*OVL_SLOTS;
     assert(!memcmp(src,"END!",4) && e->ovl.n<=OVL_SLOTS && id_armed(e));
     char mode=id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset));
-    assert(mode);
+    assert(mode && esp_ptr_internal(e));
+    id_kind=(ctx==0x2bc || ctx==0x2b8)?2:3;
+    s_emu=s_emu_buf=e;
+    s_date=e->dstram+0x16f;
+    e->fw_ptr=e->a0ram+8;e->fw_len=0;
+    colour_reserve();
+    e=s_emu;
+    assert(colour_external && e==s_emu_buf && esp_ptr_external_ram(e));
+    assert(e->fw_ptr==e->a0ram+8 && s_date==e->dstram+0x16f);
     id_pages_begin(&pages,e);
     id_reset(&link88,e);
     printf("TN READY %c\n",mode);
@@ -87,9 +108,13 @@ void app_main(void)
         puts("TN WAIT");
     }
     assert(link88.closed && stream.stage==IS_DONE && id_pages_ok(e));
-    id_pages_end(true);
-    id_pages_begin(&pages,e);
     tc_ir_off();
+    id_pages_end(true);
+    colour_restore();
+    e=s_emu;
+    assert(!colour_external && e==s_emu_buf && esp_ptr_internal(e));
+    assert(s_date==e->dstram+0x16f && e->lcd.gram==gram && e->ovl.mem[0]==ovl);
+    id_pages_begin(&pages,e);
     uint64_t writes=e->lcd_writes;
     unsigned changes=0;
     for(int ms=0;ms<7500;ms++){
