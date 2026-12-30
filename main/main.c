@@ -67,7 +67,9 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#define TN_REVISION "R91"
+#define TN_REVISION "R92"
+#define TN_PS_TASK 1
+#include "ps_wire.h"
 #include "id_wire.h"
 #define TN_ID_TASK 1
 static uint32_t id_rv,id_ctx;
@@ -7242,11 +7244,12 @@ static void emu_task(void *arg)
                 }else if(id_kind){
                     // An interrupt may temporarily leave the native wait PC.
                     // Latch only within this STAND BY, until local IR starts.
-                    if(!id_armed(s_emu) || !irl_id_idle()){
+                    bool ps=id_kind==M_PS;
+                    if(!(ps?ps_armed(s_emu):id_armed(s_emu)) || !irl_id_idle()){
                         plus_since=0;
                         id_offer=0;
                     }else{
-                        char match=id_wait_mode(s_emu,id_rv);
+                        char match=ps?ps_wait_mode(s_emu):id_wait_mode(s_emu,id_rv);
                         if(match)id_offer=match;
                         if(!plus_since)plus_since=s_emu->cycles;
                     }
@@ -9382,7 +9385,7 @@ static bool game_start(const char *filename)
         else if (rv == 0x024BD18Au || rv == 0x024C14F6u) cx = 0x84314u;   /* iD L 15th Anniversary, Princess Spacy */
         else if (rom_info(filename)->m == M_ID) cx = 0x842BCu;
         else if (rom_info(filename)->m == M_IDM) cx = 0x842B8u;
-        if(cx && (b==M_ID || b==M_IDL)){
+        if((cx && (b==M_ID || b==M_IDL)) || (b==M_PS && rv==0x024fdfe6u)){
             id_kind=(uint8_t)b;id_ctx=cx;id_rv=rv;
         }
         irl_game_start(mf, cx, (uint8_t)b, NULL);
@@ -9927,7 +9930,7 @@ static void game_loop_run(void)
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
         }
-        if(s_emu && !s_t18 && !s_cls && (s_date_plus || (id_kind && s_bar_game==3)) &&
+        if(s_emu && !s_t18 && !s_cls && (s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))) &&
            plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
             qm_hold=s_keys;
             continue;

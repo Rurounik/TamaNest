@@ -106,6 +106,9 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
         }
     }
 }
+#ifdef TN_PS_TASK
+#include "ps_online.inc"
+#endif
 static const char *id_connect(char mode,const char *pin)
 {
     wifi_creds_load();
@@ -113,7 +116,11 @@ static const char *id_connect(char mode,const char *pin)
     if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     if(!s_snap || s_snap_req || s_save_hold || !s_pg_on)return "SAVE BUFFER BUSY";
     portal_prepare();
-    IdRoom *room=heap_caps_malloc(sizeof(*room),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    size_t bytes=sizeof(IdRoom);
+#ifdef TN_PS_TASK
+    if(id_kind==M_PS)bytes=sizeof(PsRoom);
+#endif
+    void *room=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!room)return "LOW MEMORY";
     colour_reserve();
     Emu *e=s_emu;
@@ -121,17 +128,41 @@ static const char *id_connect(char mode,const char *pin)
     memcpy(&backup->original,e,sizeof(*e));
     memcpy(backup->gram,e->lcd.gram,sizeof backup->gram);
     for(int i=0;i<OVL_SLOTS;i++)memcpy(backup->sectors[i],e->ovl.mem[i],OVL_SIZE);
-    id_reset(&room->link,e);
+    IdPages *pages;
+    const bool *started;
+    RoomExchange exchange;
+    uint32_t flag=0;
+#ifdef TN_PS_TASK
+    if(id_kind==M_PS){
+        PsRoom *ps=room;
+        memset(&ps->link,0,sizeof ps->link);
+        ps->link.e=e;
+        pages=&ps->pages;started=&ps->link.started;exchange=ps_exchange;
+        flag=0xdb3;
+    }else
+#endif
+    {
+        IdRoom *id=room;
+        id_reset(&id->link,e);
+        pages=&id->pages;started=&id->link.started;exchange=id_exchange;
+    }
     const char *error="WI-FI FAILED";
     dc_release_keys();
     dc_net_card("ONLINE","WI-FI","CONNECTING");
     if(colour_station(&error)==ESP_OK){
         tc_io_write_hook=NULL;tc_flash_hook=NULL;
         tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
-        id_pages_begin(&room->pages,e);
-        tc_ir_setup(0,id_ctx);tc_ir_quiet=1;
-        irl_id=&room->link;
-        error=colour_room(mode,pin,room,id_exchange,&room->link.started);
+        id_pages_begin(pages,e);
+        tc_ir_setup(flag,id_ctx);tc_ir_quiet=1;
+#ifdef TN_PS_TASK
+        if(flag)irl_ps=&((PsRoom *)room)->link;
+        else
+#endif
+            irl_id=&((IdRoom *)room)->link;
+        error=colour_room(mode,pin,room,exchange,started);
+#ifdef TN_PS_TASK
+        irl_ps=NULL;
+#endif
         irl_id=NULL;
         tc_ir_off();
         id_pages_end(!error);

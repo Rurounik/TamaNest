@@ -34,7 +34,9 @@ static bool dc_net_cancel(void)
  * the finger remains on the panel while changing screens. */
 static bool dc_net_choose(char pin[7],uint8_t mode)
 {
-    bool held=true,pad=false,redraw=true;
+    // P's assigns roles and the room size in its own PLAY menu.
+    if(mode>='2' && mode<='4')return true;
+    bool held=true,pad=mode=='W',redraw=true;
     int focus=0,n=0;
     int64_t end=esp_timer_get_time()+90000000;
     while (esp_timer_get_time()<end && !s_power_req && !s_low_exit){
@@ -79,7 +81,7 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
         int hit=down && !held ? dc_net_hit(pad,x/3,y/3) : -1;
         held=down;
         if(key&4){
-            if(!pad)return false;
+            if(!pad || mode=='W')return false;
             n=0;pin[0]=0;focus=1;pad=false;redraw=true;continue;
         }
         if(key&1){focus=(focus+1)%(pad?12:2);redraw=true;continue;}
@@ -269,10 +271,11 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
     if(ws){
         /* Register in the upgrade. Never log the PIN or put it in the URL. */
         char header[32];
+        bool ps=mode=='W' || (mode>='2' && mode<='4');
         bool stream=strchr("IVLGRFM",mode)!=NULL;
-        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",stream?"9":"",pin[0]?'J':'H',mode,pin);
+        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
-        esp_transport_ws_set_path(ws,battle?"/battle":stream?"/id":"/plus-color");
+        esp_transport_ws_set_path(ws,battle?"/battle":stream?"/id":ps?"/ps":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
         int rc;
 #ifdef ESP_PLATFORM

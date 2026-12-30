@@ -142,6 +142,12 @@ static void plus_menu(void *arg)
         mode=pc_mode(s_emu,s_hexa);
     }
 #ifdef TN_ID_TASK
+#ifdef TN_PS_TASK
+    else if(id_kind==M_PS){
+        if(!id_offer || ps_armed(s_emu)!=id_offer || !irl_id_idle())return;
+        mode=id_offer;
+    }
+#endif
     else if(id_kind && id_offer && id_armed(s_emu) && irl_id_idle())mode=id_offer;
 #endif
     else return;
@@ -174,6 +180,10 @@ static void plus_menu(void *arg)
     dc_release_keys();
     tc_ir_touched=0;
 #ifdef TN_ID_TASK
+#ifdef TN_PS_TASK
+    if(id_kind==M_PS)irl_game_start(0xdb3,0,M_PS,s_emu_task_h);
+    else
+#endif
     if(!s_date_plus)irl_game_start(0,id_ctx,id_kind,s_emu_task_h);
     else
 #endif

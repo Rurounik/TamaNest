@@ -23,6 +23,8 @@
 #include "tc.h"
 #include "plus_wire.h"
 #include "id_wire.h"
+#include "ps_wire.h"
+PsLink *irl_ps;
 IdLink *irl_id;
 PcLink *irl_plus;  /* Set only with the emulator parked and ESP-NOW stopped. */
 static bool plus_sent;
@@ -145,10 +147,11 @@ static void mk_take(const uint8_t *d, unsigned n, int32_t off)   /* events from 
 
 /* ---- core side (emulator task) ---- */
 static inline bool rx_due(void) { return s_rx_h != s_rx_t && (int32_t)(s_run - s_rx_st[s_rx_h % sizeof s_rx]) >= 0; }
-int tc_ir_avail(void) { return irl_id ? id_avail(irl_id) : rx_due(); }
-int tc_ir_in(void) { if(irl_id)return id_get(irl_id); if (!rx_due()) return -1; n_rxb++; return s_rx[s_rx_h++ % sizeof s_rx]; }
+int tc_ir_avail(void) { return irl_ps ? ps_avail(irl_ps) : irl_id ? id_avail(irl_id) : rx_due(); }
+int tc_ir_in(void) { if(irl_ps)return ps_get(irl_ps); if(irl_id)return id_get(irl_id); if (!rx_due()) return -1; n_rxb++; return s_rx[s_rx_h++ % sizeof s_rx]; }
 void tc_ir_out(uint8_t b)
 {
+    if(irl_ps){ps_tx(irl_ps,b);return;}
     if(irl_id){id_tx(irl_id,b);return;}
     if (s_tx_n < sizeof s_tx) s_tx[s_tx_n++] = b;
     n_txb++;
