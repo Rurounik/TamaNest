@@ -2,8 +2,6 @@
 // Two independent S3s. This image is always built with an empty fixture slot.
 #include "plus_wire.h"
 #include "id_wire.h"
-#include "id_pages.h"
-static IdPages pages;
 #include "state.h"
 #include "driver/uart.h"
 #include "esp_partition.h"
@@ -12,6 +10,8 @@ static IdPages pages;
 #include "esp_log.h"
 #include <assert.h>
 #include <stdio.h>
+#include "id_pages.h"
+static IdPages pages;
 
 // Exercise the shared room memory transition with a real cartridge.
 // The fixture keeps ESP-NOW, display and autosave quiescent throughout.
