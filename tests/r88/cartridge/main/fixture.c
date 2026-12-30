@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // No game data in the image. A private test supplies two disposable images.
-#include "id_wire.h"
+#include "id_stream.h"
+static IdStream stream;
 #include "state.h"
 #include "driver/uart.h"
 #include "esp_partition.h"
@@ -11,7 +12,7 @@
 #include "id_pages.h"
 static IdLink link88;
 static IdPages pages;
-static char input[ID_WIRE+4];
+static char input[2*ID_BIN+4],output[2*ID_BIN+4];
 int tc_ir_avail(void){return id_avail(&link88);}
 int tc_ir_in(void){return id_get(&link88);}
 void tc_ir_out(uint8_t b){id_tx(&link88,b);}
@@ -20,7 +21,7 @@ int tc_irg_rx_low(uint64_t c){return 0;}
 uint64_t tc_irg_rx_next(uint64_t c){return 0;}
 void app_main(void)
 {
-    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,8192,0,0,NULL,0));
+    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,16384,0,0,NULL,0));
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_ANY,"fixture");
     assert(part && part->size>=0x840000);
     esp_partition_mmap_handle_t handle;
@@ -54,23 +55,38 @@ void app_main(void)
     for(;;){
         int n=0;
         do{
-            assert(n<ID_WIRE+2);
+            assert(n<2*ID_BIN+2);
             int len=uart_read_bytes(UART_NUM_0,input+n,1,pdMS_TO_TICKS(120000));
             assert(len>0);n+=len;
         }while(input[n-1]!='\n');
         --n;
         if(n==1 && *input=='K')break;
-        int r=id_begin(&link88,input,n);
+        if(*input=='Z'){
+            assert(n&1);n/=2;
+            for(int j=0;j<n;j++){
+                int hi=id_hex(input[1+2*j]),lo=id_hex(input[2+2*j]);
+                assert(hi>=0 && lo>=0);input[j]=(char)(16*hi+lo);
+            }
+        }
+        int r=is_begin(&stream,&link88,input,n);
         for(;;){
             if(r==-1)printf("TN ERROR %u %u\n",link88.turn,link88.tick);
             assert(r!=-1 && id_pages_ok(e));
-            if(r>0)printf("TN TX %.*s\n",r,link88.msg);
-            if(!link88.running)break;
-            r=id_step(&link88);
+            if(r>0 && stream.binary){
+                const char *hex="0123456789abcdef";
+                output[0]='Z';
+                for(int i=0;i<r;i++){
+                    output[2*i+1]=hex[stream.buf[i]>>4];
+                    output[2*i+2]=hex[stream.buf[i]&15];
+                }
+                output[2*r+1]=0;printf("TN TX %s\n",output);
+            }else if(r>0)printf("TN TX %.*s\n",r,link88.msg);
+            if(!r)break;
+            r=is_step(&stream,&link88);
         }
         puts("TN WAIT");
     }
-    assert(link88.closed && id_pages_ok(e));
+    assert(link88.closed && stream.stage==IS_DONE && id_pages_ok(e));
     id_pages_end(true);
     id_pages_begin(&pages,e);
     tc_ir_off();

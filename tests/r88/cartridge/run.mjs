@@ -56,7 +56,9 @@ const sockets=[];
 const ctx={acceptWebSocket:s=>sockets.push(s),getWebSockets:()=>sockets,
            waitUntil:()=>{},storage:{setAlarm:()=>{}}};
 const room=new TamagotchiId(ctx);
-const message=(i,s)=>room.webSocketMessage(sockets[i],s);
+const message=(i,s)=>room.webSocketMessage(sockets[i],
+    s[0]==="Z"?Uint8Array.from(Buffer.from(s.slice(1),"hex")).buffer:s);
+const lineOf=s=>s instanceof ArrayBuffer?"Z"+Buffer.from(s).toString("hex"):s;
 try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
@@ -74,14 +76,14 @@ try{
   // Each VM stops its guest clock when it needs input from the peer.
   for(let round=0;round<800 && acks!==2;round++){
     for(let i=0;i<2;i++){
-      const input=sockets[i].inbox[0];
+      const input=lineOf(sockets[i].inbox[0]);
       if(!input || input==="K")continue;
-      assert.match(input,/^([SW]|U[0-9a-f]{5,2431})$/);
-      machines[i].send(sockets[i].inbox.shift());
+      assert.match(input,/^([sw]|U[0-9a-f]{5,2431}|Z[0-9a-f]{16,7168})$/);
+      sockets[i].inbox.shift();machines[i].send(input);
       for(;;){
         const line=await machines[i].read();
         if(line==="WAIT")break;
-        assert.match(line,/^TX (A|U[0-9a-f]{5,2431})$/);
+        assert.match(line,/^TX (A|U[0-9a-f]{5,2431}|Z[0-9a-f]{16,7168})$/);
         const frame=line.slice(3);
         if(frame==="A")acks++;
         else {digest.update(frame);count++;}

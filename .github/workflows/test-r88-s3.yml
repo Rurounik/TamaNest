@@ -1,8 +1,8 @@
-name: R88 iD and iD L ESP32-S3 cartridge
+name: R89 iD and iD L ESP32-S3 cartridge
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r88/cartridge/**','.github/workflows/test-r88-s3.yml','main/id_wire.h','main/id_pages.h','components/tama_core/**']
+    paths: ['tests/r88/cartridge/**','.github/workflows/test-r88-s3.yml','main/id_stream.h','main/id_wire.h','main/id_pages.h','components/tama_core/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tn-r88-offline-qemu
+          name: tn-r89-offline-qemu
           path: tests/r88/cartridge/empty.img
           if-no-files-found: error
           retention-days: 1
