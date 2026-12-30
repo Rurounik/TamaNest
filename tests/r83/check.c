@@ -84,12 +84,29 @@ static int wifi_connect(const char *s,const char *p,int ms,const char **why){
 static void wifi_off(void){assert(!g_wifi_lean);offs++;}
 static void *esp_transport_ssl_init(void){return &saved;}
 #define esp_crt_bundle_attach 1
-#include "../r84/fake_http.h"
+enum {ESP_ERR_TIMEOUT=1,ESP_ERR_NO_MEM=2,ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME=0x8001,
+      ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST=0x8004,ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT=0x8006,
+      ESP_TLS_AF_INET=1};
+static int ws_connects,upgrade;
+static char header[32];
+static int esp_transport_ws_set_headers(void *h,const char *s){
+    assert(h && strlen(s)<sizeof header);
+    strcpy(header,s);
+    return ESP_OK;
+}
+#define ESP_LOGW(...) ((void)0)
+static void esp_transport_ssl_set_addr_family(void *h,int family){assert(h && family==ESP_TLS_AF_INET);}
+static int esp_transport_ws_get_upgrade_request_status(void *h){assert(h);return upgrade;}
+static void *esp_transport_get_error_handle(void *h){return h;}
+static int esp_tls_get_and_clear_last_error(void *h,int *code,int *flags){
+    assert(h);*code=-1234;*flags=0;return 0;
+}
+
 static void esp_transport_ssl_crt_bundle_attach(void *s,int bundle){assert(s && bundle);}
 static void *esp_transport_ws_init(void *s){assert(s);return &clock_us;}
-static void esp_transport_ws_set_path(void *ws,const char *p){assert(ws && !strcmp(p,"/functions/v1/tn83-wire"));}
+static void esp_transport_ws_set_path(void *ws,const char *p){assert(ws && !strcmp(p,"/battle"));}
 static int esp_transport_connect(void *ws,const char *host,int port,int ms){
-    assert(ws && host && port==443 && ms>0);ws_connects++;return bad_tls?-1:0;
+    assert(ws && !strcmp(host,"tamanest-link.tamanest.workers.dev") && port==443 && ms>0);ws_connects++;return bad_tls || upgrade?-1:0;
 }
 static void esp_transport_close(void *ws){assert(ws);}
 static void esp_transport_destroy(void *s){assert(s);}
@@ -131,7 +148,7 @@ static void run(int mode,const char *buttons,const char **messages,int fail){
     assert(loads==load+1 && undos==old+(fail && configured) && offs==off+configured);
     if(fail)assert(!d.turn && dc_net_port(dmc_pins(&d)));
 }
-#include "../r84/check_http.inc"
+
 int main(void){
     int64_t held=0;
     assert(!dc_net_hold(&held,true,1,1) && !dc_net_hold(&held,true,1,800000));
@@ -163,9 +180,9 @@ int main(void){
                         "F00000000120000000000000000000000","K",NULL};
     for(limit=1;limit<=33;limit++){
         run('D',".H...B",host,0);
-        assert(nsent==5 && !strcmp(sent[0],"HD") && !strcmp(sent[1],"B") && !strcmp(sent[4],"A"));
+        assert(nsent==4 && !strcmp(header,"X-TamaNest: HD\r\n") && !strcmp(sent[0],"B") && !strcmp(sent[3],"A"));
         run('P',".J.0.0.0.0.1.2.>",join,0);
-        assert(nsent==3 && !strcmp(sent[0],"JP000012") && !strncmp(sent[1],"F0000000011",11));
+        assert(nsent==2 && !strcmp(header,"X-TamaNest: JP000012\r\n") && !strncmp(sent[0],"F0000000011",11));
     }
     const char *early[]={"R",NULL}, *empty[]={NULL};
     const char *lost[]={"C333333","R","S","!",NULL};
@@ -178,9 +195,14 @@ int main(void){
     const char **failures[]={early,empty,lost,wrong,bad,replay,invalid,large,noack};
     for(size_t i=0;i<sizeof failures/sizeof failures[0];i++)run('D',"B",failures[i],1);
     run('D',".HC",host,1);
-    assert(nsent==2 && !strcmp(sent[1],"X"));
+    assert(nsent==1 && !strcmp(sent[0],"X"));
     bad_tls=true;run('D',"B",empty,1);
+    assert(!strcmp(dc_net_detail,"TLS 04D2"));
+    bad_tls=false;
+    upgrade=404;run('D',".J.0.0.0.0.1.2.>",empty,1);
+    assert(!nsent && !strcmp(dc_net_detail,"CODE OR MODE"));
+    upgrade=429;run('D',"B",empty,1);
+    assert(!nsent && !strcmp(dc_net_detail,"TRY LATER"));
     configured=false;run('D',"B",empty,1);
-    puts("R83 menu 240/480, WSS splits 1..33, guest turns, cancel, timeout and cleanup OK");
-    check_https();
+    puts("R85 menu 240/480, WSS splits 1..33, guest turns, cancel, timeout and cleanup OK");
 }

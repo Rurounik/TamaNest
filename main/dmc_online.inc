@@ -120,9 +120,7 @@ static int dc_net_read(esp_transport_handle_t ws,char *p)
 }
 static const char *dc_net_exchange(esp_transport_handle_t ws,DcBattle *b,const char *pin)
 {
-    char in[34],out[34]={pin[0]?'J':'H',(char)b->mode};
-    if(pin[0])memcpy(out+2,pin,6);
-    if(!dc_net_send(ws,out,pin[0]?8:2))return "LINK FAILED";
+    char in[34],out[34];
     bool paired=false,asked=false,code=false;
     int64_t until=esp_timer_get_time()+12000000;
     while(!b->done){
@@ -148,9 +146,7 @@ static const char *dc_net_exchange(esp_transport_handle_t ws,DcBattle *b,const c
             dc_net_card("CONNECTED","B START","C  CANCEL");
             until=esp_timer_get_time()+34000000;
         }else{
-            if(n==1 && *in=='N')return "CODE OR MODE";
-            if(n==1 && *in=='L')return "TRY LATER";
-            if(n==1 && *in=='T')return "ROOM BUSY";
+            if(n==1 && *in=='E')return "SYNC ERROR";
             if(n==1 && *in=='X')return "ROOM CLOSED";
             if(!paired)return "LINK FAILED";
             if(!b->started){
@@ -164,7 +160,28 @@ static const char *dc_net_exchange(esp_transport_handle_t ws,DcBattle *b,const c
     }
     return NULL;
 }
-#include "dmc_https.inc"
+#include "esp_tls.h"
+#include <stdio.h>
+#define DC_ROOM_HOST "tamanest-link.tamanest.workers.dev"
+static char dc_net_detail[21];
+static void dc_net_diagnose(char dst[21],esp_err_t e,esp_err_t tls,int code,int flags,int status)
+{
+    if(status==404)strcpy(dst,"CODE OR MODE");
+    else if(status==429)strcpy(dst,"TRY LATER");
+    else if(status==503)strcpy(dst,"ROOM BUSY");
+    else if(flags)snprintf(dst,21,"CERT %04X",(unsigned)flags&65535u);
+    else if(tls==ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME)strcpy(dst,"DNS FAILED");
+    else if(tls==ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST)strcpy(dst,"TCP CONNECT");
+    else if(tls==ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT || e==ESP_ERR_TIMEOUT)strcpy(dst,"NET TIMEOUT");
+    else if(e==ESP_ERR_NO_MEM || tls==ESP_ERR_NO_MEM)strcpy(dst,"NET LOW MEMORY");
+    else if(code)snprintf(dst,21,"TLS %04X",(unsigned)(code<0?0u-(unsigned)code:(unsigned)code)&65535u);
+    else if(tls>0)snprintf(dst,21,"NET %04X",(unsigned)tls&65535u);
+    else if(status>0 && status!=101)snprintf(dst,21,"HTTP %d",status);
+    else snprintf(dst,21,"LINK %04X",(unsigned)e&65535u);
+    ESP_LOGW(TAG,"[R85] %s e=%x tls=%x code=%d flags=%x status=%d",dst,(unsigned)e,
+             (unsigned)tls,code,(unsigned)flags,status);
+}
+
 
 #ifdef ESP_PLATFORM
 /* The color Tamagotchi buffer is idle in DMC. Guarantee a replacement
@@ -198,14 +215,28 @@ static void dc_net_return(void)
         }
         vTaskDelay(pdMS_TO_TICKS(60));
     }
-    ESP_LOGW(TAG,"[R84] idle emulator buffer kept in PSRAM");
+    ESP_LOGW(TAG,"[R85] idle emulator buffer kept in PSRAM");
 }
 #endif
-static const char *dc_net_wss(DcBattle *b,const char *pin,const char *original)
+#ifdef ESP_PLATFORM
+/* TLS negotiation gets its own internal stack. Do not access the transport
+ * or release the job on the UI stack until the connect call has returned. */
+typedef struct {
+    esp_transport_handle_t ws;
+    int result;
+    uint32_t finished;
+} DcDial;
+static void dc_net_dial_task(void *arg)
 {
-    /* Only reached if no room command went out. Retry via the original
-     * WebSocket service, allowing TLS version negotiation on this pass. */
-    dc_net_card("ONLINE","RETRY","VAULT   WSS");
+    DcDial *job=(DcDial *)arg;
+    job->result=esp_transport_connect(job->ws,DC_ROOM_HOST,443,15000);
+    __atomic_store_n(&job->finished,1,__ATOMIC_RELEASE);
+    vTaskDelete(NULL);
+}
+#endif
+static const char *dc_net_wss(DcBattle *b,const char *pin)
+{
+    dc_net_card("ONLINE",pin[0]?"JOIN":"HOST","CONNECTING   C BACK");
     esp_transport_handle_t ssl=esp_transport_ssl_init();
     if(!ssl)return "TLS LOW MEMORY";
     esp_transport_ssl_crt_bundle_attach(ssl,esp_crt_bundle_attach);
@@ -213,19 +244,38 @@ static const char *dc_net_wss(DcBattle *b,const char *pin,const char *original)
     esp_transport_handle_t ws=esp_transport_ws_init(ssl);
     const char *error="WSS LOW MEMORY";
     if(ws){
-        esp_transport_ws_set_path(ws,"/functions/v1/tn83-wire");
-        if(esp_transport_connect(ws,DC_VAULT_HOST,443,15000)==0){
+        /* Register in the upgrade. Never log the PIN or put it in the URL. */
+        char header[32];
+        snprintf(header,sizeof header,"X-TamaNest: %c%c%.6s\r\n",pin[0]?'J':'H',b->mode,pin);
+        esp_transport_ws_set_path(ws,"/battle");
+        if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
+        int rc;
+#ifdef ESP_PLATFORM
+        DcDial job={.ws=ws};
+        if(xTaskCreate(dc_net_dial_task,"dc_tls",12288,&job,5,NULL)!=pdPASS)goto cleanup;
+        bool cancel=false;
+        while(!__atomic_load_n(&job.finished,__ATOMIC_ACQUIRE)){
+            if(!cancel && dc_net_cancel()){
+                cancel=true;
+                dc_net_card("ONLINE","CANCEL","CLOSING");
+            }
+            vTaskDelay(pdMS_TO_TICKS(10)?pdMS_TO_TICKS(10):1);
+        }
+        if(cancel){error="CANCELLED";goto cleanup;}
+        rc=job.result;
+#else
+        rc=esp_transport_connect(ws,DC_ROOM_HOST,443,15000);
+#endif
+        if(rc==0){
             error=dc_net_exchange(ws,b,pin);
         }else{
             int code=0,flags=0;
             esp_err_t e=esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(ssl),&code,&flags);
             int status=esp_transport_ws_get_upgrade_request_status(ws);
-            error=original;
-            if(e>0 || code || flags || status>0){
-                dc_net_diagnose(dc_net_detail,0,e,code,flags,status);
-                error=dc_net_detail;
-            }
+            dc_net_diagnose(dc_net_detail,rc,e,code,flags,status);
+            error=dc_net_detail;
         }
+cleanup:
         esp_transport_close(ws);
         esp_transport_destroy(ws);
     }
@@ -240,7 +290,7 @@ static const char *dc_net_connect(Dmc *d,uint8_t mode,const char *pin)
     dc_net_card("ONLINE","WI-FI","CONNECTING");
 #ifdef ESP_PLATFORM
     dc_net_memory(d);
-    ESP_LOGW(TAG,"[R84] Wi-Fi begin free=%u largest=%u psram=%u loan=%d",
+    ESP_LOGW(TAG,"[R85] Wi-Fi begin free=%u largest=%u psram=%u loan=%d",
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),dc_borrowed);
@@ -248,15 +298,11 @@ static const char *dc_net_connect(Dmc *d,uint8_t mode,const char *pin)
     g_wifi_lean=true;
     esp_err_t e=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,&error);
     g_wifi_lean=false;
-    if(e==ESP_OK){
-        bool retry=false;
-        error=dc_net_https(&b,pin,&retry);
-        if(retry)error=dc_net_wss(&b,pin,error);
-    }
+    if(e==ESP_OK)error=dc_net_wss(&b,pin);
     wifi_off();
 #ifdef ESP_PLATFORM
     dc_net_return();
-    ESP_LOGW(TAG,"[R84] %s, UI stack min %u",error?error:"battle confirmed",
+    ESP_LOGW(TAG,"[R85] %s, UI stack min %u",error?error:"battle confirmed",
              (unsigned)uxTaskGetStackHighWaterMark(NULL));
 #endif
     return error;

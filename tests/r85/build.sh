@@ -4,9 +4,6 @@ cd tests/r85/qemu
 # Keep the TLS, RAM, CPU, transport and tick choices from the actual firmware.
 grep -E '^(# )?CONFIG_(MBEDTLS_|WS_|SPIRAM|FREERTOS_HZ=|ESP_DEFAULT_CPU_FREQ_MHZ_|COMPILER_OPTIMIZATION_SIZE=|LWIP_TCP_SND_BUF_DEFAULT=)' \
     ../../../sdkconfig.defaults > selected
-if [ "$CROSS" = off ]; then
-    sed -i '/CROSS_SIGNED_VERIFY/d' selected
-fi
 # GDMA reads of PSRAM by the S3 hash peripheral fail in this QEMU build.
 # Isolate the peripheral without relaxing certificate or name validation.
 sed -i '/CONFIG_MBEDTLS_HARDWARE_SHA/d' selected
@@ -25,11 +22,7 @@ idf.py -DSDKCONFIG_DEFAULTS=selected build >build.log 2>&1 || {
     exit 1
 }
 grep -E 'CONFIG_MBEDTLS_(CERTIFICATE_BUNDLE|EXTERNAL_MEM_ALLOC|HARDWARE_SHA)|CONFIG_SPIRAM_MODE_OCT|CONFIG_ETH_USE_OPENETH' sdkconfig
-if [ "$CROSS" = on ]; then
-    grep -qx 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' sdkconfig
-else
-    ! grep -qx 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' sdkconfig
-fi
+grep -qx 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' sdkconfig
 grep -qx 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y' sdkconfig
 grep -qx 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' sdkconfig
 grep -qx '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' sdkconfig

@@ -42,7 +42,7 @@ static void network(void){
 
 struct Dmc {uint8_t mode,turn,ticks;bool done;};
 DmcPins dmc_pins(const Dmc *d){
-    if(d->done)return (DmcPins){0};
+    if(d->done || (d->turn==3 && !d->ticks))return (DmcPins){0};
     return (DmcPins){d->mode,d->ticks>0,d->ticks==0};
 }
 bool dmc_step(Dmc *d,uint32_t elapsed,uint8_t k){
@@ -58,8 +58,9 @@ static void sample(uint8_t mode,int turn,uint8_t *p){
     for(int i=0;i<14;i+=2)sum+=p[i]+256*p[i+1];
     p[14]=sum;p[15]=sum>>8;
 }
+static unsigned sent;
 bool dmc_contact_read(const Dmc *d,uint8_t mode,uint8_t p[DMC_PACKET]){
-    sample(mode,d->turn,p);return true;
+    sent++;sample(mode,d->turn,p);return true;
 }
 static unsigned got;
 bool dmc_contact_write(Dmc *d,uint8_t mode,const uint8_t p[DMC_PACKET]){
@@ -139,7 +140,7 @@ void app_main(void){
     role=line[0];mode=line[1];memcpy(pin,line+2,6);
     Dmc pet={.mode=mode};dc_guest=&pet;
     dc_net_menu(&pet);
-    if(!rollback && got==2 && step>1){
+    if(!rollback && got==2 && sent==2 && step>1 && !dmc_pins(&pet).service){
         printf("TN PASS %c %c\n",role,mode);
     }else puts("TN FAIL ROOM");
     fflush(stdout);
