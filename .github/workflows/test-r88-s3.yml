@@ -1,8 +1,8 @@
-name: R91 iD and iD L ESP32-S3 memory and cartridge
+name: R93 P's, iD and iD L ESP32-S3 memory and cartridge
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r88/cartridge/**','.github/workflows/test-r88-s3.yml','main/id_stream.h','main/id_wire.h','main/id_pages.h','main/plus_lcd_memory.inc','components/tama_core/**']
+    paths: ['tests/r88/cartridge/**','.github/workflows/test-r88-s3.yml','main/ps_peer.h','main/id_stream.h','main/id_wire.h','main/id_pages.h','main/plus_lcd_memory.inc','components/tama_core/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tn-r91-offline-qemu
+          name: tn-r93-offline-qemu
           path: tests/r88/cartridge/empty.img
           if-no-files-found: error
           retention-days: 1

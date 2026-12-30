@@ -333,3 +333,53 @@ test("P's expired lobby, stale close and cancellation",async()=>{
   assert.equal(r.all[2].inbox.at(-1),"L023");r.msg(3,"X");
   assert(r.all.every(w=>w.inbox.at(-1)==="X"));
 });
+
+test("P's two-player pins stay separate from PLAY, iD and other activities",async()=>{
+  const env={PS_ATTEMPTS:{limit:async()=>({success:true})},PS_ROOMS:{
+    idFromName:k=>k,get:k=>({fetch:()=>new Response(null,{status:101})})}};
+  const ask=(path,h)=>worker.fetch(new Request("https://server/"+path,
+    {headers:{Upgrade:"websocket","X-TamaNest":h}}),env);
+  for(const a of "SNAOQ"){
+    assert.equal((await ask("ps","PH"+a)).status,101);
+    assert.equal((await ask("ps","PJ"+a+"000001")).status,101);
+    assert.equal((await ask("id","9H"+a)).status,400);
+    for(const b of "SNAOQW"){
+      const r=room(TamagotchiPs);
+      assert.equal(r.join("H"+a),101);
+      assert.equal(r.join("J"+b),["SN","NS","AA","OO","QQ"].includes(a+b)?101:404);
+    }
+    const r=room(TamagotchiPs);r.join("H4");
+    assert.equal(r.join("J"+a),404);
+  }
+  for(const h of ["HA","9HA","PJA12345","PHW","PHQ0","PJ2123456"])
+    assert.equal((await ask("ps",h)).status,400);
+});
+test("P's both players must confirm once, either order; HOST initiates the stream",()=>{
+  for(const modes of ["SN","NS","AA","OO","QQ"])for(const first of [0,1]){
+    const r=room(TamagotchiPs);
+    r.join("H"+modes[0]);r.join("J"+modes[1]);
+    assert.equal(r.join("J"+modes[1]),404);
+    r.msg(first,"B");r.msg(first,"B");
+    for(const w of r.all)assert.equal(w.inbox.at(-1),"R");
+    r.msg(1-first,"B");
+    assert.equal(r.all[0].inbox.at(-1),"s");
+    assert.equal(r.all[1].inbox.at(-1),"w");
+    for(let i=0;i<4;i++)r.msg(i&1,uart(50+i*75,i,discoveryBody(i,4)));
+    const obj=[[spec("put",35),spec("write",35)],[spec("ok")],[spec("get")],[spec("read",496)]];
+    const end=[[spec("bye")],[spec("bye-ok")],[spec("disc")],[spec("ua")]];
+    for(const [i,parts] of [...obj,...obj,...end].entries())r.msg(i&1,block(i,...parts));
+    r.msg(0,"A");assert.equal(r.all[0].readyState,1);
+    r.msg(1,"A");for(const w of r.all)assert.equal(w.inbox.at(-1),"K");
+  }
+});
+test("P's proposal cancellation and no implicit approval on disconnect or bad input",()=>{
+  for(const action of ["close","cancel","early","expiry"]){
+    const r=room(TamagotchiPs);
+    r.join("HA");r.join("JA");r.msg(1,"B");
+    if(action==="close")r.make().webSocketClose(r.all[0]);
+    else if(action==="cancel")r.msg(0,"X");
+    else if(action==="early")r.msg(1,"A");
+    else {r.all[0].saved.until=0;r.msg(0,"B");}
+    assert.equal(r.all[1].inbox.at(-1),action==="early"?"E":"X");
+  }
+});

@@ -8,7 +8,7 @@ import {join} from "node:path";
 import {createInterface} from "node:readline";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {TamagotchiId} from "../../../online/cloudflare/worker.mjs";
+import {TamagotchiId,TamagotchiPs} from "../../../online/cloudflare/worker.mjs";
 
 const [blank,...args]=process.argv.slice(2);
 assert(args.length===4);
@@ -20,7 +20,7 @@ function start(i){
   const buf=readFileSync(blank);
   assert.equal(buf.length,0x1000000);
   assert.equal(rom.length,0x800000);
-  assert.equal(save.subarray(0,4).toString(),"R88I");assert(save.length<=0x40000);
+  assert.equal(save.subarray(0,4).toString(),"R88I");assert(save.length<=0x200000);
   rom.copy(buf,0x400000); save.copy(buf,0xc00000);
   const file=join(dir,i+".img");
   writeFileSync(file,buf,{mode:0o600});
@@ -55,7 +55,7 @@ globalThis.Response=class{constructor(body,init){Object.assign(this,init);}};
 const sockets=[];
 const ctx={acceptWebSocket:s=>sockets.push(s),getWebSockets:()=>sockets,
            waitUntil:()=>{},storage:{setAlarm:()=>{}}};
-const room=new TamagotchiId(ctx);
+let room;
 const message=(i,s)=>room.webSocketMessage(sockets[i],
     s[0]==="Z"?Uint8Array.from(Buffer.from(s.slice(1),"hex")).buffer:s);
 const lineOf=s=>s instanceof ArrayBuffer?"Z"+Buffer.from(s).toString("hex"):s;
@@ -63,7 +63,8 @@ try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
   for(let i=0;i<2;i++){
-    assert.match(ready[i],/^READY [IVLFGRM]$/);
+    assert.match(ready[i],/^READY [IVLFGRMSNAOQ]$/);
+    if(!i)room=/[SNAOQ]$/.test(ready[i])?new TamagotchiPs(ctx):new TamagotchiId(ctx);
     const cmd="HJ"[i]+ready[i].at(-1)+"000001";
     const res=room.fetch(new Request("https://room/id",{headers:{"X-Seat":cmd}}));
     assert.equal(res.status,101);
@@ -73,6 +74,7 @@ try{
   const digest=createHash("sha256");
   let count=0,acks=0;
   message(0,"B");
+  if(room instanceof TamagotchiPs)message(1,"B");
   // Each VM stops its guest clock when it needs input from the peer.
   for(let round=0;round<800 && acks!==2;round++){
     for(let i=0;i<2;i++){

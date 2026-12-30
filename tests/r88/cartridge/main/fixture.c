@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // No game data in the image. A private test supplies two disposable images.
 #include "id_stream.h"
+#include "ps_peer.h"
 static IdStream stream;
 #include "state.h"
 #include "driver/uart.h"
@@ -36,10 +37,10 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,16384,0,0,NULL,0));
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_ANY,"fixture");
-    assert(part && part->size>=0x840000);
+    assert(part && part->size>=0xa00000);
     esp_partition_mmap_handle_t handle;
     const void *start=NULL;
-    ESP_ERROR_CHECK(esp_partition_mmap(part,0,0x840000,ESP_PARTITION_MMAP_DATA,&start,&handle));
+    ESP_ERROR_CHECK(esp_partition_mmap(part,0,0xa00000,ESP_PARTITION_MMAP_DATA,&start,&handle));
     const uint8_t *rom=start,*src=rom+0x800000;
     if(memcmp(src,"R88I",4)){puts("TN EMPTY");return;}
     src+=4;
@@ -53,14 +54,24 @@ void app_main(void)
     else tc_profile_idl(&e->dev);
     tc_cyc_word=1;tc_hle_mode=1;
     tc_init(e,rom,gram,ovl,OVL_SLOTS);
-    tc_ir_setup(0,0x84000+ctx);tc_ir_quiet=1;
+    const bool ps=ctx==0xdb3;
+    tc_ir_setup(ps?ctx:0,ps?0:0x84000+ctx);tc_ir_quiet=1;
 #define TAKE(x) memcpy(&e->x,src,sizeof(e->x));src+=sizeof(e->x);
     PLUS_STATE(TAKE)
 #undef TAKE
     memcpy(gram,src,32768);src+=32768;
     memcpy(ovl,src,OVL_SIZE*OVL_SLOTS);src+=OVL_SIZE*OVL_SLOTS;
+    if(ps)for(int i=0;i<128;i++){
+        tc_blk_update(e,i);
+        if((e->pg_blk[i>>5]>>(i&31))&1u)for(int j=8*i;j<8*i+8;j++)if(e->pg_map[j]<0xfe){
+            assert(src+OVL_SIZE<=rom+0xa00000);
+            tc_pg_page[j]=heap_caps_malloc(OVL_SIZE,MALLOC_CAP_SPIRAM);
+            assert(tc_pg_page[j]);
+            memcpy(tc_pg_page[j],src,OVL_SIZE);src+=OVL_SIZE;
+        }
+    }
     assert(!memcmp(src,"END!",4) && e->ovl.n<=OVL_SLOTS && id_armed(e));
-    char mode=id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset));
+    char mode=ps?ps_peer_wait_mode(e):id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset));
     assert(mode && esp_ptr_internal(e));
     id_kind=(ctx==0x2bc || ctx==0x2b8)?2:3;
     s_emu=s_emu_buf=e;

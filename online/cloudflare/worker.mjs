@@ -23,7 +23,7 @@ export default {
       return new Response("TamaNest R90 iD and iD L v2\n", {headers:{"Cache-Control":"no-store"}});
     }
     if (url.pathname === "/ps/health") {
-      return new Response("TamaNest R92 P's PLAY 2-4 v1\n", {headers:{"Cache-Control":"no-store"}});
+      return new Response("TamaNest R93 P's PLAY 2-4, EXCHANGE, PROPOSE, VISIT v1\n", {headers:{"Cache-Control":"no-store"}});
     }
     const ps = url.pathname === "/ps";
     const id = url.pathname === "/id";
@@ -33,7 +33,7 @@ export default {
     const raw = req.headers.get("X-TamaNest") || "";
     if((id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=id||ps?raw.slice(1):raw;
-    if (!(ps ? /^H[234]$|^JW[0-9]{6}$/ : id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!(ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
     const limiter = ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
     const rooms = ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
@@ -331,11 +331,30 @@ export class TamagotchiId extends BattleRoom {
   }
 }
 
+// One namespace for all P's pins. Two-player activities reuse the
+// existing IrLAP validator. Neither ROM runs until both players confirm.
+// Seat 0 initiates, so the VISIT host receives the visitor.
+class PsPair extends TamagotchiId {
+  validSeat(arg){return /^[HJ][SNAOQ][0-9]{6}$/.test(arg);}
+  matches(a,b){return ["SN","NS","AA","OO","QQ"].includes(a+b);}
+  webSocketMessage(ws,msg){
+    const cur=this.state(ws);
+    if(cur.phase!=="paired" || msg!=="B")return super.webSocketMessage(ws,msg);
+    const pair=this.seats().filter(w=>this.state(w).id===cur.id);
+    if(!pair.includes(ws))return;
+    if(pair.length!==2 || cur.until<=Date.now())return this.finish(pair,"X");
+    const ready=(cur.ready||0)|(1<<cur.seat);
+    for(const w of pair)w.serializeAttachment({...this.state(w),ready});
+    if(ready===3)super.webSocketMessage(pair.find(w=>!this.state(w).seat),"B");
+  }
+}
+
 // P's PLAY: seat zero invites 1..3 friends. Attachments contain only room
 // bookkeeping (including offsets). Pet records are forwarded, never stored.
 export class TamagotchiPs extends BattleRoom {
   fetch(req){
     const arg=req.headers.get("X-Seat")||"";
+    if(/^[HJ][SNAOQ]/.test(arg))return new PsPair(this.ctx).fetch(req);
     if(!/^(H[234]|JW)[0-9]{6}$/.test(arg))return reject(400);
     let live=this.seats();
     const now=Date.now(),host=arg[0]==="H";
@@ -364,6 +383,7 @@ export class TamagotchiPs extends BattleRoom {
     const cur=this.state(ws);
     const list=this.seats().filter(w=>this.state(w).id===cur.id);
     if(!list.includes(ws))return;
+    if(cur.mode)return new PsPair(this.ctx).webSocketMessage(ws,msg);
     if(cur.until<=Date.now() || msg==="X" || list.length!==cur.joined)return this.finish(list,"X");
     const fail=()=>this.finish(list,"E");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
