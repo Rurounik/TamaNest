@@ -1,3 +1,13 @@
+# Rurounik R88 · Tamagotchi iD and iD L online
+
+Install R88 on both boards. Choose iD on both sides for an iD ↔ iD L visit.
+For two iD L games, choose iD L and matching activities. At STAND BY,
+hold A for 0.8 seconds or tap the AMOLED, then choose HOST or JOIN.
+Press B on one board after both show CONNECTED. B at the original
+waiting screen still starts local ESP-NOW.
+
+[Pairing and troubleshooting for iD, Lovely Melody, iD L, 15th and Princess Spacy](docs/R88_ONLINE.md)
+
 # Rurounik R87 LCD 1.54 · Plus Color online
 
 R87 is an LCD-only firmware fix for TLS 008D. An AMOLED 2.16 running R86
