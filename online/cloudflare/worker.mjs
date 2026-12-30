@@ -20,7 +20,7 @@ export default {
       return new Response("TamaNest R86 Plus Color v1\n", {headers:{"Cache-Control":"no-store"}});
     }
     if (url.pathname === "/id/health") {
-      return new Response("TamaNest R89 iD and iD L v2\n", {headers:{"Cache-Control":"no-store"}});
+      return new Response("TamaNest R90 iD and iD L v2\n", {headers:{"Cache-Control":"no-store"}});
     }
     const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
@@ -187,7 +187,7 @@ export function idRecord(msg, state) {
   const start=parseInt(msg.slice(1,5),16);
   if(start>=30000 || (state.next!==undefined && start<state.next))return null;
   const expected=state.turn===0?3:state.turn===2?2:1;
-  let at=5,ticks=0,frames=0,inside=false,escaped=false,fcs=65535,bytes=0,addr,ctrl;
+  let at=5,ticks=0,frames=0,inside=false,escaped=false,fcs=65535,bytes=0,addr,ctrl,offer;
   while(at<msg.length){
     let count=parseInt(msg[at++],16);
     if(at+count*2>msg.length || (!ticks && !count) || ++ticks>700)return null;
@@ -196,7 +196,7 @@ export function idRecord(msg, state) {
       if(!inside){
         if(state.turn<4 && b===255)continue;
         if(b!==192)return null;
-        fcs=65535;inside=true;bytes=0;continue;
+        fcs=65535;inside=true;bytes=0;offer=undefined;continue;
       }
       if(b===193){
         if(escaped || bytes<4 || fcs!==0xf0b8)return null;
@@ -208,13 +208,21 @@ export function idRecord(msg, state) {
       else if(b===125){escaped=true;continue;}
       if(!bytes)addr=b;
       if(bytes===1)ctrl=b;
+      if(bytes===10)offer=b;
       if(++bytes>1032)return null;
       fcs^=b;
       for(let i=0;i<8;i++)fcs=fcs&1?(fcs>>>1)^0x8408:fcs>>>1;
     }
   }
   if(inside || frames!==expected || start+ticks>30000)return null;
-  if(addr===5 && ctrl===0x53)return null;
+  // SNRM carries the session address after the two device IDs. Keep
+  // just that byte, validate UA, then bind both directions until close.
+  if(ctrl===0x53)return null;
+  if(state.turn===2){
+    if(addr!==255 || ctrl!==0x93 || bytes<13 || (offer&1) || offer===254)return null;
+    return {next:start+ticks+5,address:offer};
+  }
+  if(state.turn===3 && (addr!==state.address || ctrl!==0x73 || bytes<12))return null;
   return {next:start+ticks+5};
 }
 
@@ -233,7 +241,7 @@ function idBlock(msg,cur,seat){
     const n=b[at]*256+b[at+1];at+=2;
     if(n<4 || n>509 || at+n>b.length)return false;
     const d=b.subarray(at,at+n);at+=n;
-    if(d[0]!==5-side)return false;
+    if(cur.address===undefined || d[0]!==cur.address+1-side)return false;
     let fcs=65535;
     for(const byte of d){
       fcs^=byte;
@@ -312,6 +320,7 @@ export class TamagotchiId extends BattleRoom {
       if(cur.seat!==(cur.first^(cur.turn&1)))return fail();
       const rec=idRecord(msg,cur);
       if(!rec)return fail();
+      if(cur.turn===2)cur.address=rec.address;
       cur.next=rec.next;cur.turn++;
     }else if(!idBlock(msg,cur,cur.seat))return fail();
     save();other.send(msg);

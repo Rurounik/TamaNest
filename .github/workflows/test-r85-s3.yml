@@ -1,8 +1,8 @@
-name: R89 iD and iD L live ESP32-S3 room pair
+name: R90 iD and iD L live ESP32-S3 room pair
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['main/id_stream.h','tests/r88/uart.inc','main/id_online.inc','tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
+    paths: ['main/id_stream.h','main/id_wire.h','tests/r88/uart.inc','main/id_online.inc','tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
           domain=tamanest-link.tamanest.workers.dev
           curl -4fsS --retry 4 --retry-all-errors --max-time 12 "https://$domain/health" | grep -Fx 'TamaNest R85 D/P v1'
           for try in {1..30}; do
-            if curl -4fsS --max-time 10 "https://$domain/id/health" | grep -Fx 'TamaNest R89 iD and iD L v2'; then break; fi
+            if curl -4fsS --max-time 10 "https://$domain/id/health" | grep -Fx 'TamaNest R90 iD and iD L v2'; then break; fi
             if [ "$try" = 30 ]; then exit 1; fi
             sleep 4
           done

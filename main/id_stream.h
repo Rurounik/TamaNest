@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// R89. Two independent IrLAP clocks. Keep discovery, game objects, completed
+// R90. Two independent IrLAP clocks. Keep discovery, game objects, completed
 // PUT replies, disconnect and commit end-to-end. Terminate only deterministic
 // link traffic here. The other ROM must produce the expected response too.
 #pragma once
@@ -68,18 +68,19 @@ _Static_assert(2*(ID_FRAME*2+2)+(ID_FRAME*2+9)/8+5<=ID_WIRE,"escaped SIR frame")
 
 // Negotiation after native address discovery. Both sides verify their own
 // RR, IrLMP, IAS TinyTP selector query and OBEX CONNECT before sending data.
-static inline unsigned is_setup(unsigned turn,uint8_t *d)
+static inline unsigned is_setup(unsigned turn,uint8_t address,uint8_t *d)
 {
     static const uint8_t size[]={2,2,6,6,30,15,7,7,12,12};
-    static const uint8_t pkt[][30]={
-        {5,17},{4,17},{5,16,0x80,1,1,0},{4,48,0x81,0,0x81,0},
-        {5,50,0,1,0x84,4,'O','B','E','X',19,'I','r','D','A',':','T','i','n','y','T','P',':','L','s','a','p','S','e','l'},
-        {4,82,1,0,0x84,0,0,1,0,2,1,0,0,0,3},
-        {5,84,0x83,2,1,0,1},{4,0x74,0x82,3,0x81,0,1},
-        {5,0x76,3,2,0,0x80,0,7,16,0,1,0xfc},{4,0x96,2,3,1,0xa0,0,7,16,0,1,0xfc}
+    static const uint8_t pkt[][29]={
+        {17},{17},{16,0x80,1,1,0},{48,0x81,0,0x81,0},
+        {50,0,1,0x84,4,'O','B','E','X',19,'I','r','D','A',':','T','i','n','y','T','P',':','L','s','a','p','S','e','l'},
+        {82,1,0,0x84,0,0,1,0,2,1,0,0,0,3},
+        {84,0x83,2,1,0,1},{0x74,0x82,3,0x81,0,1},
+        {0x76,3,2,0,0x80,0,7,16,0,1,0xfc},{0x96,2,3,1,0xa0,0,7,16,0,1,0xfc}
     };
     unsigned i=turn-4;
-    memcpy(d,pkt[i],size[i]);
+    d[0]=address|!(turn&1);
+    memcpy(d+1,pkt[i],size[i]-1);
     is_finish(d,size[i]);
     return size[i]+2;
 }
@@ -91,10 +92,10 @@ static inline void is_advance(IdStream *f,unsigned side)
 {
     f->seq[side]=(f->seq[side]+1)&7;
 }
-static inline unsigned is_reply(IdStream *f,uint8_t *d)
+static inline unsigned is_reply(IdStream *f,uint8_t address,uint8_t *d)
 {
     unsigned side=f->cont==0x90;
-    d[0]=5-side;d[1]=is_ctrl(f,side);
+    d[0]=address|!side;d[1]=is_ctrl(f,side);
     d[2]=3-side;d[3]=2+side;d[4]=1;d[5]=f->cont;d[6]=0;d[7]=3;
     is_finish(d,8);
     is_advance(f,side);f->cont=0;
@@ -106,10 +107,10 @@ static inline bool is_primary(unsigned stage)
 }
 // Check the actual OBEX lengths on both consoles. A locally produced
 // CONTINUE can grant credit for more data but never accepts the object.
-static inline bool is_object(IdStream *f,uint8_t *d,unsigned n,bool remote)
+static inline bool is_object(IdStream *f,uint8_t address,uint8_t *d,unsigned n,bool remote)
 {
     unsigned side=!is_primary(f->stage);
-    if(n<4 || d[0]!=5-side)return false;
+    if(n<4 || d[0]!=(address|!side))return false;
     if(f->stage==IS_DISC || f->stage==IS_UA){
         if(n!=(side?12u:4u) || d[1]!=(side?0x73:0x53))return false;
         f->stage++;return true;
@@ -156,16 +157,16 @@ static inline int is_next(IdStream *f,IdLink *p)
     if(p->turn<4)return ID_WAIT;
     uint8_t *d=f->frame;
     unsigned n;
-    if(p->turn<14)n=is_setup(p->turn,d);
-    else if(f->cont)n=is_reply(f,d);
+    if(p->turn<14)n=is_setup(p->turn,p->address,d);
+    else if(f->cont)n=is_reply(f,p->address,d);
     else{
         if(!f->size)return ID_WAIT;
         if(f->pos+2>f->size)return -1;
         n=is_be(f->buf+f->pos);f->pos+=2;
         if(n<4 || n>ID_FRAME || f->pos+n>f->size)return -1;
         memcpy(d,f->buf+f->pos,n);f->pos+=n;
-        if(d[0]!=(p->first?4:5) || is_fcs(d,n)!=0x0f47 ||
-           !is_object(f,d,n,true))return -1;
+        if(d[0]!=(p->address|!p->first) || is_fcs(d,n)!=0x0f47 ||
+           !is_object(f,p->address,d,n,true))return -1;
         if(f->pos==f->size)f->pos=f->size=0;
         else if(!f->cont)return -1;
     }
@@ -197,24 +198,24 @@ static inline int is_step(IdStream *f,IdLink *p)
     if(r==1)return f->stage==IS_DONE && !f->size && !f->pending ? 1:-1;
     uint8_t *d=f->frame;
     unsigned n=is_unwrap(p->msg,r,d);
-    if(n<4 || d[0]!=(p->first?5:4))return -1;
+    if(n<4 || d[0]!=(p->address|p->first))return -1;
     uint8_t expected[34];
     if(p->turn<=14){
-        if(n!=is_setup(p->turn-1,expected) || memcmp(d,expected,n))return -1;
+        if(n!=is_setup(p->turn-1,p->address,expected) || memcmp(d,expected,n))return -1;
         return ID_MORE;
     }
     // The primary can issue an independent IrLMP disconnect for IAS.
     // Its RR changes only this local sequence number, never the object.
     if(n==8 && p->first && d[1]==is_ctrl(f,0) &&
        d[2]==128 && d[3]==1 && d[4]==2 && d[5]==1){
-        is_advance(f,0);d[0]=4;d[1]=17|(f->seq[0]<<5);
+        is_advance(f,0);d[0]=p->address;d[1]=17|(f->seq[0]<<5);
         is_finish(d,2);return is_inject(p,d,4);
     }
     if(f->cont){
-        if(n!=is_reply(f,expected) || memcmp(d,expected,n))return -1;
+        if(n!=is_reply(f,p->address,expected) || memcmp(d,expected,n))return -1;
         return ID_MORE;
     }
-    if(f->size || f->serial>=255 || !is_object(f,d,n,false))return -1;
+    if(f->size || f->serial>=255 || !is_object(f,p->address,d,n,false))return -1;
     if(!f->pending){
         f->buf[0]=ID_MAGIC;f->buf[1]=(uint8_t)f->serial;
         f->pending=2;

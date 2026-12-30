@@ -9,7 +9,7 @@ enum { ID_WIRE=2432, ID_LIMIT=30000, ID_TURNS=768, ID_MORE=-2, ID_WAIT=0 };
 typedef struct {
     Emu *e;
     uint16_t tick,due,turn,size,at,bytes;
-    uint8_t rx[32],tx[16],r,w,n,frames;
+    uint8_t rx[32],tx[16],r,w,n,frames,address;
     bool started,first,running,disc,final,closed,fault;
     char msg[ID_WIRE+1];
 } IdLink;
@@ -62,7 +62,7 @@ static inline int id_get(IdLink *p){return id_avail(p)?p->rx[p->r++&31]:-1;}
 // the standard reflected IrLAP 16-bit frame check, including the trailer.
 static inline bool id_check(IdLink *p)
 {
-    unsigned pos=5,frames=0,octets=0,beg=0,adr=0,ctrl=0;
+    unsigned pos=5,frames=0,octets=0,beg=0,adr=0,ctrl=0,offer=0;
     bool inside=false,escape=false;
     uint16_t fcs=0xffff;
     while(pos<p->size){
@@ -75,7 +75,7 @@ static inline bool id_check(IdLink *p)
             if(!inside){
                 if(v==0xff && p->turn<4)continue;
                 if(v!=0xc0)return false;
-                inside=true;octets=0;fcs=0xffff;continue;
+                inside=true;offer=0;octets=0;fcs=0xffff;continue;
             }
             if(v==0xc1){
                 if(escape || octets<4 || fcs!=0xf0b8)return false;
@@ -88,17 +88,27 @@ static inline bool id_check(IdLink *p)
             else if(v==0x7d){escape=true;continue;}
             if(!octets)adr=v;
             if(octets==1)ctrl=v;
+            if(octets==10)offer=v;
             if(++octets>1032)return false;
             fcs^=v;
             for(int j=0;j<8;j++)fcs=(fcs&1)?(fcs>>1)^0x8408:fcs>>1;
         }
     }
     if(inside || frames!=id_frames(p->turn) || p->turn>=ID_TURNS)return false;
+    // The last frame of turn 2 is SNRM. After both device IDs the
+    // initiator chooses a connection address for this exchange only.
+    // UA must confirm it before either guest starts its local RR loop.
+    if(p->turn==2){
+        if(adr!=0xff || ctrl!=0x93 || octets<13 || (offer&1) || offer==0xfe)return false;
+        p->address=(uint8_t)offer;
+    }else if(p->turn==3){
+        if(adr!=p->address || ctrl!=0x73 || octets<12)return false;
+    }else if(p->turn>=4 && adr!=(p->address|!(p->turn&1)))return false;
     if(p->disc){
-        if(adr!=4 || ctrl!=0x73 || octets!=12)return false;
+        if(adr!=p->address || ctrl!=0x73 || octets!=12)return false;
         p->final=true;
-    }else if(adr==5 && ctrl==0x53){
-        if(p->turn<16 || octets!=4)return false;
+    }else if(ctrl==0x53){
+        if(p->turn<16 || (p->turn&1) || octets!=4)return false;
         p->disc=true;
     }
     return true;

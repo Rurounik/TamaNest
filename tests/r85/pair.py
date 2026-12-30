@@ -103,7 +103,7 @@ for index in [*range(9),5,6,9,10,11,12,13,14]:
                     assert any(x.startswith("TN LCD RESERVE ") for x in board.log)==(variant=="lcd")
                 begin=(h if index&1 else j).marks["TN START"]
                 elapsed=max(q.marks["TN CLOSED"] for q in (h,j))-begin
-                print('R89',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
+                print('R90',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
                 continue
             if index>=5:
                 first=0 if index%2 else 1

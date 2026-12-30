@@ -1,4 +1,4 @@
-name: Digimon-Color R89 iD and iD L
+name: Digimon-Color R90 iD and iD L
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R89
+            rev: R90
           - board: lcd
-            rev: R89
+            rev: R90
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -118,7 +118,7 @@ jobs:
                   assert '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' in config
                   assert 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' in config
                   assert b'WI-FI START %04X' in app
-              for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'/id', b'PACKETS %u', b'iD L PLAY ONLINE', b'iD L PHOTO ONLINE', b'iD ONLINE', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
+              for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'/id', b'PACKETS %u', b'SYNC %.6s %u/%u', b'iD L PLAY ONLINE', b'iD L PHOTO ONLINE', b'iD ONLINE', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
                              b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'ROOM CODE', b'B START'):
                   assert marker in app, marker
               for retired in (b'tn83-wire', b'tn84-room', b'VAULT   WSS'):

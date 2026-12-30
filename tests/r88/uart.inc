@@ -21,6 +21,12 @@ static const unsigned lengths[][4]={
     {2668,2668,320,320},{2668,8512,320,320},{8520,8520,7360,7360},
     {8528,8528,16616,7360},{8520,8520,34980,7360},{8520,8520,7360,7360}
 };
+// Different native links on successive attempts. 0xc0, 0xc1 and
+// 0x7d also exercise escaping on both the UART and discovery path.
+static uint8_t test_address(void){
+    static const uint8_t address[]={4,0x34,0x0e,0xc0,0x7c,0x9a};
+    return address[scenario-9];
+}
 static unsigned parts89(unsigned n){return (n+495)/496;}
 static unsigned turns88(void){
     unsigned n=22;
@@ -35,7 +41,7 @@ static void escaped(uint8_t b){
 }
 static unsigned object89(uint8_t *d,unsigned t){
     unsigned side=t&1;
-    d[0]=5-side;
+    d[0]=test_address()+1-side;
     d[1]=16|(((t-6)/2&7)<<1)|(((t-5)/2&7)<<5);
     d[2]=3-side;d[3]=2+side;d[4]=1;d[6]=0;d[7]=3;
     unsigned i=t-14;
@@ -74,7 +80,9 @@ static void prepare88(unsigned t){
         if(t<4){
             n=14;d[0]=t%2?4:5;d[1]=17;
             for(int k=2;k<12;k++)d[k]=t*43+k*11+f;
-        }else if(t<14)n=is_setup(t,d);
+            if(t==2 && f==1){d[0]=255;d[1]=0x93;d[10]=test_address();}
+            if(t==3){d[0]=test_address();d[1]=0x73;}
+        }else if(t<14)n=is_setup(t,test_address(),d);
         else n=object89(d,t);
         is_finish(d,n-2);
         sir[used++]=192;

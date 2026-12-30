@@ -155,11 +155,11 @@ test("iD and iD L route isolated from earlier devices",async()=>{
   for(const cmd of ["HC","HD","HP","JO000001","JL00000","JI123456","HI","9JL00000","9HD"])assert.equal((await ask("id",cmd)).status,400);
   for(const path of ["battle","plus-color"])assert.equal((await ask(path,"HI")).status,400);
 });
-function spec(code,len){
+function spec(code,len,address=4){
   const side=["ok","read","bye-ok","ua"].includes(code);
   const n=({put:36,write:13+len,ok:10,get:31,read:13+len,bye:10,"bye-ok":10,disc:4,ua:12})[code];
   const d=new Uint8Array(n);
-  d[0]=side?4:5;
+  d[0]=address+(side?0:1);
   d[1]=code==="disc"?83:code==="ua"?115:16;
   if(code!=="disc" && code!=="ua"){
     d[2]=side?2:3;d[3]=side?3:2;d[4]=1;
@@ -177,12 +177,17 @@ function spec(code,len){
   return [n>>8,n&255,...d];
 }
 const block=(i,...parts)=>new Uint8Array([137,i,...parts.flat()]).buffer;
-function discover(r,start){
+function discoveryBody(i,address){
+  if(i===2)return [255,0x93,1,2,3,4,5,6,7,8,address,192,193,125];
+  if(i===3)return [address,0x73,5,6,7,8,1,2,3,4,125,192,193];
+  return [5,17,192,193,125];
+}
+function discover(r,start,address=4){
   r.msg(start,"B");r.msg(1-start,"B");
   assert.equal(r.all[start].inbox.at(-1),"s");
   assert.equal(r.all[1-start].inbox.at(-1),"w");
   for(let i=0;i<4;i++){
-    const data=uart(50+i*75,i,[5,17,192,193,125]);
+    const data=uart(50+i*75,i,discoveryBody(i,address));
     r.msg(start^(i&1),data);
     assert.equal(r.all[1-(start^(i&1))].inbox.at(-1),data);
   }
@@ -241,5 +246,43 @@ test("iD rejects corruption, non-text, stale turns and invalid lengths",()=>{
   for(const who of [0,1]){
     const r=room(TamagotchiId);r.join("HI");r.join("JV");r.msg(0,"B");r.msg(0,valid);r.msg(who,uart(20,1));
     assert.equal(r.all[1].inbox.at(-1),"E");
+  }
+});
+
+test("iD negotiates each address, including escaped bytes, through DISC and UA",()=>{
+  for(let a=0;a<254;a+=2){
+    const r=room(TamagotchiId);
+    r.join("HL");r.join("JL");
+    const first=(a>>1)&1;
+    discover(r,first,a);
+    for(const w of r.all)assert.equal(w.saved.address,a);
+    const make=(code,len)=>spec(code,len,a);
+    const object=[[make("put",35),make("write",35)],[make("ok")],[make("get")],[make("read",496)]];
+    const all=[...object,...object,[make("bye")],[make("bye-ok")],[make("disc")],[make("ua")]];
+    for(const [i,parts] of all.entries()){
+      const from=first^(i&1),data=block(i,...parts);
+      r.msg(from,data);
+      assert.equal(r.all[1-from].inbox.at(-1),data);
+    }
+    r.msg(0,"A");r.msg(1,"A");
+    for(const w of r.all)assert.equal(w.inbox.at(-1),"K");
+  }
+});
+test("iD rejects a stale address even with a correct FCS",()=>{
+  for(const a of [3,125,254,255])
+    assert.equal(idRecord(uart(300,2,discoveryBody(2,a)),{turn:2}),null);
+  for(const body of [[255,0x93],[255,0x73,...new Array(9).fill(4)]])
+    assert.equal(idRecord(uart(300,2,body),{turn:2}),null);
+  assert.equal(idRecord(uart(400,3,discoveryBody(3,4)),{turn:3,address:14}),null);
+  for(const at of [0,1,2]){
+    const r=room(TamagotchiId);
+    r.join("HL");r.join("JL");discover(r,0,14);
+    if(at===0)r.msg(0,block(0,spec("put",35,4)));
+    if(at===1)r.msg(0,block(0,spec("put",35,14),spec("write",35,4)));
+    if(at===2){
+      r.msg(0,block(0,spec("put",35,14),spec("write",35,14)));
+      r.msg(1,block(1,spec("ok",0,4)));
+    }
+    for(const w of r.all)assert.equal(w.inbox.at(-1),"E");
   }
 });

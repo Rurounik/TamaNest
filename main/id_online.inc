@@ -14,6 +14,15 @@ static void id_run(void *arg)
         if(room->result!=ID_MORE)break;
     }
 }
+// Room storage is freed before plus_menu draws the error card. Keep the
+// short label in the UI task and expose only protocol progress, never data.
+static const char *id_problem(const IdRoom *room,const char *reason)
+{
+    static char msg[21];
+    snprintf(msg,sizeof msg,"SYNC %.6s %u/%u",reason,
+             (unsigned)room->link.turn%1000u,room->io.serial%1000u);
+    return msg;
+}
 static const char *id_exchange(esp_transport_handle_t ws,void *context,const char *pin)
 {
     IdRoom *room=context;
@@ -37,7 +46,7 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             plus_sync();
             int n=room->result;
             if(n==ID_MORE || n==ID_WAIT)continue;
-            if(n<1)return id_pages_ok(p->e)?"SYNC ERROR":"FLASH LOW RAM";
+            if(n<1)return id_pages_ok(p->e)?id_problem(room,p->turn<4?"IR":p->turn<14?"SETUP":"LOCAL"):"FLASH LOW RAM";
             if(io->binary){
                 if(esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_FIN|DC_BINARY,
                     (char *)io->buf,n,2000)!=n)return "LINK FAILED";
@@ -63,8 +72,8 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
         int n=dc_net_frame(ws,in,ID_BIN,&binary);
         if(n<0)return "DISCONNECTED";
         if(!n)continue;
-        if(binary!=(n>=8 && (uint8_t)in[0]==ID_MAGIC))return "SYNC ERROR";
-        if(binary && (!p->started || p->turn<4))return "SYNC ERROR";
+        if(binary!=(n>=8 && (uint8_t)in[0]==ID_MAGIC))return id_problem(room,"FRAME");
+        if(binary && (!p->started || p->turn<4))return id_problem(room,"EARLY");
         if(n==7 && *in=='C' && !pin[0] && !code && !paired){
             for(int i=1;i<=6;i++)if(in[i]<'0'||in[i]>'9')return "BAD CODE";
             code=true;dc_net_card("ROOM CODE",in+1,"WAITING   C BACK");
@@ -74,13 +83,13 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             dc_net_card("CONNECTED","B START","C  CANCEL");
             until=esp_timer_get_time()+34000000;
         }else{
-            if(n==1 && *in=='E')return "SYNC ERROR";
+            if(n==1 && *in=='E')return id_problem(room,"SERVER");
             if(n==1 && *in=='X')return "ROOM CLOSED";
             if(!paired)return "LINK FAILED";
             if(n==1 && *in=='K'){
-                if(!p->closed || io->stage!=IS_DONE || !id_pages_ok(p->e))return "SYNC ERROR";
+                if(!p->closed || io->stage!=IS_DONE || !id_pages_ok(p->e))return id_problem(room,"COMMIT");
 #ifdef ESP_PLATFORM
-                ESP_LOGI(TAG,"R89 link %u messages, %u ms",4+io->serial,
+                ESP_LOGI(TAG,"R90 link %u messages, %u ms",4+io->serial,
                     (unsigned)((esp_timer_get_time()-began)/1000));
 #endif
                 return NULL;
@@ -93,7 +102,7 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
                 until=esp_timer_get_time()+152000000;
             }
             room->result=is_begin(io,p,in,n);
-            if(room->result==-1)return "SYNC ERROR";
+            if(room->result==-1)return id_problem(room,"INPUT");
         }
     }
 }

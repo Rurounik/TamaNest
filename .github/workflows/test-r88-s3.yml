@@ -1,4 +1,4 @@
-name: R89 iD and iD L ESP32-S3 cartridge
+name: R90 iD and iD L ESP32-S3 cartridge
 on:
   push:
     branches: [Digimon-Color]
@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: tn-r89-offline-qemu
+          name: tn-r90-offline-qemu
           path: tests/r88/cartridge/empty.img
           if-no-files-found: error
           retention-days: 1
