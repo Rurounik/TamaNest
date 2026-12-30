@@ -2,6 +2,7 @@ name: R84 Digimon-Color for AMOLED and LCD
 on:
   push:
     branches: [Digimon-Color]
+    paths-ignore: ['tests/r85/**','.github/workflows/test-r85-s3.yml']
 permissions:
   contents: read
 concurrency:
@@ -9,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   boards:
-    if: github.repository == 'Rurounik/TamaNest'
+    if: github.repository == 'Rurounik/TamaNest' && !contains(github.event.head_commit.message, '[test-link]')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
