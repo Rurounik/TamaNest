@@ -1,3 +1,12 @@
+# Rurounik R86 · Plus Color and Hexagontchi online
+
+Choose the usual connection in each game. At STAND BY, touch the screen
+or hold A for 0.8 seconds, then choose HOST or JOIN. Both players need R86.
+Use TMGC+COLOR to pair a Hexagontchi with a Plus Color and HEXAGONTCHI
+to pair two Hexagontchis. Direct B still starts local ESP-NOW.
+
+[Pairing, supported modes and troubleshooting](docs/R86_ONLINE.md)
+
 # Rurounik R85 · Digimon Color and Pendulum Color online
 
 Both players need R85. At the native BATTLE waiting screen, touch the

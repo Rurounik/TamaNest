@@ -65,6 +65,14 @@
 #include <sys/stat.h>
 #include "esp_codec_dev.h"
 #include "tc.h"
+#include "plus_wire.h"
+#define TN_PLUS_TASK 1
+typedef struct { bool touch,down; int64_t a; } PlusInput;
+static bool plus_poll(PlusInput *input,int64_t now,bool allowed);
+static void plus_service(void);
+static void plus_dispatch(void (*fn)(void *),void *arg);
+static bool plus_reanchor,plus_offer;
+extern bool irl_plus_idle(bool armed);
 #include "ps_visit.h"
 #include "food_icons.h"
 #include "food_rom.h"                             /* the food icons read from the player's own ROM (2026-12-21) */                           /* original food icons (replaced the game-cut ones, 2026-11-23) */
@@ -6975,6 +6983,8 @@ static void emu_task(void *arg)
     int64_t  last = esp_timer_get_time();
     int64_t  owed = 0;                 /* real time (ns) the guest still has to catch up */
     int64_t  irl_defer = 0;            /* (infrared link) lag put aside during an exchange, skipped after it */
+    uint64_t plus_since=0;
+    __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     bool ps_visit_checked = false;      /* one verification per completed Designer exchange */
     uint64_t gns = 0;                  /* guest time (ns) */
     uint64_t next_ms = 1000000;        /* guest time of the next clock millisecond */
@@ -7213,6 +7223,15 @@ static void emu_task(void *arg)
                  * disconnect. Only their UART activity keeps Wi-Fi awake. */
                 irl_after_chunk(ns, s_emu->ioram[0xB15] != 0 || (!tc_ps_active(s_emu) && (s_emu->ioram[0x277] & 0x08)) ||
                                 (s_emu->dev.ir_gpio && (s_emu->ioram[0x274] & 0x80)));   /* (Plus Color: its IR tick timer on = STAND BY / CONNECT) */   /* receiver armed, or (STAND BY) the "another toy is beaming" interrupt on */   /* (infrared link: frames out/in; 0x300B15 = receiver armed) */
+                if(s_date_plus){
+                    bool armed=pc_armed(s_emu);
+                    if(!armed)plus_since=0;
+                    else if(!plus_since)plus_since=s_emu->cycles;
+                    uint64_t elapsed=s_emu->cycles-plus_since;
+                    bool offer=irl_plus_idle(armed) && s_time_warp==1 &&
+                        elapsed>=2000000 && elapsed<138000000 && !(s_btn_mask&2);
+                    __atomic_store_n(&plus_offer,offer,__ATOMIC_RELEASE);
+                }
                 if (ps_visit_checked) {
                     if (s_emu->ioram[0xb15]) ps_visit_checked=false; /* next UART session */
                 } else if (s_emu->pc==0x025166bcu && irl_peer_kind()==M_PS_DESIGNER) {
@@ -7307,7 +7326,16 @@ static void emu_task(void *arg)
             }   }
             /* pet picture (2026-12-14): a look every second until there is a good picture, then every 30 s (the newest one is
              * saved; growing up shows); none while the screen is off or the pet is out */
-        if (s_emu_job) { s_emu_job(s_emu_job_arg); s_emu_job = NULL; s_emu_job_done = true; }   /* DLC: flash work between chunks */
+        if (s_emu_job) {
+            s_emu_job(s_emu_job_arg);
+            if(plus_reanchor){
+                // pc_step already serviced guest RTC ticks during the link.
+                // Do not replay time spent waiting for Wi-Fi or the other user.
+                last=esp_timer_get_time();owed=0;irl_defer=0;plus_reanchor=false;
+                memset(&r02_gate,0,sizeof r02_gate);r02_colour_area=0;
+            }
+            s_emu_job=NULL;s_emu_job_done=true;
+        }
 
         if (s_emu->stopped) {                        /* the guest CPU hit something it cannot execute: report once */
             static uint64_t reported_at = UINT64_MAX;
@@ -9847,6 +9875,7 @@ static void game_loop_run(void)
     bool wake_check = s_game_restored;
     uint8_t wake_keys = 0;                          /* keys pressed while the game's screen was off: they only wake it */
     bool pm_from_edge = false;
+    PlusInput online_plus={0};
     uint8_t qm_hold = 0;                            /* keys held when the quick menu closed */
     int64_t wake_press_t = 0;
     while (1) {
@@ -9870,6 +9899,11 @@ static void game_loop_run(void)
             static uint8_t tn4u_last_keys;
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
+        }
+        if(s_emu && !s_t18 && !s_cls && s_date_plus &&
+           plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
+            qm_hold=s_keys;
+            continue;
         }
         uint8_t keys_game = mix_pet ? nest_input(now) : s_keys;
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
@@ -13672,7 +13706,7 @@ static bool emu_call(void (*fn)(void *), void *arg)     /* run fn in the emulato
  * for work that needs more stack than an emulator task has (reading skin pictures: the classic task has 4 KB and
  * overflowed when SKIN SHELL was switched off). */
 static volatile bool s_emu_parked, s_emu_unpark;
-static void emu_park_job(void *a) { (void)a; s_emu_parked = true; while (!s_emu_unpark) vTaskDelay(1); }
+static void emu_park_job(void *a) { (void)a; s_emu_parked = true; while (!s_emu_unpark) { plus_service(); vTaskDelay(1); } }
 static bool emu_call_here(void (*fn)(void *), void *arg)
 {
     if (!s_emu_task_alive) { fn(arg); return true; }
@@ -17192,7 +17226,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R85 / %.12s", now);
+        snprintf(vv, sizeof vv, "R86 / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -17203,7 +17237,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R85 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: R86 / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -17966,9 +18000,9 @@ static void about_screen(void)
     /* four pages (owner 2026-11-23, page 4 2026-12-06): 1 free + link, 2 QR code of the link, 3 credits, 4 thanks to
      * Rurounik (the owner's promise; main work only). A or C go to the next page; C on the last page leaves, so nothing
      * is skipped; B goes back a page. */
-    static const char title[] = IC_ABOUT " RUROUNIK R85";
+    static const char title[] = IC_ABOUT " RUROUNIK R86";
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.18.0",
-                                      "FREE SOFTWARE  -  GPL-3.0", "R85 SOURCE CODE",
+                                      "FREE SOFTWARE  -  GPL-3.0", "R86 SOURCE CODE",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/",
                                       "Digimon-Color", "NEVER PAY FOR TAMANEST" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
@@ -17999,7 +18033,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR ORIGINAL SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R85 LINK ON PAGE 1", 2);
+            vlcd_text_small_center(y0 + w + 18, "R86 LINK ON PAGE 1", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -18186,6 +18220,7 @@ static void settings_menu(void)
 
 #pragma GCC pop_options
 #include "dmc_session.inc"
+#include "plus_online.inc"
 #include "tamagezi_session.inc"
 #include "digivice_session.inc"
 #include "nano_session.inc"
@@ -18369,7 +18404,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R85", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK R86", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

@@ -1,8 +1,8 @@
-name: R85 Digimon-Color for AMOLED and LCD
+name: R86 Digimon-Color for AMOLED and LCD
 on:
   push:
     branches: [Digimon-Color]
-    paths-ignore: ['tests/r85/**','.github/workflows/test-r85-s3.yml','.github/workflows/test-r85-offline.yml']
+    paths-ignore: ['tests/r85/**','tests/r86/**','.github/workflows/test-r86-s3.yml','.github/workflows/test-r85-s3.yml','.github/workflows/test-r85-offline.yml']
 permissions:
   contents: read
 concurrency:
@@ -62,9 +62,9 @@ jobs:
               export TN_FRAMEWORK="$IDF_PATH"
               idf.py --version
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
-              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r85.first
+              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r86.first
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
-              sha256sum -c /tmp/r85.first
+              sha256sum -c /tmp/r86.first
             ' >>"$log" 2>&1
           else
             echo "Using the official v6.1 Git tag for ESP32-S3"
@@ -76,7 +76,7 @@ jobs:
             set -u
             export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
             idf.py --version
-            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r85.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r85.first") >>"$log" 2>&1
+            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r86.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r86.first") >>"$log" 2>&1
           fi
           grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
       - name: Check the ESPConnect files against the board builds
@@ -103,12 +103,12 @@ jobs:
               table = target.table.read_bytes()
               tn.check_table(table)
               version = check_image(app, project=target.project)
-              assert b'RUROUNIK R85' in app and b'Digimon-Color' in app
+              assert b'RUROUNIK R86' in app and b'Digimon-Color' in app
               assert b'R78 ESP-NOW service' in app
               config = target.config.read_text().splitlines()
               assert 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' in config
               assert 'CONFIG_WS_BUFFER_SIZE=4096' in config
-              for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'X-TamaNest: ',
+              for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
                              b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'ROOM CODE', b'B START'):
                   assert marker in app, marker
               for retired in (b'tn83-wire', b'tn84-room', b'VAULT   WSS'):
@@ -124,7 +124,7 @@ jobs:
               digest = hashlib.sha256(image).hexdigest()
               files.add(digest)
               print(target.label, version, len(app), 'bytes, full image', len(image), digest)
-              pathlib.Path('dist', 'R85_' + target.export.name).write_bytes(image)
+              pathlib.Path('dist', 'R86_' + target.export.name).write_bytes(image)
           assert len(files) == 1
           PY
           cd dist
@@ -133,7 +133,7 @@ jobs:
       - name: Store ESPConnect image
         uses: actions/upload-artifact@v4
         with:
-          name: Rurounik_R85_ESPConnect_${{ matrix.board }}
+          name: Rurounik_R86_ESPConnect_${{ matrix.board }}
           path: dist/
           if-no-files-found: error
           retention-days: 7

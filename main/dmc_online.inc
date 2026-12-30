@@ -41,7 +41,10 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
         if(redraw){
             vlcd_clear(0);
             if(!pad){
-                vlcd_text_center(9,mode==DMC_PORT_PEN?"PENDULUM ONLINE":"DIGIMON ONLINE",2);
+                const char *title=mode==DMC_PORT_PEN?"PENDULUM ONLINE":
+                    mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
+                    mode=='H'?"HEXAGONTCHI ONLINE":"PLUS COLOR ONLINE";
+                vlcd_text_center(9,title,2);
                 for(int k=0;k<2;k++){
                     vlcd_rect(4,29+k*54,152,49,1);
                     if(focus==k)vlcd_frame(4,29+k*54,152,49,2);
@@ -98,17 +101,17 @@ static bool dc_net_send(esp_transport_handle_t ws,char *p,int n)
     return esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_FIN|WS_TRANSPORT_OPCODES_TEXT,
                                      p,n,2000)==n;
 }
-static int dc_net_read(esp_transport_handle_t ws,char *p)
+static int dc_net_read(esp_transport_handle_t ws,char *p,int cap)
 {
     int m=esp_transport_poll_read(ws,18);
     if(m<=0)return m;
-    int n=esp_transport_read(ws,p,33,1500);
+    int n=esp_transport_read(ws,p,cap,1500);
     /* With control propagation off the IDF answers ping and consumes pong
      * internally. Both return zero with a cleared frame header. */
     if(n==0 && esp_transport_ws_get_read_opcode(ws)==WS_TRANSPORT_OPCODES_NONE)return 0;
     if(n<1)return -1;
     int size=esp_transport_ws_get_read_payload_len(ws);
-    if(size<n || size>33 || !esp_transport_ws_get_fin_flag(ws) ||
+    if(size<n || size>cap || !esp_transport_ws_get_fin_flag(ws) ||
        esp_transport_ws_get_read_opcode(ws)!=WS_TRANSPORT_OPCODES_TEXT)return -1;
     while(n<size){
         m=esp_transport_read(ws,p+n,size-n,1500);
@@ -118,8 +121,9 @@ static int dc_net_read(esp_transport_handle_t ws,char *p)
     p[n]=0;
     return n;
 }
-static const char *dc_net_exchange(esp_transport_handle_t ws,DcBattle *b,const char *pin)
+static const char *dc_net_exchange(esp_transport_handle_t ws,void *context,const char *pin)
 {
+    DcBattle *b=context;
     char in[34],out[34];
     bool paired=false,asked=false,code=false;
     int64_t until=esp_timer_get_time()+12000000;
@@ -133,7 +137,7 @@ static const char *dc_net_exchange(esp_transport_handle_t ws,DcBattle *b,const c
             if(!dc_net_send(ws,out,1))return "LINK FAILED";
             asked=true;
         }
-        int n=dc_net_read(ws,in);
+        int n=dc_net_read(ws,in,33);
         if(n<0)return "DISCONNECTED";
         if(!n)continue;
         if(n==7 && *in=='C' && !pin[0] && !code && !paired){
@@ -225,16 +229,19 @@ typedef struct {
     esp_transport_handle_t ws;
     int result;
     uint32_t finished;
+    bool parked;
 } DcDial;
 static void dc_net_dial_task(void *arg)
 {
     DcDial *job=(DcDial *)arg;
     job->result=esp_transport_connect(job->ws,DC_ROOM_HOST,443,15000);
+    bool parked=job->parked;
     __atomic_store_n(&job->finished,1,__ATOMIC_RELEASE);
-    vTaskDelete(NULL);
+    if(!parked)vTaskDelete(NULL);
 }
 #endif
-static const char *dc_net_wss(DcBattle *b,const char *pin)
+typedef const char *(*RoomExchange)(esp_transport_handle_t,void *,const char *);
+static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomExchange exchange)
 {
     dc_net_card("ONLINE",pin[0]?"JOIN":"HOST","CONNECTING   C BACK");
     esp_transport_handle_t ssl=esp_transport_ssl_init();
@@ -246,12 +253,20 @@ static const char *dc_net_wss(DcBattle *b,const char *pin)
     if(ws){
         /* Register in the upgrade. Never log the PIN or put it in the URL. */
         char header[32];
-        snprintf(header,sizeof header,"X-TamaNest: %c%c%.6s\r\n",pin[0]?'J':'H',b->mode,pin);
-        esp_transport_ws_set_path(ws,"/battle");
+        snprintf(header,sizeof header,"X-TamaNest: %c%c%.6s\r\n",pin[0]?'J':'H',mode,pin);
+        bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
+        esp_transport_ws_set_path(ws,battle?"/battle":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
         int rc;
 #ifdef ESP_PLATFORM
         DcDial job={.ws=ws};
+#ifdef TN_PLUS_TASK
+        // The Plus guest is between frames. Reuse its 16 KiB stack for TLS.
+        if(!battle){
+            job.parked=true;
+            plus_dispatch(dc_net_dial_task,&job);
+        }else
+#endif
         if(xTaskCreate(dc_net_dial_task,"dc_tls",12288,&job,5,NULL)!=pdPASS)goto cleanup;
         bool cancel=false;
         while(!__atomic_load_n(&job.finished,__ATOMIC_ACQUIRE)){
@@ -267,7 +282,7 @@ static const char *dc_net_wss(DcBattle *b,const char *pin)
         rc=esp_transport_connect(ws,DC_ROOM_HOST,443,15000);
 #endif
         if(rc==0){
-            error=dc_net_exchange(ws,b,pin);
+            error=exchange(ws,context,pin);
         }else{
             int code=0,flags=0;
             esp_err_t e=esp_tls_get_and_clear_last_error(esp_transport_get_error_handle(ssl),&code,&flags);
@@ -298,7 +313,7 @@ static const char *dc_net_connect(Dmc *d,uint8_t mode,const char *pin)
     g_wifi_lean=true;
     esp_err_t e=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,&error);
     g_wifi_lean=false;
-    if(e==ESP_OK)error=dc_net_wss(&b,pin);
+    if(e==ESP_OK)error=dc_net_room(mode,pin,&b,dc_net_exchange);
     wifi_off();
 #ifdef ESP_PLATFORM
     dc_net_return();
