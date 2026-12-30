@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
-from tamanest import migrate_log_default
-assert 'Rurounik R82' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
+from tamanest import migrate_log_default, migrate_r83
+assert 'Rurounik R83' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
 with TemporaryDirectory() as temp:
     for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
         p=Path(temp)/'sdkconfig'
@@ -28,4 +28,15 @@ with TemporaryDirectory() as temp:
         p.write_bytes(other)
         migrate_log_default(p)
         assert p.read_bytes()==other
+
+        p.write_bytes(x + nl.join(['CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y',
+                                   'CONFIG_COMPILER_OPTIMIZATION_ASSERTION_LEVEL=2',
+                                   'CONFIG_WS_BUFFER_SIZE=1024','']).encode())
+        migrate_r83(p)
+        after = p.read_bytes()
+        assert b'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y' in after
+        assert b'ASSERTIONS_ENABLE=' not in after and b'CONFIG_WS_BUFFER_SIZE=4096' in after
+        assert after.startswith(x)
+        migrate_r83(p)
+        assert p.read_bytes()==after
 print('AMOLED/LCD sdkconfig upgrade and repeat builds OK')

@@ -179,6 +179,24 @@ def migrate_log_default(config):
     temp.replace(config)
 
 
+def migrate_r83(config):
+    """Apply the R83 size defaults once in existing build directories."""
+    if not config.is_file():
+        return
+    original = config.read_bytes()
+    lines = original.splitlines()
+    required = (b'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y',
+                b'CONFIG_WS_TRANSPORT=y', b'CONFIG_WS_BUFFER_SIZE=4096')
+    if all(x in lines for x in required):
+        return
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    keep = [x for x in lines if not x.removeprefix(b'# ').startswith(
+        (b'CONFIG_COMPILER_OPTIMIZATION_ASSERTION', b'CONFIG_WS_TRANSPORT', b'CONFIG_WS_BUFFER_SIZE'))]
+    temp = config.with_suffix('.r83.tmp')
+    temp.write_bytes(nl.join([*keep, *required]) + nl)
+    temp.replace(config)
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
@@ -186,6 +204,7 @@ def build(sdk, fast=False, *, full=False, target=AMOLED):
     if target is LCD:
         sync_lcd_sources()
     migrate_log_default(target.config)
+    migrate_r83(target.config)
     args = [sys.executable, str(sdk / 'tools/idf.py'), '-B', str(target.build), '-G', 'Ninja',
             '-DIDF_TARGET=esp32s3', '-DTAMANEST_BOARD=' + target.board,
             '-DSDKCONFIG=' + target.config.as_posix()]
