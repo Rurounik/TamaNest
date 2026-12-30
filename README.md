@@ -1,3 +1,16 @@
+# Rurounik R85 · Digimon Color and Pendulum Color online
+
+Both players need R85. At the native BATTLE waiting screen, touch the
+screen or hold A for 0.8 seconds, choose HOST or JOIN and share the
+six digits. Either player can press B once both are connected.
+Pressing B directly in the original game still selects local ESP-NOW.
+
+[Pairing, troubleshooting and test coverage](docs/R85_ONLINE.md)
+for AMOLED 2.16 and LCD 1.54. The new relay uses one secure WebSocket
+per device and a Cloudflare Durable Object per active room.
+
+## Previous builds
+
 # Rurounik R84 · Online rooms over HTTPS
 
 [Room setup and troubleshooting](docs/R84_ONLINE.md) for Digimon Color and

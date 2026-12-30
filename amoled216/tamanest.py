@@ -197,6 +197,25 @@ def migrate_r83(config):
     temp.replace(config)
 
 
+def migrate_r85(config):
+    """Align cached configs with the certificate bundle used in a clean build."""
+    if not config.is_file():
+        return False
+    original = config.read_bytes()
+    lines = original.splitlines()
+    name = b'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY'
+    required = name + b'=y'
+    keep = [line for line in lines if line != b'# ' + name + b' is not set'
+            and not line.startswith(name + b'=')]
+    if len(keep) == len(lines)-1 and required in lines:
+        return False
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    temp = config.with_suffix('.r85.tmp')
+    temp.write_bytes(nl.join([*keep, required]) + nl)
+    temp.replace(config)
+    return True
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
@@ -205,6 +224,8 @@ def build(sdk, fast=False, *, full=False, target=AMOLED):
         sync_lcd_sources()
     migrate_log_default(target.config)
     migrate_r83(target.config)
+    if migrate_r85(target.config):
+        fast = False  # regenerate the IDF configuration after a one-time migration
     args = [sys.executable, str(sdk / 'tools/idf.py'), '-B', str(target.build), '-G', 'Ninja',
             '-DIDF_TARGET=esp32s3', '-DTAMANEST_BOARD=' + target.board,
             '-DSDKCONFIG=' + target.config.as_posix()]

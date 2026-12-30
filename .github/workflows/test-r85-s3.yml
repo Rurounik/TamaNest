@@ -37,3 +37,8 @@ jobs:
       - name: Run two ESP32-S3 guests against the real relay
         working-directory: tests/r85
         run: python3 -u pair.py
+      - name: Check delayed join, rejection, cancellation and disconnect
+        run: |
+          python3 -m venv "$RUNNER_TEMP/negative"
+          "$RUNNER_TEMP/negative/bin/python" -m pip install -q websockets==15.0.1
+          "$RUNNER_TEMP/negative/bin/python" tests/r85/rooms.py

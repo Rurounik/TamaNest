@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
-from tamanest import migrate_log_default, migrate_r83
-assert 'Rurounik R84' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
+from tamanest import migrate_log_default, migrate_r83, migrate_r85
+assert 'Rurounik R85' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
 with TemporaryDirectory() as temp:
     for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
         p=Path(temp)/'sdkconfig'
@@ -39,4 +39,16 @@ with TemporaryDirectory() as temp:
         assert after.startswith(x)
         migrate_r83(p)
         assert p.read_bytes()==after
+
+        key = b'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY'
+        end = nl.encode()
+        for stale in (b'', b'# ' + key + b' is not set' + end, key + b'=n' + end,
+                      key + b'=y' + end + b'# ' + key + b' is not set' + end):
+            p.write_bytes(after + stale)
+            assert migrate_r85(p)
+            assert p.read_bytes() == after + key + b'=y' + end
+            assert not migrate_r85(p)
+            assert p.read_bytes() == after + key + b'=y' + end
+        p.unlink()
+        assert not migrate_r85(p) and not p.exists()
 print('AMOLED/LCD sdkconfig upgrade and repeat builds OK')
