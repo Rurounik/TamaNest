@@ -189,7 +189,7 @@ static void test_room_ui(void){
 
 static void test_plus(void){test_room_ui();}
 static void test_id(void){
-    const char *pairs[]={"II","VI","LL","FF"};
+    const char *pairs[]={"II","VI","LL","FF","GR","MM"};
     s_date_plus=false;id_kind=3;
     id_offer=mode=pairs[scenario-9][role!='H'];
     test_room_ui();

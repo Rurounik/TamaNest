@@ -67,7 +67,7 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
-#define TN_REVISION "R88"
+#define TN_REVISION "R89"
 #include "id_wire.h"
 #define TN_ID_TASK 1
 static uint32_t id_rv,id_ctx;
@@ -16733,14 +16733,16 @@ static void net_ui_end(void)
     esp_lv_adapter_set_dummy_draw(s_disp, false);
 }
 
-/* Touch (only on the keyboard screen; the touch chip is otherwise held in reset to save power). Panel
- * coordinates; BUTTONS BOTTOM turns the picture 180 degrees in the panel itself, so the touch point is turned too. */
+/* LCD touch is shared by supported games and the two Wi-Fi entry screens.
+ * The BSP maps the 240-pixel panel into the same coordinate space as AMOLED. */
 static lv_indev_t *s_touch;
+#if CONFIG_TAMANEST_BOARD_LCD154
+static bool s_touch_keyboard;
+#endif
 static void touch_enable(bool on)
 {
 #if CONFIG_TAMANEST_BOARD_LCD154
-    if (!s_touch_game) { (void)on; return; }        /* (1.54: touch chip stays in reset, keys only - except for a game
-                                                    * with on-screen buttons, Yasashii, owner 2026-12-07) */
+    if (!s_touch_game && !s_touch_keyboard) return;
 #endif
     if (on) { gpio_set_level(BSP_LCD_TOUCH_RST, 1); vTaskDelay(pdMS_TO_TICKS(120)); }   /* chip starts up */
     bsp_display_lock(-1);
@@ -16753,9 +16755,7 @@ static void touch_enable(bool on)
 static bool touch_panel(int *px, int *py)          /* pressed? and where, in panel pixels (as the picture is turned) */
 {
 #if CONFIG_TAMANEST_BOARD_LCD154
-    if (!s_touch_game) { (void)px; (void)py; return false; }   /* 1.54-inch board: keys only (the keyboard's keys are
-                                                    * smaller than a fingertip there; phone setup is the easy way) - owner
-                                                    * 2026-12-04; Yasashii's big buttons can be tapped */
+    if (!s_touch_game && !s_touch_keyboard) return false;
 #endif
     if (!s_touch) return false;
     lv_point_t p;
@@ -16855,13 +16855,24 @@ static void kb_draw(const char *title, const char *prompt, const char *text, int
     vlcd_battery();
     vlcd_present();
 }
+static void keyboard_touch(bool on)
+{
+#if CONFIG_TAMANEST_BOARD_LCD154
+    // Keep the keyboard gate open until LVGL has stopped polling the chip.
+    if (on) s_touch_keyboard = true;
+    if (!s_touch_game) touch_enable(on);
+    if (!on) s_touch_keyboard = false;
+#else
+    touch_enable(on);
+#endif
+}
 static bool text_entry(const char *title, const char *prompt, char *buf, size_t max)
 {
     int mode = 0, cur = 0, pressed = -1;           /* mode 0 letters, 2 numbers, 3 symbols */
     bool shift = false, redraw = true;
     int64_t a_down = 0, a_rep = 0;
     s_kb_show = false;
-    touch_enable(true);
+    keyboard_touch(true);
     while (1) {
         if (redraw) { kb_draw(title, prompt, buf, mode, shift, cur, pressed); redraw = false; }
         int k = -1;                                  /* key to type this pass */
@@ -16885,7 +16896,7 @@ static bool text_entry(const char *title, const char *prompt, char *buf, size_t 
         if (down & 2) k = cur;
         if (down & 4) {
             size_t l = strlen(buf);
-            if (!l) { touch_enable(false); return false; }
+            if (!l) { keyboard_touch(false); return false; }
             buf[l - 1] = 0; redraw = true;
         }
         if (k >= 0) {
@@ -16898,7 +16909,7 @@ static bool text_entry(const char *title, const char *prompt, char *buf, size_t 
             else if (k == KB_SPACE) { if (l + 1 < max) { buf[l] = ' '; buf[l + 1] = 0; } }
             else if (k == KB_DEL) { if (l) buf[l - 1] = 0; }
             else if (k == KB_EYE) s_kb_show = !s_kb_show;
-            else { touch_enable(false); return true; }
+            else { keyboard_touch(false); return true; }
             redraw = true;
         }
         vTaskDelay(pdMS_TO_TICKS(t ? 15 : 20));

@@ -1,8 +1,8 @@
-name: R88 iD and iD L live ESP32-S3 room pair
+name: R89 iD and iD L live ESP32-S3 room pair
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r88/uart.inc','main/id_online.inc','tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
+    paths: ['main/id_stream.h','tests/r88/uart.inc','main/id_online.inc','tests/r86/replay.inc','main/plus_*','tests/r85/pair.py','tests/r85/build.sh','tests/r85/qemu/**','tests/r85/rooms.py','main/dmc_online*','main/main.c','.github/workflows/test-r70.yml','sdkconfig.defaults','online/cloudflare/worker.mjs','.github/workflows/test-r85-s3.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,11 @@ jobs:
           set -euo pipefail
           domain=tamanest-link.tamanest.workers.dev
           curl -4fsS --retry 4 --retry-all-errors --max-time 12 "https://$domain/health" | grep -Fx 'TamaNest R85 D/P v1'
-          curl -4fsS --retry 4 --retry-all-errors --max-time 12 "https://$domain/id/health" | grep -Fx 'TamaNest R88 iD and iD L v1'
+          for try in {1..30}; do
+            if curl -4fsS --max-time 10 "https://$domain/id/health" | grep -Fx 'TamaNest R89 iD and iD L v2'; then break; fi
+            if [ "$try" = 30 ]; then exit 1; fi
+            sleep 4
+          done
           openssl s_client -tls1_2 -verify_hostname "$domain" -verify_return_error -connect "$domain:443" -servername "$domain" -showcerts </dev/null | grep -E '^ +[0-9]+ s:|^ +i:|Verify return'
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 2 'https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20260417/qemu-xtensa-softmmu-esp_develop_9.2.2_20260417-x86_64-linux-gnu.tar.xz' -o qemu.tar.xz

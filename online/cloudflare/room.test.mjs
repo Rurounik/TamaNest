@@ -150,33 +150,90 @@ test("iD and iD L route isolated from earlier devices",async()=>{
   const env={ID_ATTEMPTS:{limit:async()=>({success:true})},ID_ROOMS:{
     idFromName:k=>k,get:k=>({fetch:()=>{name=k;return new Response(null,{status:101});}})}};
   const ask=(path,cmd)=>worker.fetch(new Request("https://server/"+path,{headers:{Upgrade:"websocket","X-TamaNest":cmd}}),env);
-  assert.equal((await ask("id","JI123456")).status,101);
-  assert.equal(name,"id1-123456");
-  for(const cmd of ["HC","HD","HP","JO000001","JL00000"])assert.equal((await ask("id",cmd)).status,400);
+  assert.equal((await ask("id","9JI123456")).status,101);
+  assert.equal(name,"id2-123456");
+  for(const cmd of ["HC","HD","HP","JO000001","JL00000","JI123456","HI","9JL00000","9HD"])assert.equal((await ask("id",cmd)).status,400);
   for(const path of ["battle","plus-color"])assert.equal((await ask(path,"HI")).status,400);
 });
-test("iD activities, both initiators, escaped bytes, address, final acknowledgements",()=>{
+function spec(code,len){
+  const side=["ok","read","bye-ok","ua"].includes(code);
+  const n=({put:36,write:13+len,ok:10,get:31,read:13+len,bye:10,"bye-ok":10,disc:4,ua:12})[code];
+  const d=new Uint8Array(n);
+  d[0]=side?4:5;
+  d[1]=code==="disc"?83:code==="ua"?115:16;
+  if(code!=="disc" && code!=="ua"){
+    d[2]=side?2:3;d[3]=side?3:2;d[4]=1;
+    d[5]=({put:2,write:130,ok:160,get:131,read:160,bye:129,"bye-ok":160})[code];
+    d[6]=(n-7)>>8;d[7]=n-7;
+    if(code==="put"){d[29]=195;d[32]=len>>8;d[33]=len;}
+    if(code==="write" || code==="read"){d[8]=73;d[9]=(n-10)>>8;d[10]=n-10;}
+  }
+  let fcs=65535;
+  for(const x of d.slice(0,-2)){
+    fcs^=x;
+    for(let i=0;i<8;i++)fcs=fcs&1?(fcs>>>1)^0x8408:fcs>>>1;
+  }
+  d[n-2]=~fcs;d[n-1]=~(fcs>>8);
+  return [n>>8,n&255,...d];
+}
+const block=(i,...parts)=>new Uint8Array([137,i,...parts.flat()]).buffer;
+function discover(r,start){
+  r.msg(start,"B");r.msg(1-start,"B");
+  assert.equal(r.all[start].inbox.at(-1),"s");
+  assert.equal(r.all[1-start].inbox.at(-1),"w");
+  for(let i=0;i<4;i++){
+    const data=uart(50+i*75,i,[5,17,192,193,125]);
+    r.msg(start^(i&1),data);
+    assert.equal(r.all[1-(start^(i&1))].inbox.at(-1),data);
+  }
+}
+test("iD compatibility, both B starters, two complete objects and mutual commit",()=>{
   for(const a of "IVLFGRM")for(const b of "IVLFGRM"){
-    const good=["II","IV","VI","VV","LL","FF","GR","RG","MM"].includes(a+b);
+    const good=["II","IV","VI","LL","FF","GR","RG","MM"].includes(a+b);
     for(const start of [0,1]){
-      const {all,join,msg}=room(TamagotchiId);
-      assert.equal(join("H"+a),101);
-      assert.equal(join("J"+b),good?101:404);
+      const r=room(TamagotchiId);
+      assert.equal(r.join("H"+a),101);
+      assert.equal(r.join("J"+b),good?101:404);
       if(!good)continue;
-      assert.equal(join("J"+b),404);
-      msg(start,"B");msg(1-start,"B");
-      for(let i=0;i<18;i++){
-        const frame=uart(50+i*75,i,i===17?[4,115,1,2,3,4,5,6,7,8]:i===16?[5,83]:[5,17,192,193,125]);
-        const who=start^(i&1);
-        msg(who,frame);
-        assert.equal(all[1-who].inbox.at(-1),frame);
-        assert(!JSON.stringify(all[who].saved).includes(frame));
+      assert.equal(r.join("J"+b),404);
+      discover(r,start);
+      const round=[[spec("put",35),spec("write",35)],[spec("ok")],[spec("get")],[spec("read",496)]];
+      const all=[...round,...round,[spec("bye")],[spec("bye-ok")],[spec("disc")],[spec("ua")]];
+      for(const [i,parts] of all.entries()){
+        const who=start^(i&1),record=block(i,...parts);
+        r.msg(who,record);
+        assert.equal(r.all[1-who].inbox.at(-1),record);
+        assert.equal(r.all[who].saved.block,i+1);
       }
-      msg(1,"A");msg(0,"A");
-      for(const w of all)assert.equal(w.inbox.at(-1),"K");
+      r.msg(1,"A");
+      assert.equal(r.all[0].readyState,1);
+      r.msg(0,"A");
+      for(const w of r.all)assert.equal(w.inbox.at(-1),"K");
     }
   }
 });
+test("binary mode rejects wrong seat, size, order, corrupt bytes and early commit",()=>{
+  const valid=block(0,spec("put",35)),corrupt=valid.slice(0);
+  new Uint8Array(corrupt)[21]^=1;
+  for(const [who,bad] of [[1,valid],[0,corrupt],[0,"A"],[0,uart(350,4)],
+    [0,new ArrayBuffer(3585)],[0,block(1,spec("put",35))],[0,valid.slice(0,-1)],
+    [0,block(0,spec("put",35),spec("write",34))],[0,block(0,spec("disc"))],
+    [0,block(0,spec("put",35),spec("write",35),spec("ok"))]]){
+    const r=room(TamagotchiId);r.join("HI");r.join("JI");discover(r,0);
+    r.msg(who,bad);
+    for(const w of r.all)assert.equal(w.inbox.at(-1),"E");
+  }
+});
+test("iD cancellation, silence and repeated block restore both clients",()=>{
+  for(const end of ["cancel","repeat","timeout"]){
+    const r=room(TamagotchiId);r.join("HG");r.join("JR");discover(r,1);
+    const b=block(0,spec("put",35));r.msg(1,b);
+    if(end==="timeout")r.all[1].saved.until=Date.now()-5;
+    r.msg(1,end==="cancel"?"X":b);
+    for(const w of r.all)assert.equal(w.inbox.at(-1),end==="repeat"?"E":"X");
+  }
+});
+
 test("iD rejects corruption, non-text, stale turns and invalid lengths",()=>{
   const valid=uart(20,0);
   for(const bad of [null,{},new Uint8Array(20),"","A",valid.slice(0,-2),valid+"0",valid.replace("04","05"),

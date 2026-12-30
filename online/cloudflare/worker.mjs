@@ -20,13 +20,15 @@ export default {
       return new Response("TamaNest R86 Plus Color v1\n", {headers:{"Cache-Control":"no-store"}});
     }
     if (url.pathname === "/id/health") {
-      return new Response("TamaNest R88 iD and iD L v1\n", {headers:{"Cache-Control":"no-store"}});
+      return new Response("TamaNest R89 iD and iD L v2\n", {headers:{"Cache-Control":"no-store"}});
     }
     const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
     if (!plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
-    const cmd = req.headers.get("X-TamaNest") || "";
+    const raw = req.headers.get("X-TamaNest") || "";
+    if(id && !raw.startsWith("9"))return reject(400);
+    const cmd=id?raw.slice(1):raw;
     if (!(id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
     const limiter = id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
@@ -35,7 +37,7 @@ export default {
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
       const code = host ? pin() : cmd.slice(2);
-      const stub = rooms.get(rooms.idFromName((id?"id1-":plus?"pc1-":"dp1-")+code));
+      const stub = rooms.get(rooms.idFromName((id?"id2-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
         headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code}
       });
@@ -181,7 +183,7 @@ export class TamagotchiPlusColor extends BattleRoom {
 // Inspect only frame headers and the IrLAP frame check. Never store payloads.
 export function idRecord(msg, state) {
   if(typeof msg!=="string" || msg.length<6 || msg.length>2432 ||
-     !/^U[0-9a-f]+$/.test(msg) || state.turn>=768)return null;
+     !/^U[0-9a-f]+$/.test(msg) || state.turn>=4)return null;
   const start=parseInt(msg.slice(1,5),16);
   if(start>=30000 || (state.next!==undefined && start<state.next))return null;
   const expected=state.turn===0?3:state.turn===2?2:1;
@@ -212,16 +214,77 @@ export function idRecord(msg, state) {
     }
   }
   if(inside || frames!==expected || start+ticks>30000)return null;
-  const disc=addr===5 && ctrl===0x53;
-  if(disc && (state.turn<16 || bytes!==4))return null;
-  if(state.disc && (addr!==4 || ctrl!==0x73 || bytes!==12))return null;
-  return {next:start+ticks+5,disc,complete:!!state.disc};
+  if(addr===5 && ctrl===0x53)return null;
+  return {next:start+ticks+5};
 }
 
-// I = iD, V = iD L set to iD. The other codes are native iD L activities.
+// One binary message carries consecutive native frames from one sender.
+// Only lengths, phase and block number survive hibernation. Flow-control
+// replies belong to the two local IrLAP links and never cross the network.
+function idBlock(msg,cur,seat){
+  if(!(msg instanceof ArrayBuffer) || msg.byteLength<8 || msg.byteLength>3584 || cur.block>=255)return false;
+  const b=new Uint8Array(msg);
+  if(b[0]!==0x89 || b[1]!==cur.block)return false;
+  let at=2;
+  const side=["ok","read","bye-ok","ua"].includes(cur.stage)?1:0;
+  if(seat!==(cur.first^side))return false;
+  while(at<b.length){
+    if(at+2>b.length)return false;
+    const n=b[at]*256+b[at+1];at+=2;
+    if(n<4 || n>509 || at+n>b.length)return false;
+    const d=b.subarray(at,at+n);at+=n;
+    if(d[0]!==5-side)return false;
+    let fcs=65535;
+    for(const byte of d){
+      fcs^=byte;
+      for(let i=0;i<8;i++)fcs=fcs&1?(fcs>>>1)^0x8408:fcs>>>1;
+    }
+    if(fcs!==0xf0b8)return false;
+    if(cur.stage==="disc" || cur.stage==="ua"){
+      if(side ? n!==12 || d[1]!==0x73 : n!==4 || d[1]!==0x53)return false;
+      cur.stage=side?"done":"ua";cur.complete=!!side;
+    }else{
+      if(n<10 || (d[1]&17)!==16 || d[2]!==3-side || d[3]!==2+side || d[4]!==1 ||
+         d[6]*256+d[7]!==n-7)return false;
+      const op=d[5];
+      switch(cur.stage){
+        case "put":
+          if(n!==36 || op!==2 || d[29]!==195 || d[30] || d[31])return false;
+          cur.length=d[32]*256+d[33];
+          if(!cur.length)return false;
+          cur.total=0;cur.stage="write";break;
+        case "write":case "read":{
+          const last=op===(side?160:130);
+          if(n<13 || (!last && (n!==509 || op!==(side?144:2))) ||
+             d[8]!== (last?73:72) || d[9]*256+d[10]!==n-10)return false;
+          cur.total+=n-13;
+          if(cur.total>65535 || (!side && cur.total>cur.length))return false;
+          if(!last)break;
+          if(!side && cur.total!==cur.length)return false;
+          cur.stage=side?(++cur.objects===2?"bye":"put"):"ok";
+          break;
+        }
+        case "ok":case "bye-ok":
+          if(n!==10 || op!==160)return false;
+          cur.stage=cur.stage==="ok"?"get":"disc";break;
+        case "get":
+          if(n!==31 || op!==131)return false;
+          cur.total=0;cur.stage="read";break;
+        case "bye":
+          if(n!==10 || op!==129)return false;
+          cur.stage="bye-ok";break;
+        default:return false;
+      }
+    }
+    if(at<b.length && cur.stage!=="write" && cur.stage!=="read")return false;
+  }
+  cur.block++;return true;
+}
+
+// I = iD, V = iD L set to iD. Two iD L games need the native iD L menu.
 export class TamagotchiId extends BattleRoom {
   validSeat(arg){return /^[HJ][IVLGRFM][0-9]{6}$/.test(arg);}
-  matches(a,b){return ["II","IV","VI","VV","LL","GR","RG","FF","MM"].includes(a+b);}
+  matches(a,b){return ["II","IV","VI","LL","GR","RG","FF","MM"].includes(a+b);}
   webSocketMessage(ws,msg){
     const cur=this.state(ws);
     const list=this.seats().filter(w=>this.state(w).id===cur.id);
@@ -231,11 +294,12 @@ export class TamagotchiId extends BattleRoom {
     const fail=()=>this.finish(list,"E");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if(cur.phase==="paired" && msg==="B"){
-      Object.assign(cur,{phase:"uart",first:cur.seat,until:Date.now()+150000,ack:0});
+      Object.assign(cur,{phase:"stream",first:cur.seat,until:Date.now()+150000,ack:0,
+                         stage:"put",block:0,objects:0});
       save();this.schedule(cur);
-      other.send("W");ws.send("S");return;
+      other.send("w");ws.send("s");return;
     }
-    if(cur.phase!=="uart")return fail();
+    if(cur.phase!=="stream")return fail();
     if(msg==="B" && !cur.turn)return;
     if(cur.complete){
       const flag=1<<cur.seat;
@@ -244,10 +308,12 @@ export class TamagotchiId extends BattleRoom {
       if(cur.ack===3)return this.finish(list,"K");
       save();return;
     }
-    if(cur.seat!==(cur.first^(cur.turn&1)))return fail();
-    const rec=idRecord(msg,cur);
-    if(!rec)return fail();
-    Object.assign(cur,rec);cur.turn++;
+    if(cur.turn<4){
+      if(cur.seat!==(cur.first^(cur.turn&1)))return fail();
+      const rec=idRecord(msg,cur);
+      if(!rec)return fail();
+      cur.next=rec.next;cur.turn++;
+    }else if(!idBlock(msg,cur,cur.seat))return fail();
     save();other.send(msg);
   }
 }

@@ -146,7 +146,7 @@ static void vlcd_text_center(int y,const char *s,int c){vlcd_text((VL-8*strlen(s
 static void vlcd_present(void){}
 static uint8_t keys_poll(void){
     step++;
-    if(connected && ((role=='H')==(scenario>=5?(scenario&1)!=0:mode=='D'))){connected=0;return s_keys=2;}
+    if(connected && ((role=='H')==(scenario>=5?(scenario&1)!=0:mode=='D'))){connected=0;if(scenario>=9)puts("TN START");return s_keys=2;}
     return s_keys=0;
 }
 static bool touch_panel(int *x,int *y){
@@ -175,7 +175,7 @@ static int wifi_on(void){
 static int wifi_connect(const char *s,const char *p,int ms,const char **why){
     return xSemaphoreTake(ip,pdMS_TO_TICKS(ms))==pdTRUE?ESP_OK:ESP_FAIL;
 }
-static void wifi_off(void){}
+static void wifi_off(void){if(scenario>=9)puts("TN CLOSED");}
 #include "dmc_online.inc"
 #include "../../../r86/replay.inc"
 
@@ -192,7 +192,7 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=12);
+    assert(scenario<=14);
     if(scenario>=5){
         memcpy(pin,line+2,6);
         if(scenario>=9)test_id();else test_plus();

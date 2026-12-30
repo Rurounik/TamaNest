@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Included by plus_online.inc. Keep socket buffers off the UI stack.
 #include "id_pages.h"
+#include "id_stream.h"
 extern IdLink *irl_id;
-typedef struct { IdLink link; IdPages pages; int result; } IdRoom;
+typedef struct { IdLink link; IdPages pages; IdStream io; int result; } IdRoom;
 
 static void id_run(void *arg)
 {
     IdRoom *room=arg;
-    for(int i=0;i<24;i++){
-        room->result=id_step(&room->link);
+    for(int i=0;i<128;i++){
+        room->result=is_step(&room->io,&room->link);
         if(!id_pages_ok(room->link.e)){room->result=-1;break;}
         if(room->result!=ID_MORE)break;
     }
@@ -17,38 +18,53 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
 {
     IdRoom *room=context;
     IdLink *p=&room->link;
+    IdStream *io=&room->io;
+    memset(io,0,sizeof *io);
+    room->result=ID_WAIT;
     bool paired=false,asked=false,code=false;
     int64_t until=esp_timer_get_time()+12000000;
     unsigned progress=0;
+#ifdef ESP_PLATFORM
+    int64_t began=0;
+#endif
     for(;;){
         if(esp_timer_get_time()>=until)return "TIMEOUT";
         if(dc_net_cancel()){
             char x='X';dc_net_send(ws,&x,1);return "CANCELLED";
         }
-        if(p->running){
+        if(room->result!=ID_WAIT){
             plus_dispatch(id_run,room);
             plus_sync();
             int n=room->result;
-            if(n==ID_MORE)continue;
+            if(n==ID_MORE || n==ID_WAIT)continue;
             if(n<1)return id_pages_ok(p->e)?"SYNC ERROR":"FLASH LOW RAM";
-            if(!dc_net_send(ws,p->msg,n))return "LINK FAILED";
-            if(p->turn>=progress+16){
+            if(io->binary){
+                if(esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_FIN|DC_BINARY,
+                    (char *)io->buf,n,2000)!=n)return "LINK FAILED";
+            }else if(!dc_net_send(ws,p->msg,n))return "LINK FAILED";
+            if(io->serial>=progress+4 && !p->closed){
                 char label[18];
-                snprintf(label,sizeof label,"PACKETS %u",(unsigned)p->turn);
+                snprintf(label,sizeof label,"PACKETS %u",4+io->serial);
                 dc_net_card(label,"LINKING","C  CANCEL");
-                progress=p->turn;
+                progress=io->serial;
             }
             continue;
         }
         if(paired && !asked && !p->started && (s_keys&2)){
+#ifdef ESP_PLATFORM
+            began=esp_timer_get_time();
+#endif
             char b='B';
             if(!dc_net_send(ws,&b,1))return "LINK FAILED";
             asked=true;
         }
-        char *in=p->msg;
-        int n=dc_net_read(ws,in,ID_WIRE);
+        char *in=(char *)io->buf;
+        bool binary=false;
+        int n=dc_net_frame(ws,in,ID_BIN,&binary);
         if(n<0)return "DISCONNECTED";
         if(!n)continue;
+        if(binary!=(n>=8 && (uint8_t)in[0]==ID_MAGIC))return "SYNC ERROR";
+        if(binary && (!p->started || p->turn<4))return "SYNC ERROR";
         if(n==7 && *in=='C' && !pin[0] && !code && !paired){
             for(int i=1;i<=6;i++)if(in[i]<'0'||in[i]>'9')return "BAD CODE";
             code=true;dc_net_card("ROOM CODE",in+1,"WAITING   C BACK");
@@ -61,12 +77,23 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
             if(n==1 && *in=='E')return "SYNC ERROR";
             if(n==1 && *in=='X')return "ROOM CLOSED";
             if(!paired)return "LINK FAILED";
-            if(n==1 && *in=='K')return p->closed && id_pages_ok(p->e)?NULL:"SYNC ERROR";
+            if(n==1 && *in=='K'){
+                if(!p->closed || io->stage!=IS_DONE || !id_pages_ok(p->e))return "SYNC ERROR";
+#ifdef ESP_PLATFORM
+                ESP_LOGI(TAG,"R89 link %u messages, %u ms",4+io->serial,
+                    (unsigned)((esp_timer_get_time()-began)/1000));
+#endif
+                return NULL;
+            }
             if(!p->started){
+#ifdef ESP_PLATFORM
+                if(!began)began=esp_timer_get_time();
+#endif
                 dc_net_card("ONLINE","LINKING","C  CANCEL");
                 until=esp_timer_get_time()+152000000;
             }
-            if(id_begin(p,in,n)==-1)return "SYNC ERROR";
+            room->result=is_begin(io,p,in,n);
+            if(room->result==-1)return "SYNC ERROR";
         }
     }
 }

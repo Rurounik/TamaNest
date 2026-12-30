@@ -7,6 +7,7 @@ class Board:
     def __init__(self,folder,name,board):
         self.q=queue.Queue()
         self.log=[]
+        self.marks={}
         self.name=name
         f=str(Path(folder)/(name+'.bin'))
         shutil.copyfile(board+".bin",f)
@@ -17,7 +18,10 @@ class Board:
         self.proc=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         atexit.register(self.close)
         def read():
-            for b in self.proc.stdout:self.q.put(b.decode('ascii','replace').strip())
+            for b in self.proc.stdout:
+                line=b.decode('ascii','replace').strip()
+                if line in ('TN START','TN CLOSED'):self.marks[line]=time.monotonic()
+                self.q.put(line)
             self.q.put(None)
         threading.Thread(target=read,daemon=True).start()
     def wait(self,prefix):
@@ -60,11 +64,11 @@ cases += [
 ]
 seen=set()
 # Exercise both HOST/JOIN directions with mixed firmware and an LCD pair.
-cases += [(m,None) for m in ("II","VI","LL","FF")]
-for index in [*range(9),5,6,9,10,11,12]:
+cases += [(m,None) for m in ("II","VI","LL","FF","GR","MM")]
+for index in [*range(9),5,6,9,10,11,12,13,14]:
     label,digest=cases[index]
     if index>=9:
-        hb,jb=[("lcd","amoled"),("amoled","lcd"),("lcd","lcd"),("amoled","amoled")][index-9]
+        hb,jb=[("lcd","amoled"),("amoled","lcd"),("lcd","lcd"),("amoled","amoled"),("lcd","amoled"),("amoled","lcd")][index-9]
     elif index<5:
         hb,jb="amoled","lcd"
     elif index in seen:
@@ -92,12 +96,14 @@ for index in [*range(9),5,6,9,10,11,12]:
             h.wait('TN PAIRED')
             paired=time.monotonic()
             if index>=9:
-                turns=[52,106,156,194][index-9]
+                turns=[50,74,154,192,266,154][index-9]
                 for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:
                     board.wait('TN PASS '+role+' '+symbol)
                     assert 'TN UART %d %d'%(turns//2,turns//2) in board.log
                     assert any(x.startswith("TN LCD RESERVE ") for x in board.log)==(variant=="lcd")
-                print('R88',label,hb,'to',jb,'passed',turns,'synthetic UART bursts and dual confirmation in %.2fs'%(time.monotonic()-paired))
+                begin=(h if index&1 else j).marks["TN START"]
+                elapsed=max(q.marks["TN CLOSED"] for q in (h,j))-begin
+                print('R89',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
                 continue
             if index>=5:
                 first=0 if index%2 else 1

@@ -106,7 +106,8 @@ static bool dc_net_send(esp_transport_handle_t ws,char *p,int n)
     return esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_FIN|WS_TRANSPORT_OPCODES_TEXT,
                                      p,n,2000)==n;
 }
-static int dc_net_read(esp_transport_handle_t ws,char *p,int cap)
+enum { DC_BINARY=2 }; // WebSocket binary data opcode
+static int dc_net_frame(esp_transport_handle_t ws,char *p,int cap,bool *binary)
 {
     int m=esp_transport_poll_read(ws,18);
     if(m<=0)return m;
@@ -116,8 +117,10 @@ static int dc_net_read(esp_transport_handle_t ws,char *p,int cap)
     if(n==0 && esp_transport_ws_get_read_opcode(ws)==WS_TRANSPORT_OPCODES_NONE)return 0;
     if(n<1)return -1;
     int size=esp_transport_ws_get_read_payload_len(ws);
+    int op=esp_transport_ws_get_read_opcode(ws);
     if(size<n || size>cap || !esp_transport_ws_get_fin_flag(ws) ||
-       esp_transport_ws_get_read_opcode(ws)!=WS_TRANSPORT_OPCODES_TEXT)return -1;
+       (op!=WS_TRANSPORT_OPCODES_TEXT && !(binary && op==DC_BINARY)))return -1;
+    if(binary)*binary=op==DC_BINARY;
     while(n<size){
         m=esp_transport_read(ws,p+n,size-n,1500);
         if(m<=0)return -1;
@@ -125,6 +128,10 @@ static int dc_net_read(esp_transport_handle_t ws,char *p,int cap)
     }
     p[n]=0;
     return n;
+}
+static int dc_net_read(esp_transport_handle_t ws,char *p,int cap)
+{
+    return dc_net_frame(ws,p,cap,NULL);
 }
 static const char *dc_net_exchange(esp_transport_handle_t ws,void *context,const char *pin)
 {
@@ -262,9 +269,10 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
     if(ws){
         /* Register in the upgrade. Never log the PIN or put it in the URL. */
         char header[32];
-        snprintf(header,sizeof header,"X-TamaNest: %c%c%.6s\r\n",pin[0]?'J':'H',mode,pin);
+        bool stream=strchr("IVLGRFM",mode)!=NULL;
+        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",stream?"9":"",pin[0]?'J':'H',mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
-        esp_transport_ws_set_path(ws,battle?"/battle":strchr("IVLGRFM",mode)?"/id":"/plus-color");
+        esp_transport_ws_set_path(ws,battle?"/battle":stream?"/id":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
         int rc;
 #ifdef ESP_PLATFORM
