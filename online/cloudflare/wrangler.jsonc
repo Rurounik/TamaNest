@@ -6,10 +6,13 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "BattleRoom" }]
+    "bindings": [{ "name": "ROOMS", "class_name": "BattleRoom" },
+                 { "name": "PLUS_COLOR", "class_name": "TamagotchiPlusColor" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BattleRoom"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BattleRoom"] },
+                 { "tag": "v2", "new_sqlite_classes": ["TamagotchiPlusColor"] }],
   "ratelimits": [
+    { "name": "PLUS_ATTEMPTS", "namespace_id": "8601", "simple": { "limit": 18, "period": 60 } },
     { "name": "ATTEMPTS", "namespace_id": "8501", "simple": { "limit": 18, "period": 60 } }
   ]
 }

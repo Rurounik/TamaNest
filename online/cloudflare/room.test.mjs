@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker,{BattleRoom} from "./worker.mjs";
+import worker,{BattleRoom,TamagotchiPlusColor} from "./worker.mjs";
 
 class Socket {
   readyState=1; inbox=[];
@@ -12,11 +12,11 @@ class Socket {
 }
 globalThis.WebSocketPair=class { constructor(){this[0]={};this[1]=new Socket();} };
 globalThis.Response=class { constructor(body,opts={}){Object.assign(this,opts);} };
-function room() {
+function room(Room=BattleRoom) {
   const all=[];
   const ctx={acceptWebSocket:s=>all.push(s),getWebSockets:()=>all,waitUntil:()=>{},
              storage:{setAlarm(t){ctx.end=t;}}};
-  const make=()=>new BattleRoom(ctx);
+  const make=()=>new Room(ctx);
   const join=arg=>make().fetch(new Request("https://room/battle",{headers:{"X-Seat":arg+"000124"}})).status;
   return {all,ctx,make,join,msg:(who,m)=>make().webSocketMessage(all[who],m)};
 }
@@ -86,4 +86,50 @@ test("route only the intended upgrade and never include a PIN in the upstream UR
     assert.equal(cmd.slice(0,2)+id.slice(-6),seat);
     if(cmd[0]==="J")assert.equal(seat,cmd);
   }
+});
+
+function packet(op,us,type=0x8d) {
+  const f=Buffer.alloc(20); f[0]=type; f[1]=op; f[19]=type+op;
+  return "F"+us.toString(16).padStart(8,"0")+f.toString("hex");
+}
+for(const a of "CTH") for(const b of "CTH") test("Plus Color "+a+b,()=>{
+  const ok=["CC","TC","CT","HH"].includes(a+b);
+  for(const starter of [0,1]) for(const tail of [2,4]){
+    const {join,all,msg}=room(TamagotchiPlusColor);
+    assert.equal(join("HD"),400);
+    assert.equal(join("H"+a),101);
+    assert.equal(join("J"+b),ok?101:404);
+    if(!ok){assert.equal(all.length,1);continue;}
+    assert.equal(join("J"+b),404);
+    msg(starter,"B"); msg(1-starter,"B");
+    let t=0;
+    for(const op of [0,"Y",0,1,tail,tail+1]){
+      const side=starter^(op==="Y"?1:op%2);
+      const s=op==="Y"?op:packet(op,t+=330000,a==="H"?0xad:0x8d);
+      msg(side,s);assert.equal(all[1-side].inbox.at(-1),s);
+    }
+    msg(1,"A");assert.equal(all[0].readyState,1);
+    msg(0,"A");for(const w of all)assert.equal(w.inbox.at(-1),"K");
+  }
+});
+test("Plus Color invalid frames, replay, retry cap and early finish",()=>{
+ const f=packet(0,500000);
+ for(const seq of [[f,packet(1,500001)],[f,f],[f,"Y",f],["A"],["Y"],[f,"A"],[packet(0,11000001)],
+    [f.slice(0,-2)+"00"],[packet(0,510000,0xad)],[frame("P",0)],[new Uint8Array(49)],
+    Array.from({length:5},(_,i)=>[packet(0,500000+i*900000),"Y"]).flat()]){
+    const {join,all,msg}=room(TamagotchiPlusColor);
+    join("HC");join("JC");msg(1,"B");seq.forEach((s,i)=>msg(1-i%2,s));
+    for(const w of all)assert.equal(w.inbox.at(-1),"E");
+ }
+});
+test("Plus and battle routes cannot cross even with an identical code",async()=>{
+ const ask=(p,h)=>worker.fetch(new Request("https://server/"+p,{headers:{Upgrade:"websocket","X-TamaNest":h}}),{
+   PLUS_ATTEMPTS:{async limit(){return {success:true};}},
+   PLUS_COLOR:{idFromName:s=>s,get(name){assert.equal(name,"pc1-001234");return {
+     fetch(url){assert.equal(url,"https://room/plus-color");return new Response(null,{status:101});}
+   };}}
+ });
+ assert.equal((await ask("plus-color","JT001234")).status,101);
+ assert.equal((await ask("plus-color","JD001234")).status,400);
+ assert.equal((await ask("battle","JC001234")).status,400);
 });
