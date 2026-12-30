@@ -61,6 +61,15 @@ for mode in "DP":
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)
             print(mode,'two ESP32-S3 VMs passed (4 records and confirmation)')
+        except RuntimeError:
+            # This arm isolates the legacy IDF setting. An unrelated failure
+            # (DNS, device boot, handshake timeout etc.) must still fail CI.
+            if os.environ['CROSS']=='off' and any(
+                re.search(r'(TLS 3000|code=-12288|handshake returned -0x3000)',x) for x in h.log
+            ):
+                print('Legacy setting reproduced TLS 3000 at HOST before pin')
+                break
+            raise
         finally:
             h.close()
             j.close()

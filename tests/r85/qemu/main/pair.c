@@ -58,11 +58,11 @@ static void sample(uint8_t mode,int turn,uint8_t *p){
     for(int i=0;i<14;i+=2)sum+=p[i]+256*p[i+1];
     p[14]=sum;p[15]=sum>>8;
 }
-bool dmc_contact_read(const Dmc *d,uint8_t mode,uint8_t *p){
+bool dmc_contact_read(const Dmc *d,uint8_t mode,uint8_t p[DMC_PACKET]){
     sample(mode,d->turn,p);return true;
 }
 static unsigned got;
-bool dmc_contact_write(Dmc *d,uint8_t mode,const uint8_t *p){
+bool dmc_contact_write(Dmc *d,uint8_t mode,const uint8_t p[DMC_PACKET]){
     int t=p[4]-(mode=='P'?16:0);
     uint8_t reference[DMC_PACKET];sample(mode,t,reference);
     if(mode!=d->mode || t<0 || t>3 || memcmp(p,reference,DMC_PACKET))return false;
