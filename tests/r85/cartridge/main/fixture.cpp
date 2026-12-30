@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Offline QEMU-only target. CI always produces an EMPTY cartridge slot.
+// Two independent guests run dmc.cpp and the shipping battle state machine.
+// UART carries just the same turn messages and acknowledgement as /battle.
+#include "dmc.cpp"
+#include "dmc_online.h"
+#include "driver/uart.h"
+#include "esp_partition.h"
+#include "esp_heap_caps.h"
+#include <cassert>
+
+static Dmc *mount_fixture() {
+    const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+        ESP_PARTITION_SUBTYPE_ANY,"fixture");
+    assert(part && sizeof(Saved)<=block_size);
+    esp_partition_mmap_handle_t handle;
+    const void *start=nullptr;
+    ESP_ERROR_CHECK(esp_partition_mmap(part,0,part->size,ESP_PARTITION_MMAP_DATA,&start,&handle));
+    auto mask=static_cast<const uint8_t*>(start);
+    const auto *rom=mask+2*block_size;
+    const auto *ed=lookup(hash(rom,block_size));
+    if(!ed || hash(mask,block_size)!=(ed->pendulum?penc_bios_hash:bios_hash))return nullptr;
+    auto mem=heap_caps_calloc(1,sizeof(Dmc),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    auto buf=heap_caps_malloc(sizeof(Saved),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    assert(mem && buf);
+    auto d=new(mem) Dmc{};
+    d->ed=ed;
+    const unsigned number=1+(ed-editions);
+    d->bank_edition=uint8_t(number+(number>=DB_MOD));
+    d->bios=const_cast<uint8_t*>(mask);
+    d->save=new(buf) Saved{};
+    memcpy(d->save,mask+block_size,sizeof(Saved));
+    for(unsigned i=0;i<128;i++)d->rom.blocks[i]=rom+i*block_size;
+    memcpy(d->rom.nv,rom+SparseRom::first,sizeof d->rom.nv);
+    d->boot();
+    if(!d->restore(*d->save))return nullptr;
+    return d;
+}
+
+extern "C" void app_main() {
+    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,1024,0,0,nullptr,0));
+    printf("ABI %u\n",unsigned(sizeof(Saved)));
+    Dmc *d=mount_fixture();
+    if(!d){puts("TN EMPTY");return;}
+    auto port=dmc_pins(d);
+    assert(dc_net_port(port) && dmc_online_checkpoint(d,false));
+    const auto m=layout(*d->ed);
+    auto *pet=d->g.ram+m.pet;
+    // DMC Ver.1 and PenC Nature Spirits only. Do not assume this layout
+    // for other editions or for the common Digimon mode on a PenC.
+    assert(d->bank_edition==1 || (d->ed->pendulum && d->ed->calls!=4 && d->ed->calls!=6));
+    unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum?11:12;
+    int before=pet[count],score=pet[wins];
+    printf("TN READY %c\n",port.service);
+    DcBattle b={d,port.service,0,false,false,false};
+    while(!b.done){
+        char in[34]={},out[34]={};
+        int n=0;
+        while(n<34){
+            assert(uart_read_bytes(UART_NUM_0,in+n,1,pdMS_TO_TICKS(120000))==1);
+            if(in[n]=='\n')break;
+            n++;
+        }
+        assert(n>0 && n<=33);
+        int send=dc_net_step(&b,in,n,out);
+        assert(send>=0);
+        if(send)printf("TN TX %.*s\n",send,out);
+        else if(!b.done)puts("TN WAIT");
+        fflush(stdout);
+    }
+    assert(b.turn==4 && !dmc_pins(d).service);
+    puts("TN CONFIRMED");
+    unsigned frames=0,prev=0;
+    for(int ms=0;ms<40000;ms+=2){
+        assert(dmc_step(d,2000,0));
+        if(ms%100==0){
+            auto f=hash(reinterpret_cast<const uint8_t*>(dmc_screen(d)),DMC_PITCH*DMC_HEIGHT*2);
+            if(f!=prev)frames++;
+            prev=f;
+            if(d->g.ram[m.home]==4 && d->g.ram[m.home+1]==4 && pet[count]==before+1){
+                assert(frames>10 && (pet[wins]==score || pet[wins]==score+1));
+                printf("TN RESULT %c %d %d %u %d\n",port.service,pet[count]-before,pet[wins]-score,frames,ms);
+                fflush(stdout);return;
+            }
+        }
+    }
+    puts("TN FAIL no result");
+}

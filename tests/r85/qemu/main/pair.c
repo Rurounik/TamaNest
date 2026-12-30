@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Two independent ESP32-S3 VMs. Real IDF TLS, sockets, task stacks, timers,
 // room UI, wire state machine and live relay. OpenEth substitutes for the radio.
-// No ROMs or saves here: the emulated contacts emit synthetic test messages.
+// No ROMs or saves here: the network test replays anonymous battle records.
 #include <stdio.h>
 #include <assert.h>
 #include "freertos/FreeRTOS.h"
@@ -52,8 +52,20 @@ bool dmc_step(Dmc *d,uint32_t elapsed,uint8_t k){
     return true;
 }
 static void sample(uint8_t mode,int turn,uint8_t *p){
+    // Four payloads from each offline cartridge test. No IDs or save data.
+    static const uint8_t records[8][8]={
+        { 0x00,0x00,0x0b,0x00,0x64,0x00,0x01,0x00 },
+        { 0x00,0x00,0x0b,0x00,0x64,0x00,0x01,0x00 },
+        { 0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00 },
+        { 0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00 },
+        { 0x00,0x00,0x0b,0x00,0x3f,0x00,0x03,0x00 },
+        { 0x00,0x00,0x0b,0x00,0x3f,0x00,0x03,0x00 },
+        { 0x33,0x00,0x00,0x00,0x00,0x00,0x03,0x00 },
+        { 0x33,0x00,0x01,0x00,0x27,0x00,0x03,0x00 },
+    };
+    assert(turn>=0 && turn<4);
     memset(p,0,DMC_PACKET);memcpy(p,mode=='P'?"DGpD":"DGCL",4);
-    p[4]=(mode=='P'?16:0)+turn;p[6]=turn;
+    p[4]=(mode=='P'?16:0)+turn;memcpy(p+6,records[(mode=='P'?4:0)+turn],8);
     unsigned sum=0;
     for(int i=0;i<14;i+=2)sum+=p[i]+256*p[i+1];
     p[14]=sum;p[15]=sum>>8;
@@ -65,8 +77,9 @@ bool dmc_contact_read(const Dmc *d,uint8_t mode,uint8_t p[DMC_PACKET]){
 static unsigned got;
 bool dmc_contact_write(Dmc *d,uint8_t mode,const uint8_t p[DMC_PACKET]){
     int t=p[4]-(mode=='P'?16:0);
+    if(t<0 || t>3)return false;
     uint8_t reference[DMC_PACKET];sample(mode,t,reference);
-    if(mode!=d->mode || t<0 || t>3 || memcmp(p,reference,DMC_PACKET))return false;
+    if(mode!=d->mode || memcmp(p,reference,DMC_PACKET))return false;
     got++;d->turn=t+1;
     return true;
 }
