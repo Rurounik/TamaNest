@@ -162,6 +162,16 @@ static char s_wifi_ssid[]="test",s_wifi_pass[]="";
 static void wifi_creds_load(void){}
 static void wifi_txt_import(void){}
 static void dc_release_keys(void){s_keys=0;}
+#if CONFIG_TAMANEST_BOARD_LCD154
+static size_t internal_before;
+static int wifi_on(void){
+    assert(g_wifi_lean && s_emu==s_emu_buf && esp_ptr_external_ram(s_emu));
+    size_t now=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    assert(now>=internal_before+sizeof(Emu)-2048);
+    printf("TN LCD RESERVE %u bytes\n",(unsigned)(now-internal_before));
+    return ESP_OK;
+}
+#endif
 static int wifi_connect(const char *s,const char *p,int ms,const char **why){
     return xSemaphoreTake(ip,pdMS_TO_TICKS(ms))==pdTRUE?ESP_OK:ESP_FAIL;
 }

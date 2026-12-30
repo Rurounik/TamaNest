@@ -67,6 +67,11 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
+#if CONFIG_TAMANEST_BOARD_LCD154
+#define TN_REVISION "R87"
+#else
+#define TN_REVISION "R86"
+#endif
 typedef struct { bool touch,down; int64_t a; } PlusInput;
 static bool plus_poll(PlusInput *input,int64_t now,bool allowed);
 static void plus_service(void);
@@ -17226,7 +17231,7 @@ static void update_menu(void)
 #endif
         const char *const items[4] = { it0, it1, it2, it3 };
         char vv[24];
-        snprintf(vv, sizeof vv, "R86 / %.12s", now);
+        snprintf(vv, sizeof vv, TN_REVISION " / %.12s", now);
         s_title_right = vv;
         int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
         s_title_right = NULL;
@@ -17237,7 +17242,7 @@ static void update_menu(void)
         else if (r == 1) wifi_setup();
         else {
             char l0[48], l1[48];
-            snprintf(l0, sizeof l0, "INSTALLED: R86 / %s", now);
+            snprintf(l0, sizeof l0, "INSTALLED: " TN_REVISION " / %s", now);
             if (!have) {
                 mkdir("/sdcard/update", 0777);
                 const char *const L[4] = { l0, "TO UPDATE, PUT THE NEW", "TAMANEST.BIN IN THE SD", "CARD'S UPDATE FOLDER." };
@@ -18000,9 +18005,9 @@ static void about_screen(void)
     /* four pages (owner 2026-11-23, page 4 2026-12-06): 1 free + link, 2 QR code of the link, 3 credits, 4 thanks to
      * Rurounik (the owner's promise; main work only). A or C go to the next page; C on the last page leaves, so nothing
      * is skipped; B goes back a page. */
-    static const char title[] = IC_ABOUT " RUROUNIK R86";
+    static const char title[] = IC_ABOUT " RUROUNIK " TN_REVISION;
     static const char *const P1[] = { "MODIFIED VERSION OF", "TAMANEST BY WAVIEGOTCHI", "BASE VERSION 1.18.0",
-                                      "FREE SOFTWARE  -  GPL-3.0", "R86 SOURCE CODE",
+                                      "FREE SOFTWARE  -  GPL-3.0", TN_REVISION " SOURCE CODE",
                                       "GITHUB.COM/RUROUNIK/", "TAMANEST/TREE/",
                                       "Digimon-Color", "NEVER PAY FOR TAMANEST" };
     static const char *const P3[] = { "EMULATOR BASED ON", "TAMAEMU BY MARAGOTCHI", "AND PARAMIX STUDIO", "BY MAMEISE",
@@ -18033,7 +18038,7 @@ static void about_screen(void)
                 for (int c = 0; c < n; c++)
                     if (ABOUT_QR[r] & (0x80000000u >> c)) vlcd_rect(x0 + c * sc, y0 + r * sc, sc, sc, 2);
             vlcd_text_small_center(y0 + w + 9, "SCAN FOR ORIGINAL SOURCE", 2);
-            vlcd_text_small_center(y0 + w + 18, "R86 LINK ON PAGE 1", 2);
+            vlcd_text_small_center(y0 + w + 18, TN_REVISION " LINK ON PAGE 1", 2);
         } else {
             const char *const *const PAGES[] = { P1, NULL, P3, P4, P5, P6 };
             const int NL[] = { (int)(sizeof P1 / sizeof P1[0]), 0, (int)(sizeof P3 / sizeof P3[0]),
@@ -18404,7 +18409,7 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
-        int r = run_list_refresh(IC_HOME " RUROUNIK R86", cats, nc, &cat_sel, 1000);
+        int r = run_list_refresh(IC_HOME " RUROUNIK " TN_REVISION, cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
         if (r == -2) { if (cat_id != HOME_OFF) off_armed = false; continue; }

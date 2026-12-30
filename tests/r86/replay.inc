@@ -120,6 +120,13 @@ bool tc_run(Emu *e,uint64_t until){
     record++;
     return false;
 }
+#if CONFIG_TAMANEST_BOARD_LCD154
+#define SAVE_POOL_BYTES (OVL_SIZE*OVL_SLOTS)
+#define SAVE_GRAM_BYTES (128*128*2)
+static uint8_t *s_snap,*s_date;
+static bool s_snap_req,s_save_hold;
+_Static_assert(PSA_ERROR_INSUFFICIENT_MEMORY==-141,"PSA memory status");
+#endif
 #include "plus_online.inc"
 static void parked(void *arg){
     for(;;){plus_service();vTaskDelay(1);}
@@ -144,12 +151,23 @@ static void test_plus(void){
     s_ready_mtx=xSemaphoreCreateMutex();
     s_present_req=xSemaphoreCreateBinary();
     assert(xTaskCreatePinnedToCore(parked,"guest",16384,NULL,7,&s_emu_task_h,1)==pdPASS);
+#if CONFIG_TAMANEST_BOARD_LCD154
+    s_snap=heap_caps_malloc(sizeof(Emu)+SAVE_POOL_BYTES+SAVE_GRAM_BYTES,MALLOC_CAP_SPIRAM);
+    assert(s_snap && esp_ptr_internal(s_emu));
+    s_date=s_emu->dstram+0x16f;
+    s_emu->fw_ptr=s_emu->a0ram+8;
+    internal_before=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+#endif
     // Enter through the actual long-A shortcut and touch the room keypad.
     s_keys=1;
     assert(!plus_poll(&(PlusInput){0},1000000,true));
     PlusInput input={.a=1000000,.touch=true};
     assert(plus_poll(&input,1800000,true));
     assert(plus_reanchor && s_present_on && !s_vlcd_direct && radio && !irl_plus);
+#if CONFIG_TAMANEST_BOARD_LCD154
+    assert(s_emu==s_emu_buf && s_emu->lcd.gram==s_gram);
+    assert(s_date==s_emu->dstram+0x16f && s_emu->fw_ptr==s_emu->a0ram+8);
+#endif
     assert(s_ready_new && record==5 && !pc_armed(s_emu) && !s_btn_mask);
     printf("TN PASS %c %c\n",role,mode);
 }

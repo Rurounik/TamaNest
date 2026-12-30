@@ -1,3 +1,20 @@
+# Rurounik R87 LCD 1.54 · Plus Color online
+
+R87 is an LCD-only firmware fix for TLS 008D. An AMOLED 2.16 running R86
+can host or join an R87 LCD room. The server, room code, local ESP-NOW
+controls and native connection modes are unchanged.
+
+The LCD uses its reserved snapshot buffer while gameplay and autosaving
+are parked. It makes room in internal RAM for Wi-Fi and TLS by moving
+the running Plus Color state into PSRAM for the exchange, then tries to
+restore fast memory. A failed allocation leaves the working game intact.
+A pre-upgrade TLS allocation error can trigger one fresh connection.
+Certificate and hostname checks remain enabled. A started session never
+gets replayed. Run FAST_UPDATE_LCD.cmd from R86 with the incremental
+files, or select the LCD image for an ESPConnect full flash.
+
+[Plus Color and Hexagontchi pairing](docs/R86_ONLINE.md)
+
 # Rurounik R86 · Plus Color and Hexagontchi online
 
 Choose the usual connection in each game. At STAND BY, touch the screen

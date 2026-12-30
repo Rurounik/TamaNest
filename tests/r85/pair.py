@@ -4,12 +4,12 @@ import hashlib, subprocess, re, tempfile, shutil, time, atexit, queue, threading
 from pathlib import Path
 deadline=0
 class Board:
-    def __init__(self,folder,name):
+    def __init__(self,folder,name,board):
         self.q=queue.Queue()
         self.log=[]
         self.name=name
         f=str(Path(folder)/(name+'.bin'))
-        shutil.copyfile("flash.bin",f)
+        shutil.copyfile(board+".bin",f)
         args=['qemu-system-xtensa','-machine','esp32s3','-nographic','-no-reboot',
               '-monitor','none','-serial','stdio','-m','8M',
               '-global','driver=ssi_psram,property=is_octal,value=true',
@@ -58,12 +58,22 @@ cases += [
     ("TC", "18390af9c0e76535a9fe8245f64ca30c0821419332836c547d220f8b6365257d"),
     ("CT", "027ea0526d6b08baa93990689713e1e343bf6b7aa2cfd240132fc7019ad413ee"),
 ]
-for index,(label,digest) in enumerate(cases):
+seen=set()
+# Exercise both HOST/JOIN directions with mixed firmware and an LCD pair.
+for index in [*range(len(cases)), 5, 6]:
+    label,digest=cases[index]
+    if index<5:
+        hb,jb="amoled","lcd"
+    elif index in seen:
+        hb,jb="lcd","lcd"
+    else:
+        hb,jb=("lcd","amoled") if index%2 else ("amoled","lcd")
+    seen.add(index)
     mode="P" if index==1 else "D"
     deadline=time.monotonic()+110
     with tempfile.TemporaryDirectory() as folder:
-        h=Board(folder,'host')
-        j=Board(folder,'join')
+        h=Board(folder,'host',hb)
+        j=Board(folder,'join',jb)
         try:
             h.wait('TN READY')
             j.wait('TN READY')
@@ -89,7 +99,11 @@ for index,(label,digest) in enumerate(cases):
                 wire.insert(1,'Y')
                 received=hashlib.sha256(''.join(wire).encode()).hexdigest()
                 assert received==digest
-                print('R86',label,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
+                for board,variant in ((h,hb),(j,jb)):
+                    mem=[s for s in board.log if s.startswith('TN LCD RESERVE ')]
+                    assert len(mem)==int(variant=='lcd')
+                    if mem:print(board.name,mem[0])
+                print('R87',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
                 continue
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)

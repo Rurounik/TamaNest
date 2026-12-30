@@ -1,1 +1,3 @@
 CONFIG_TAMANEST_BOARD_LCD154=y
+# R87: same SHA backend as the S3 room tests, no SHA DMA staging on LCD.
+# CONFIG_MBEDTLS_HARDWARE_SHA is not set

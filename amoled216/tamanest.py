@@ -216,12 +216,32 @@ def migrate_r85(config):
     return True
 
 
+def migrate_r87_lcd(config):
+    """Select the LCD SHA backend once for an existing IDF build."""
+    if not config.is_file():
+        return False
+    original = config.read_bytes()
+    lines = original.splitlines()
+    key = b'CONFIG_MBEDTLS_HARDWARE_SHA'
+    off = b'# ' + key + b' is not set'
+    keep = [line for line in lines if line != off and not line.startswith(key + b'=')]
+    if len(keep) == len(lines)-1 and off in lines:
+        return False
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    temp = config.with_suffix('.r87.tmp')
+    temp.write_bytes(nl.join([*keep, off]) + nl)
+    temp.replace(config)
+    return True
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
+    if target is LCD and migrate_r87_lcd(target.config):
+        fast = False
     migrate_log_default(target.config)
     migrate_r83(target.config)
     if migrate_r85(target.config):

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
-from tamanest import migrate_log_default, migrate_r83, migrate_r85
+from tamanest import migrate_log_default, migrate_r83, migrate_r85, migrate_r87_lcd
 assert 'Rurounik R86' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
 with TemporaryDirectory() as temp:
     for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
@@ -49,6 +49,14 @@ with TemporaryDirectory() as temp:
             assert p.read_bytes() == after + key + b'=y' + end
             assert not migrate_r85(p)
             assert p.read_bytes() == after + key + b'=y' + end
+        sha = b'CONFIG_MBEDTLS_HARDWARE_SHA'
+        off = b'# ' + sha + b' is not set'
+        for old in (b'', sha + b'=y' + end, sha + b'=n' + end, off + end + sha + b'=y' + end):
+            p.write_bytes(after + old)
+            assert migrate_r87_lcd(p)
+            assert p.read_bytes() == after + off + end
+            assert not migrate_r87_lcd(p)
         p.unlink()
+        assert not migrate_r87_lcd(p) and not p.exists()
         assert not migrate_r85(p) and not p.exists()
 print('AMOLED/LCD sdkconfig upgrade and repeat builds OK')

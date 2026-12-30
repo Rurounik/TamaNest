@@ -16,7 +16,7 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
 CFG
-idf.py -DSDKCONFIG_DEFAULTS=selected build >build.log 2>&1 || {
+idf.py -DTN_QEMU_LCD="${TN_QEMU_LCD:-0}" -DSDKCONFIG_DEFAULTS=selected build >build.log 2>&1 || {
     grep -E 'error:|CMake Error|FAILED:|undefined reference' build.log | head -30
     tail -35 build.log
     exit 1

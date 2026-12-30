@@ -1,4 +1,4 @@
-name: R86 Digimon-Color for AMOLED and LCD
+name: Digimon-Color R87 LCD and R86 AMOLED
 on:
   push:
     branches: [Digimon-Color]
@@ -16,7 +16,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [amoled, lcd]
+        include:
+          - board: amoled
+            rev: R86
+          - board: lcd
+            rev: R87
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -103,11 +107,17 @@ jobs:
               table = target.table.read_bytes()
               tn.check_table(table)
               version = check_image(app, project=target.project)
-              assert b'RUROUNIK R86' in app and b'Digimon-Color' in app
+              assert b'RUROUNIK ${{ matrix.rev }}' in app and b'Digimon-Color' in app
               assert b'R78 ESP-NOW service' in app
               config = target.config.read_text().splitlines()
               assert 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' in config
               assert 'CONFIG_WS_BUFFER_SIZE=4096' in config
+              lcd = target is tn.LCD
+              assert (b'TLS LOW RAM 008D' in app) == lcd
+              if lcd:
+                  assert '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' in config
+                  assert 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' in config
+                  assert b'WI-FI START %04X' in app
               for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
                              b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'ROOM CODE', b'B START'):
                   assert marker in app, marker
@@ -124,7 +134,7 @@ jobs:
               digest = hashlib.sha256(image).hexdigest()
               files.add(digest)
               print(target.label, version, len(app), 'bytes, full image', len(image), digest)
-              pathlib.Path('dist', 'R86_' + target.export.name).write_bytes(image)
+              pathlib.Path('dist', '${{ matrix.rev }}_' + target.export.name).write_bytes(image)
           assert len(files) == 1
           PY
           cd dist
@@ -133,7 +143,7 @@ jobs:
       - name: Store ESPConnect image
         uses: actions/upload-artifact@v4
         with:
-          name: Rurounik_R86_ESPConnect_${{ matrix.board }}
+          name: Rurounik_${{ matrix.rev }}_ESPConnect_${{ matrix.board }}
           path: dist/
           if-no-files-found: error
           retention-days: 7
