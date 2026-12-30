@@ -40,13 +40,16 @@ void app_main(void){
     const uint8_t *rom=start,*src=rom+0x800000;
     const bool id=!memcmp(src,"R88I",4);
     if(!id && memcmp(src,"R86P",4)){puts("TN EMPTY");return;}
+    uint32_t ctx=0;
+    if(id)memcpy(&ctx,src+4,sizeof(ctx));
     src+=id?8:4;
     Emu *e=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     uint16_t (*gram)[128]=heap_caps_malloc(32768,MALLOC_CAP_SPIRAM);
     uint8_t *ovl=heap_caps_malloc(OVL_SIZE*OVL_SLOTS,MALLOC_CAP_SPIRAM);
     assert(e && gram && ovl);
     if(id){
-        tc_profile_idl(&e->dev);
+        if(ctx==0x2bc || ctx==0x2b8)tc_profile_id(&e->dev,ctx==0x2b8);
+        else tc_profile_idl(&e->dev);
         tc_cyc_word=1;tc_hle_mode=1;
     }else{
         tc_profile_plus_color(&e->dev);
@@ -60,8 +63,9 @@ void app_main(void){
 #undef TAKE
     memcpy(gram,src,32768);src+=32768;
     memcpy(ovl,src,OVL_SIZE*OVL_SLOTS);src+=OVL_SIZE*OVL_SLOTS;
+    char mode=id?id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset)):pc_mode(e,rom[0]==0x5e);
     if(id){
-        assert(id_wait_mode(e,mem_read32(e,e->dev.ttbr_reset))=='X');
+        assert(pc_carrier(mode));
         e->dev.ir_gpio=true;e->dev.ir_gpio_rx_bit=3;
     }
     assert(!memcmp(src,"END!",4) && e->ovl.n<=OVL_SLOTS && pc_armed(e));
@@ -74,7 +78,7 @@ void app_main(void){
     assert(e->fw_ptr==e->a0ram && s_date==e->dstram+0x16f);
     irl_plus=&peer;
     if(id)id_pages_begin(&pages,e);
-    pc_reset(&peer,e,id?'X':pc_mode(e,rom[0]==0x5e));
+    pc_reset(&peer,e,mode);
     printf("TN READY %c\n",peer.mode);
     for(;;){
         char in[PC_WIRE+2],out[PC_WIRE+1];

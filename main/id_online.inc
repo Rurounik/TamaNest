@@ -142,7 +142,7 @@ static const char *id_connect(char mode,const char *pin)
     if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     if(!s_snap || s_snap_req || s_save_hold || !s_pg_on)return "SAVE BUFFER BUSY";
     portal_prepare();
-    const bool plus=mode=='X';
+    const bool plus=pc_carrier(mode);
     size_t bytes=sizeof(IdRoom);
 #ifdef TN_PS_TASK
     const bool play=id_kind==M_PS && (mode=='W' || (mode>='2' && mode<='4'));

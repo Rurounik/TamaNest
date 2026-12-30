@@ -47,7 +47,8 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
                     mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
                     mode=='U'?"P'S + iD L PLAY":
                     mode=='B'?"P'S + iD L PROPOSE":
-                    mode=='X'?"iD L + PLUS COLOR":
+                    mode=='X'?"iD / iD L + COLOR":
+                    mode=='Y'?"iD + HEXAGONTCHI":
                     mode=='S'?"P'S EXCHANGE GIVE":
                     mode=='N'?"P'S EXCHANGE RECEIVE":
                     mode=='A'?"P'S PROPOSE":

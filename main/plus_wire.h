@@ -18,6 +18,10 @@ typedef struct {
     bool first,started,running,fault,closed;
 } PcLink;
 
+static inline bool pc_carrier(char mode)
+{
+    return mode=='X' || mode=='Y';
+}
 static inline bool pc_id(const Emu *e)
 {
     return e && e->dev.ir_gpio && e->dev.ir_gpio_rx_bit==3;
@@ -42,7 +46,7 @@ static inline void pc_reset(PcLink *p,Emu *e,char mode)
 // base, while input edges and periph_next use the guest's own clock.
 static inline uint32_t pc_time(const PcLink *p,uint32_t ticks)
 {
-    return p->mode=='X'?(uint32_t)((uint64_t)ticks*625/576):ticks;
+    return pc_carrier(p->mode)?(uint32_t)((uint64_t)ticks*625/576):ticks;
 }
 static inline uint32_t pc_now(const PcLink *p)
 {
@@ -78,7 +82,8 @@ static inline uint64_t pc_next(PcLink *p,uint64_t cycle)
 }
 static inline bool pc_valid(char mode,const uint8_t d[PC_BYTES])
 {
-    if((mode!='H' && mode!='C' && mode!='T' && mode!='X') || d[0]!=(mode=='H'?0xad:0x8d))return false;
+    if(mode!='H' && mode!='C' && mode!='T' && !pc_carrier(mode))return false;
+    if(d[0]!=((mode=='H'||mode=='Y')?0xad:0x8d))return false;
     unsigned sum=0;
     for(int i=0;i<19;i++)sum+=d[i];
     return (uint8_t)sum==d[19];
@@ -104,8 +109,13 @@ static inline bool pc_unpack(PcLink *p,const char *in)
         d[i]=(uint8_t)(h*16+l);
     }
     if(!pc_valid(p->mode,d) || (d[1]!=p->phase && !(p->phase==2 && d[1]==4)))return false;
-    if(p->mode=='X'){
-        // iD L counts P03 carrier pulses. T16 channel 5 samples the first
+    if(pc_carrier(p->mode)){
+        // The original iD wakes later and needs extra carrier cycles on
+        // the first poll. Lovely Melody shares the iD L timing.
+        const bool orig=p->e->dev.ttbr_reset==0xc00000u && p->e->dev.sleep_flag==0xefcu;
+        const uint32_t leader=orig?(p->phase?767u:833u):737u;
+        const uint32_t mark=orig?39u:37u;
+        // P03 counts carrier pulses. T16 channel 5 samples the first
         // burst every 10 ms. Centre it on a poll so a late wake cannot
         // discard the first half of the leader. No wall-clock delays.
         uint32_t at=(uint32_t)((uint64_t)(start+5000)*18432/1000);
@@ -113,14 +123,14 @@ static inline bool pc_unpack(PcLink *p,const char *in)
             const T16 *timer=&p->e->t16[5];
             const uint32_t period=45u*4096u;
             uint32_t offset=(timer->counter*4096u+timer->accum+at)%period;
-            at+=(period+25u*4096u-offset)%period;
+            at+=(period+(orig?30u:25u)*4096u-offset)%period;
         }
         // 36 kHz, LSB first. Leave one pulse of margin for IRQ latency.
-        p->edge[0]=at;p->edge[1]=at+737u*256u;at+=(737u+181u)*256u;
+        p->edge[0]=at;p->edge[1]=at+leader*256u;at+=(leader+181u)*256u;
         for(unsigned i=0;i<=160;i++){
             p->edge[2+i*2]=at;
-            p->edge[3+i*2]=at+(i==160?91u:37u)*256u;
-            if(i<160)at+=(37u+((d[i/8]>>(i%8))&1?102u:56u))*256u;
+            p->edge[3+i*2]=at+(i==160?91u:mark)*256u;
+            if(i<160)at+=(mark+((d[i/8]>>(i%8))&1?102u:56u))*256u;
         }
     }else{
         // Preserve the local IR receiver's 5 ms propagation and 150 us stretch.
@@ -145,7 +155,7 @@ static inline int pc_begin(PcLink *p,const char *in,int n)
     if(p->running || p->closed || p->fault)return -1;
     if(!p->started){
         if(n!=1 || (*in!='S'&&*in!='W') || !pc_armed(p->e))return -1;
-        if(p->mode=='X' && *in!='W')return -1;
+        if(pc_carrier(p->mode) && *in!='W')return -1;
         p->started=true;
         p->first=*in=='S';
         if(!p->first)return 0;
@@ -184,12 +194,12 @@ static inline int pc_step(PcLink *p,char out[PC_WIRE+1])
     if(pc_armed(e) || p->tx==PC_EDGES-1){
         unsigned keys=pc_now(p)<p->press_until?2:0;
         if(e->btn_mask!=keys)periph_buttons(e,(uint8_t)keys);
-        if(tc_run(e,e->cycles+(p->mode=='X'?18432:20000)) || p->fault)return -1;
+        if(tc_run(e,e->cycles+(pc_carrier(p->mode)?18432:20000)) || p->fault)return -1;
         while(pc_now(p)>=p->next_ms){periph_rtc_ms(e);p->next_ms+=20000;}
     }
     if(p->tx==PC_EDGES)return pc_encode(p,out);
     if(p->tx==PC_EDGES-1 && pc_now(p)<p->deadline)return PC_MORE;
-    if(p->mode=='X' && p->phase==6 && !p->tx && pc_now(p)>=p->deadline){
+    if(pc_carrier(p->mode) && p->phase==6 && !p->tx && pc_now(p)>=p->deadline){
         if(e->stopped || (e->ioram[0x277]&8) || (e->ioram[0x274]&0x80))return -1;
         p->closed=true;p->running=false;out[0]='A';return 1;
     }

@@ -33,7 +33,7 @@ export default {
     const raw = req.headers.get("X-TamaNest") || "";
     if((id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=id||ps?raw.slice(1):raw;
-    if (!(ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHX]$|^J[CTHX][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!(ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
     const limiter = ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
     const rooms = ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
@@ -139,10 +139,32 @@ export class BattleRoom {
 }
 
 // C = Plus Color. T = Hexagontchi using TMGC+COLOR. H = HEXAGONTCHI.
-// The two cartridges, rather than the relay, select and resolve the activity.
+// X = iD / iD L using PLUS COLOR. Y = iD using HEXAGONTCHI.
+// The cartridges still select and resolve the activity.
+const pcListener=mode=>mode==="X" || mode==="Y";
+const pcType=mode=>mode==="H" || mode==="Y" ? 0xad : 0x8d;
+function pcTranslate(msg,from,to) {
+  const toHexa=pcListener(from) && (to==="H" || to==="T");
+  if(!toHexa && pcType(from)===pcType(to))return msg;
+  // Work only on a verified frame in transit. Keep time and activity data.
+  const d=Array.from({length:20},(_,i)=>parseInt(msg.slice(9+2*i,11+2*i),16));
+  d[0]=pcType(to);
+  if(toHexa){
+    // Hexagontchi accepts name codes 00..6c. A-Z occupy e0..f9 on
+    // English iD L and 01..1a on English Hexagontchi. 6c is padding.
+    for(let i=5;i<10;i++){
+      if(d[i]>=0xe0 && d[i]<=0xf9)d[i]-=0xdf;
+      else if(d[i]>0x6c)d[i]=0x6c;
+    }
+    // TMGC+COLOR expects the Plus Color identifier on the reply only.
+    if(to==="T" && d[1]===1 && d[11]===0x2a)d[11]=0;
+  }
+  d[19]=d.slice(0,19).reduce((a,b)=>a+b,0)&255;
+  return msg.slice(0,9)+d.map(n=>n.toString(16).padStart(2,"0")).join("");
+}
 export class TamagotchiPlusColor extends BattleRoom {
-  validSeat(arg) { return /^[HJ][CTHX][0-9]{6}$/.test(arg); }
-  matches(a,b) { return ["CC","CT","TC","HH","CX","XC"].includes(a+b); }
+  validSeat(arg) { return /^[HJ][CTHXY][0-9]{6}$/.test(arg); }
+  matches(a,b) { return ["CC","CT","TC","HH","CX","XC","TX","XT","HX","XH","HY","YH"].includes(a+b); }
   webSocketMessage(ws,msg) {
     const cur=this.state(ws);
     const list=this.seats().filter(w=>this.state(w).id===cur.id);
@@ -152,8 +174,8 @@ export class TamagotchiPlusColor extends BattleRoom {
     const fail=()=>this.finish(list,"E");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if (msg==="B" && cur.phase==="paired") {
-      // The Plus Color calls the iD L even if it joined as guest.
-      const first=cur.mode==="X"?1:cur.guest==="X"?0:cur.seat;
+      // The Plus Color or Hexagontchi must make the first call.
+      const first=pcListener(cur.mode)?1:pcListener(cur.guest)?0:cur.seat;
       Object.assign(cur,{phase:"link",first,until:Date.now()+30000,retries:0,ack:0});
       save(); this.schedule(cur);
       for(const w of list)w.send(this.state(w).seat===first?"S":"W");
@@ -176,12 +198,15 @@ export class TamagotchiPlusColor extends BattleRoom {
       const t=parseInt(msg.slice(1,9),16);
       const byte=i=>parseInt(msg.slice(9+2*i,11+2*i),16);
       const op=byte(1);
+      const from=cur.seat===0?cur.mode:cur.guest;
+      const to=cur.seat===0?cur.guest:cur.mode;
       if (t>11000000 || (cur.last!==undefined && t<cur.last+150000) ||
-          byte(0)!==(cur.mode==="H"?0xad:0x8d) ||
+          byte(0)!==pcType(from) ||
           (op!==cur.turn && !(cur.turn===2 && op===4))) return fail();
       let sum=0;
       for(let i=0;i<19;i++)sum+=byte(i);
       if ((sum&255)!==byte(19)) return fail();
+      msg=pcTranslate(msg,from,to);
       cur.turn=op===3?6:op+1; cur.last=t;
     }
     save(); other.send(msg);

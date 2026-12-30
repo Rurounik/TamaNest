@@ -62,7 +62,7 @@ try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
   for(let i=0;i<2;i++){
-    assert.match(ready[i],/^READY [CHTX]$/);
+    assert.match(ready[i],/^READY [CHTXY]$/);
     const cmd="HJ"[i]+ready[i].at(-1)+"000001";
     const res=room.fetch(new Request("https://room/plus-color",{headers:{"X-Seat":cmd}}));
     assert.equal(res.status,101);

@@ -19,15 +19,24 @@ static inline bool id_armed(const Emu *e)
     return e && !e->stopped && !e->dev.ir_gpio && !e->dev.nfc_pn512 &&
         (e->ioram[0x277]&8) && !e->ioram[0xb15] && e->cmu.mclk_hz==18432000;
 }
-// Recognise only peer STAND BY loops. X is the dedicated iD L
-// Plus Color entry (carrier, not UART). Exclude DOWNLOAD and SPECIAL.
+// Recognise only peer STAND BY loops. X and Y use the Plus Color and
+// Hexagontchi carrier protocol. Exclude DOWNLOAD and SPECIAL.
 static inline char id_wait_mode(const Emu *e,uint32_t rv)
 {
     if(!id_armed(e))return 0;
     uint32_t pc=e->pc,play,legacy,plus,sel;
     switch(rv){
-    case 0x00c907fa: return pc==0xc91146?'I':0;
-    case 0x00c939ea: return pc==0xc94356?'I':0;
+    case 0x00c907fa: // iD
+    case 0x00c939ea: { // Lovely Melody
+        const bool melody=rv==0x00c939ea;
+        if(pc==(melody?0xc94356:0xc91146))return 'I';
+        if(pc!=(melody?0xc95624:0xc93884))return 0;
+        // Both entries share a wait loop. Check the menu and the IR selector.
+        unsigned item=e->dstram[melody?0x4a:0x4e];
+        if(item==1 && e->dstram[0xae]==0)return 'X';
+        if(item==2 && e->dstram[0xae]==1)return 'Y';
+        return 0;
+    }
     case 0x024ca8fe: play=0x24cbf1c;legacy=0x24cccbc;plus=0x24cdb22;sel=0x126;break;
     case 0x024ca942: play=0x24cbf92;legacy=0x24ccd32;plus=0x24cdb98;sel=0x12a;break;
     case 0x024caa72: play=0x24cc0ca;legacy=0x24cce6a;plus=0x24cdcd0;sel=0x12a;break;

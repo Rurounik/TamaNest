@@ -35,7 +35,7 @@ static void plus_run(void *arg)
     for(int i=0;i<24;i++){
         job->result=pc_step(job->link,job->out);
 #ifdef TN_ID_TASK
-        if(job->link->mode=='X' && !id_pages_ok(job->link->e)){job->result=-1;break;}
+        if(pc_carrier(job->link->mode) && !id_pages_ok(job->link->e)){job->result=-1;break;}
 #endif
         if(job->result!=PC_MORE)break;
     }

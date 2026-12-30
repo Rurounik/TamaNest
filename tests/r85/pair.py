@@ -107,7 +107,7 @@ for index,hb,jb in pairs:
                     check_reserve(board,variant)
                 begin=(h if index&1 else j).marks["TN START"]
                 elapsed=max(q.marks["TN CLOSED"] for q in (h,j))-begin
-                print('R94',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
+                print('R95',label,hb,'to',jb,'passed',turns,'synthetic UART bursts, B to both confirmations %.3fs, paired to exit %.3fs'%(elapsed,time.monotonic()-paired))
                 continue
             if index>=5:
                 first=0 if index%2 else 1
@@ -122,7 +122,7 @@ for index,hb,jb in pairs:
                 assert received==digest
                 for board,variant in ((h,hb),(j,jb)):
                     check_reserve(board,variant)
-                print('R94',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
+                print('R95',label,hb,'to',jb,'two ESP32-S3 VMs passed, 5 packets, repeat and dual confirmation, %.2fs'%(time.monotonic()-paired),received)
                 continue
             h.wait('TN PASS H '+mode)
             j.wait('TN PASS J '+mode)

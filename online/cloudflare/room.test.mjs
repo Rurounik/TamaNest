@@ -130,6 +130,7 @@ test("Plus and battle routes cannot cross even with an identical code",async()=>
    };}}
  });
  assert.equal((await ask("plus-color","JT001234")).status,101);
+ assert.equal((await ask("plus-color","JY001234")).status,101);
  assert.equal((await ask("plus-color","JD001234")).status,400);
  assert.equal((await ask("battle","JC001234")).status,400);
 });
@@ -398,12 +399,46 @@ for(const pair of ["UL","LU","MB","BM"])test("P's + iD L "+pair+" require both p
   msg(0,"B");
   assert.equal(all[0].inbox.at(-1),"s");assert.equal(all[1].inbox.at(-1),"w");
 });
-for(const pair of ["CX","XC"])for(const starter of [0,1])test(pair+" Plus calls iD L, B at "+starter,()=>{
-  const {all,join,msg}=room(TamagotchiPlusColor);
-  assert.equal(join("H"+pair[0]),101);
-  if(pair[0]==="X")for(const mode of "XTH")assert.equal(join("J"+mode),404);
-  assert.equal(join("J"+pair[1]),101);
-  msg(starter,"B");
-  assert.equal(all[pair.indexOf("C")].inbox.at(-1),"S");
-  assert.equal(all[pair.indexOf("X")].inbox.at(-1),"W");
+function namePacket(type,op,name,kind){
+  const d=Buffer.from(packet(op,500000+op*330000,type).slice(9),"hex");
+  d[3]=0x5e; d[4]=0x3e; d.set(name,5); d[10]=1; d[11]=kind; d[13]=43; d[18]=0xff;
+  d[19]=d.subarray(0,19).reduce((a,b)=>a+b,0)&255;
+  return "F"+(500000+op*330000).toString(16).padStart(8,"0")+d.toString("hex");
+}
+for(const pair of ["CX","XC","TX","XT","HX","XH","HY","YH"])for(const starter of [0,1])
+test(pair+" carrier exchange, B at "+starter,()=>{
+  for(const tail of [2,4]){
+    const {all,join,msg}=room(TamagotchiPlusColor);
+    assert.equal(join("H"+pair[0]),101);
+    const denied={X:"XY",Y:"CTXY",C:"HY",T:"THY",H:"CT"};
+    for(const mode of denied[pair[0]])assert.equal(join("J"+mode),404);
+    assert.equal(join("J"+pair[1]),101);
+    msg(starter,"B");
+    const i=pair.search(/[CTH]/),j=1-i;
+    const caller=pair[i]==="H"?0xad:0x8d, listener=pair[j]==="Y"?0xad:0x8d;
+    assert.equal(all[i].inbox.at(-1),"S");
+    assert.equal(all[j].inbox.at(-1),"W");
+    msg(i,packet(0,100000,caller));msg(j,"Y");assert.equal(all[i].inbox.at(-1),"Y");
+    const name=[0xe0,0x6c,0x6d,0x35,0xf9];
+    const mapped=pair[i]==="C"?name:[1,0x6c,0x6c,0x35,26];
+    for(const op of [0,1,tail,tail+1]){
+      if(op%2===0){
+        msg(i,namePacket(caller,op,name,42));
+        assert.equal(all[j].inbox.at(-1),namePacket(listener,op,name,42));
+      }else{
+        const kind=op===1?42:2;
+        msg(j,namePacket(listener,op,name,kind));
+        assert.equal(all[i].inbox.at(-1),namePacket(caller,op,mapped,op===1&&pair[i]==="T"?0:kind));
+      }
+    }
+    msg(i,"A");msg(j,"A");for(const w of all)assert.equal(w.inbox.at(-1),"K");
+  }
+});
+test("Hexagontchi checks checksum and sender type before translating",()=>{
+  const frame=namePacket(0x8d,1,[0xe0,1,2,3,4],42);
+  for(const bad of [frame.slice(0,-2)+(frame.endsWith("ff")?"00":"ff"),packet(1,900000,0xad)]){
+    const {all,join,msg}=room(TamagotchiPlusColor);
+    join("HX");join("JH");msg(0,"B");msg(1,packet(0,400000,0xad));msg(0,bad);
+    for(const w of all)assert.equal(w.inbox.at(-1),"E");
+  }
 });
