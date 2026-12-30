@@ -19,19 +19,23 @@ export default {
     if (url.pathname === "/plus-color/health") {
       return new Response("TamaNest R86 Plus Color v1\n", {headers:{"Cache-Control":"no-store"}});
     }
+    if (url.pathname === "/id/health") {
+      return new Response("TamaNest R88 iD and iD L v1\n", {headers:{"Cache-Control":"no-store"}});
+    }
+    const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
-    if (!plus && url.pathname !== "/battle") return reject(404);
+    if (!plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
     const cmd = req.headers.get("X-TamaNest") || "";
-    if (!(plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!(id ? /^H[IVLGRFM]$|^J[IVLGRFM][0-9]{6}$/ : plus ? /^H[CTH]$|^J[CTH][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
-    const limiter = plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
-    const rooms = plus ? env.PLUS_COLOR : env.ROOMS;
+    const limiter = id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
+    const rooms = id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
     if (!(await limiter.limit({key})).success) return reject(429);
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
       const code = host ? pin() : cmd.slice(2);
-      const stub = rooms.get(rooms.idFromName((plus?"pc1-":"dp1-")+code));
+      const stub = rooms.get(rooms.idFromName((id?"id1-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
         headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code}
       });
@@ -169,5 +173,81 @@ export class TamagotchiPlusColor extends BattleRoom {
       cur.turn=op===3?6:op+1; cur.last=t;
     }
     save(); other.send(msg);
+  }
+}
+
+// Timed IrDA bursts. U, guest millisecond (4 hex), then one nibble count
+// and that many hex byte pairs for each millisecond, including quiet ones.
+// Inspect only frame headers and the IrLAP frame check. Never store payloads.
+export function idRecord(msg, state) {
+  if(typeof msg!=="string" || msg.length<6 || msg.length>2432 ||
+     !/^U[0-9a-f]+$/.test(msg) || state.turn>=768)return null;
+  const start=parseInt(msg.slice(1,5),16);
+  if(start>=30000 || (state.next!==undefined && start<state.next))return null;
+  const expected=state.turn===0?3:state.turn===2?2:1;
+  let at=5,ticks=0,frames=0,inside=false,escaped=false,fcs=65535,bytes=0,addr,ctrl;
+  while(at<msg.length){
+    let count=parseInt(msg[at++],16);
+    if(at+count*2>msg.length || (!ticks && !count) || ++ticks>700)return null;
+    while(count--){
+      let b=parseInt(msg.slice(at,at+2),16);at+=2;
+      if(!inside){
+        if(state.turn<4 && b===255)continue;
+        if(b!==192)return null;
+        fcs=65535;inside=true;bytes=0;continue;
+      }
+      if(b===193){
+        if(escaped || bytes<4 || fcs!==0xf0b8)return null;
+        if(++frames===expected && at!==msg.length)return null;
+        inside=false;continue;
+      }
+      if(b===192)return null;
+      if(escaped){b^=32;escaped=false;}
+      else if(b===125){escaped=true;continue;}
+      if(!bytes)addr=b;
+      if(bytes===1)ctrl=b;
+      if(++bytes>1032)return null;
+      fcs^=b;
+      for(let i=0;i<8;i++)fcs=fcs&1?(fcs>>>1)^0x8408:fcs>>>1;
+    }
+  }
+  if(inside || frames!==expected || start+ticks>30000)return null;
+  const disc=addr===5 && ctrl===0x53;
+  if(disc && (state.turn<16 || bytes!==4))return null;
+  if(state.disc && (addr!==4 || ctrl!==0x73 || bytes!==12))return null;
+  return {next:start+ticks+5,disc,complete:!!state.disc};
+}
+
+// I = iD, V = iD L set to iD. The other codes are native iD L activities.
+export class TamagotchiId extends BattleRoom {
+  validSeat(arg){return /^[HJ][IVLGRFM][0-9]{6}$/.test(arg);}
+  matches(a,b){return ["II","IV","VI","VV","LL","GR","RG","FF","MM"].includes(a+b);}
+  webSocketMessage(ws,msg){
+    const cur=this.state(ws);
+    const list=this.seats().filter(w=>this.state(w).id===cur.id);
+    if(!list.includes(ws))return;
+    const other=list.find(w=>w!==ws);
+    if(cur.until<=Date.now() || msg==="X" || !other)return this.finish(list,"X");
+    const fail=()=>this.finish(list,"E");
+    const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
+    if(cur.phase==="paired" && msg==="B"){
+      Object.assign(cur,{phase:"uart",first:cur.seat,until:Date.now()+150000,ack:0});
+      save();this.schedule(cur);
+      other.send("W");ws.send("S");return;
+    }
+    if(cur.phase!=="uart")return fail();
+    if(msg==="B" && !cur.turn)return;
+    if(cur.complete){
+      const flag=1<<cur.seat;
+      if(msg!=="A" || (cur.ack&flag))return fail();
+      cur.ack|=flag;
+      if(cur.ack===3)return this.finish(list,"K");
+      save();return;
+    }
+    if(cur.seat!==(cur.first^(cur.turn&1)))return fail();
+    const rec=idRecord(msg,cur);
+    if(!rec)return fail();
+    Object.assign(cur,rec);cur.turn++;
+    save();other.send(msg);
   }
 }

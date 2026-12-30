@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker,{BattleRoom,TamagotchiPlusColor} from "./worker.mjs";
+import worker,{BattleRoom,TamagotchiPlusColor,TamagotchiId,idRecord} from "./worker.mjs";
 
 class Socket {
   readyState=1; inbox=[];
@@ -132,4 +132,57 @@ test("Plus and battle routes cannot cross even with an identical code",async()=>
  assert.equal((await ask("plus-color","JT001234")).status,101);
  assert.equal((await ask("plus-color","JD001234")).status,400);
  assert.equal((await ask("battle","JC001234")).status,400);
+});
+
+function uart(t,turn,body=[4,0x11]){
+  let fcs=65535;
+  for(const b of body){
+    fcs^=b;
+    for(let i=0;i<8;i++)fcs=fcs&1?(fcs>>>1)^0x8408:fcs>>>1;
+  }
+  const raw=[192,...[...body,255^(fcs&255),255^(fcs>>8)]
+    .flatMap(b=>[192,193,125].includes(b)?[125,b^32]:[b]),193];
+  const frame=raw.map(b=>"1"+b.toString(16).padStart(2,"0")).join("");
+  return "U"+t.toString(16).padStart(4,"0")+frame.repeat(turn===0?3:turn===2?2:1);
+}
+test("iD and iD L route isolated from earlier devices",async()=>{
+  let name;
+  const env={ID_ATTEMPTS:{limit:async()=>({success:true})},ID_ROOMS:{
+    idFromName:k=>k,get:k=>({fetch:()=>{name=k;return new Response(null,{status:101});}})}};
+  const ask=(path,cmd)=>worker.fetch(new Request("https://server/"+path,{headers:{Upgrade:"websocket","X-TamaNest":cmd}}),env);
+  assert.equal((await ask("id","JI123456")).status,101);
+  assert.equal(name,"id1-123456");
+  for(const cmd of ["HC","HD","HP","JO000001","JL00000"])assert.equal((await ask("id",cmd)).status,400);
+  for(const path of ["battle","plus-color"])assert.equal((await ask(path,"HI")).status,400);
+});
+test("iD activities, both initiators, escaped bytes, address, final acknowledgements",()=>{
+  for(const a of "IVLFGRM")for(const b of "IVLFGRM"){
+    const good=["II","IV","VI","VV","LL","FF","GR","RG","MM"].includes(a+b);
+    for(const start of [0,1]){
+      const {all,join,msg}=room(TamagotchiId);
+      assert.equal(join("H"+a),101);
+      assert.equal(join("J"+b),good?101:404);
+      if(!good)continue;
+      assert.equal(join("J"+b),404);
+      msg(start,"B");msg(1-start,"B");
+      for(let i=0;i<18;i++){
+        const frame=uart(50+i*75,i,i===17?[4,115,1,2,3,4,5,6,7,8]:i===16?[5,83]:[5,17,192,193,125]);
+        const who=start^(i&1);
+        msg(who,frame);
+        assert.equal(all[1-who].inbox.at(-1),frame);
+        assert(!JSON.stringify(all[who].saved).includes(frame));
+      }
+      msg(1,"A");msg(0,"A");
+      for(const w of all)assert.equal(w.inbox.at(-1),"K");
+    }
+  }
+});
+test("iD rejects corruption, non-text, stale turns and invalid lengths",()=>{
+  const valid=uart(20,0);
+  for(const bad of [null,{},new Uint8Array(20),"","A",valid.slice(0,-2),valid+"0",valid.replace("04","05"),
+        "U0000fc1",uart(25,1),"U"+"f".repeat(2500),uart(35000,0)])assert.equal(idRecord(bad,{turn:0}),null);
+  for(const who of [0,1]){
+    const r=room(TamagotchiId);r.join("HI");r.join("JV");r.msg(0,"B");r.msg(0,valid);r.msg(who,uart(20,1));
+    assert.equal(r.all[1].inbox.at(-1),"E");
+  }
 });
