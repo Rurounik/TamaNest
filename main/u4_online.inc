@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Keep the socket on the UI side. Only advance a parked guest on its own
 // stack. Both endpoints must finish the last record before committing.
+#include "u4_link.h"
 typedef struct {
     U4Link link;
     IdPages pages;
