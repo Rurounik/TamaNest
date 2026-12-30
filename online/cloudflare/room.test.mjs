@@ -66,3 +66,24 @@ test("rate limit and invalid upgrade",async()=>{
  assert.equal((await ask("JD000012")).status,429);
  for(const s of ["HD1","JD0","JW123456","JDa00112"])assert.equal((await ask(s)).status,400);
 });
+test("route only the intended upgrade and never include a PIN in the upstream URL",async()=>{
+  let id,seat;
+  const env={
+    ATTEMPTS:{async limit(){return {success:true};}},
+    ROOMS:{idFromName:s=>s,get(name){
+      id=name;
+      return {fetch(url,{headers}){
+        assert.equal(url,"https://room/battle");
+        seat=headers["X-Seat"];
+        return new Response(null,{status:101});
+      }};
+    }}
+  };
+  for(const cmd of ["HD","JP001234"]) {
+    const res=await worker.fetch(new Request("https://server/battle",{headers:{Upgrade:"websocket","X-TamaNest":cmd}}),env);
+    assert.equal(res.status,101);
+    assert.match(id,/^dp1-[0-9]{6}$/);
+    assert.equal(cmd.slice(0,2)+id.slice(-6),seat);
+    if(cmd[0]==="J")assert.equal(seat,cmd);
+  }
+});
