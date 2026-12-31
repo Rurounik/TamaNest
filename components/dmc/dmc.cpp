@@ -215,6 +215,7 @@ struct Dmc {
         c.m_lcd_fill=[](void *p,uint16_t v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_fill_pixels(v,n);};
         c.m_lcd_push=[](void *p,const uint16_t *v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_push_pixels(v,n);};
         c.m_lcd_fill_opaque=c.m_lcd_push_opaque=&g;
+        c.color20=color20();
         c.wait_pc=ed->wait; c.blit_pc=ed->blit; c.band_pc=ed->blit && !color20()?ed->blit-0x26e:0;
         c.random_pc=0x200000u | c.read16(c.wait_pc+1);
         c.tick_addr=ed->tick; c.callset=ed->calls; c.pendulum=ed->pendulum;
@@ -261,8 +262,23 @@ static unsigned contact_base(const Dmc *d) {
         default: return 0xcb6;
     }
 }
+static uint8_t word_port(const Dmc *d) {
+    const auto r=d->g.ram;
+    if(!d->color20() || r[0xc88]!=0x0b || r[0xed8]!=6) return 0;
+    switch(r[0xf25]){
+    case 0: return DMC_PORT_OTHER;
+    case 1: return DMC_PORT_SINGLE;
+    case 2: case 3: return DMC_PORT_COPY;
+    case 4: return DMC_PORT_TAG;
+    default:return 0;
+    }
+}
 DmcPins dmc_pins(const Dmc *d) {
     const auto &g=d->g;
+    const auto &w=d->c.cable;
+    if(w.hold) return {0,true,false};
+    if(uint8_t mode=word_port(d))
+        return {mode,false,!w.incoming && (!w.seq || w.waiting)};
     DmcPins pins{0,(g.m_iob_direction&8)!=0,false};
     if(pins.driving || !(g.m_interrupt_ctrl&0x2000) || !dmc_screen_on(d)) return pins;
     const unsigned base=contact_base(d);
@@ -286,12 +302,30 @@ DmcPins dmc_pins(const Dmc *d) {
 // The guest still constructs all records, checks the opcode and checksum,
 // and computes the outcome. Reject malformed frames before writing any RAM.
 bool dmc_contact_read(const Dmc *d,uint8_t service,uint8_t *bytes) {
+    if(dmc_word_port(service)){
+        const auto &w=d->c.cable;
+        if(!d->color20() || !w.seq) return false;
+        uint16_t data[8]={0x4744,0x3032,uint16_t(0x30+w.seq-1),service,w.tx,w.role,0,0};
+        data[7]=digi_contact::checksum(data);
+        std::memcpy(bytes,data,sizeof data);
+        return true;
+    }
     return digi_contact::encode(d->g.ram+contact_base(d)+20,service,bytes);
 }
 bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
     const auto pins=dmc_pins(d);
     if(!pins.ready || !service || pins.service!=service) return false;
     uint16_t words[8];
+    if(dmc_word_port(service)){
+        auto &w=d->c.cable;
+        std::memcpy(words,bytes,sizeof words);
+        if(words[0]!=0x4744 || words[1]!=0x3032 || words[2]!=0x30+w.seq || words[3]!=service ||
+           words[5]!=(d->g.ram[0xf25]^(service==DMC_PORT_COPY)) || words[6] ||
+           words[7]!=digi_contact::checksum(words)) return false;
+        if(!w.seq) d->g.m_port_in[1]&=~8u;
+        w.incoming=true; w.rx=words[4]; ++w.seq;
+        return true;
+    }
     if(!digi_contact::decode(bytes,service,words)) return false;
     auto *rx=d->g.ram+contact_base(d);
     std::memcpy(rx+2,words,sizeof words);
@@ -368,6 +402,14 @@ bool dmc_step(Dmc *d,uint32_t us,uint8_t keys) {
 }
 bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSink emit) {
     auto &g=d->g; auto &c=d->c;
+    if(c.color20){
+        auto &w=c.cable;
+        const bool driving=w.hold!=0;
+        w.hold=w.hold>us?w.hold-us:0;
+        w.timeout=w.timeout>us?w.timeout-us:0;
+        if(word_port(d)) keys&=~1u; // reserve A for the online shortcut
+        else if(!driving && w.seq){w={}; g.m_port_in[1]|=8;}
+    }
     if(d->settings_us || (keys&DMC_SETTINGS))keys=settings_key(d,keys,us);
     // The three keys are active low. IOA1 is active HIGH and stays
     // low at rest, or the original BIOS keeps counting phantom shakes.
@@ -631,6 +673,8 @@ bool Dmc::restore(const Saved &s) {
        (s.regs.spi_tx_armed && (s.spi_next<s.now || s.spi_next>s.now+96000000))) return false;
     for(auto t:s.next) if(t>s.now+96000000) return false;
     if(!g.restore_state(s.regs)) return false;
+    c.cable={};
+    if(color20()) g.m_port_in[1]|=8;
     g.m_now=s.now; deadline=s.deadline; g.m_spi_tx_next=s.spi_next;
     for(int i=0;i<Gpce4::SRC_COUNT;i++) g.m_timers[i].next=s.next[i];
     *c.m_core=s.cpu;

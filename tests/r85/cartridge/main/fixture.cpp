@@ -55,7 +55,7 @@ extern "C" void app_main() {
     const bool jog=port.service==DMC_PORT_JOGRES;
     const bool xros=port.service==DMC_PORT_XROS;
     assert(d->color20() || d->bank_edition==1 || d->ed->prefix==0x9d67ab38u || xros || (jog && d->ed->pendulum));
-    const unsigned original=pet[4];
+    const unsigned original=pet[4],role=d->g.ram[0xf25];
     unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum || xros?11:12;
     int before=pet[count],score=pet[wins];
     printf("TN READY %c\n",port.service);
@@ -85,6 +85,11 @@ extern "C" void app_main() {
             if(f!=prev)frames++;
             prev=f;
             if(d->g.ram[m.home]!=4 || d->g.ram[m.home+1]!=4)continue;
+            if(port.service==DMC_PORT_COPY){
+                assert(pet[count]==before && pet[wins]==score && pet[4]==original);
+                printf("TN COPY %u %u %d\n",role,frames,ms);
+                fflush(stdout);return;
+            }
             if(jog && pet[4]!=original){
                 assert(frames>10 && !pet[m.flag]);
                 printf("TN EVOLVED %u %u %u %d\n",original,pet[4],frames,ms);

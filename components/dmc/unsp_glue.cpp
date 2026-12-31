@@ -996,6 +996,35 @@ static void paint(Gpce4 &soc,unsigned kind,unsigned y,unsigned height){
 // The clock animation repeatedly rebuilds glyph records and shifts
 // existing records (including disabled ones). Use the cartridge's own
 // dimensions and offset table. Slot 35 is the last slot before the count.
+bool unsp_device::cable_call(uint16_t target){
+    // The 20th and 1997 routines bit-bang *one* word. Keep the native
+    // record builder, opponent validation, rolls, checksums and results.
+    if(target!=0xe3e7 && target!=0xe469 && target!=0xe45f) return false;
+    auto &g=*static_cast<Gpce4*>(m_bus);
+    auto &w=cable;
+    auto r=m_core->m_r;
+    if(target==0xe3e7){
+        w.tx=uint16_t(r[REG_R1]); w.role=uint8_t(g.ram[0xf25]);
+        w.hold=12000; // visible across the longest 5 ms worker slice
+        ++w.seq;
+        r[REG_R1]=r[REG_R2]=0;
+    } else {
+        if(!w.waiting){w.waiting=true; w.timeout=1500000;}
+        if(!w.incoming && w.timeout){
+            add_lpc(-1); // retry this CALL, never step over a missing word
+            m_core->m_icount=-1;
+            return true;
+        }
+        r[REG_R1]=w.incoming?w.rx:0;
+        r[REG_R2]=w.incoming;
+        r[REG_R3]=0;
+        g.m_port_in[1]|=8;
+        w.incoming=w.waiting=false;
+    }
+    add_lpc(1);
+    return true;
+}
+
 bool unsp_device::sprite_numbered(unsigned delta){
     auto &soc=*static_cast<Gpce4*>(m_bus);
     auto sp=m_core->m_r[REG_SP]&65535;
