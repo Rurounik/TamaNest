@@ -54,7 +54,7 @@ extern "C" void app_main() {
     unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum || xros?11:12;
     int before=pet[count],score=pet[wins];
     printf("TN READY %c\n",port.service);
-    DcBattle b={d,port.service,0,false,false,false,false};
+    DcBattle b={d,port.service,0,false,false,false,0};
     while(!b.done){
         char in[34]={},out[34]={};
         int n=0;

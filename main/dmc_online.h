@@ -8,7 +8,8 @@
 typedef struct {
     Dmc *guest;
     uint8_t mode,turn;
-    bool started,first,done,extended;
+    bool started,first,done;
+    uint8_t jogress_group;
 } DcBattle;
 
 // Wire opcodes in the cartridge's contact record, distinct from room codes.
@@ -29,7 +30,7 @@ static inline unsigned dc_records(uint8_t mode)
 }
 static inline unsigned dc_net_count(const DcBattle *b)
 {
-    return b->extended?4:dc_records(b->mode);
+    return b->jogress_group?4:dc_records(b->mode);
 }
 static inline bool dc_net_port(DmcPins p)
 {
@@ -67,11 +68,13 @@ static inline bool dc_net_turn(DcBattle *b,uint8_t frame[DMC_PACKET])
 static inline bool dc_net_record(DcBattle *b,const uint8_t *p)
 {
     if(p[4]!=b->turn+dc_opcode(b->mode) || p[5])return false;
-    // 0x14/15 carry the native edition in word 3. Both partners must
-    // support 0x16/17. Check local and peer records in the same order.
+    // 0x14/15 carry the native edition in word 3. Only two matching
+    // extended groups request 0x16/17. The original trio and cross-group
+    // links finish after 0x15. Never substitute a character or edition.
     if(b->mode==DMC_PORT_JOGRES && b->turn<2){
-        bool extra=p[6]>=6 && p[7]==0;
-        b->extended=extra && (!b->turn || b->extended);
+        uint8_t group=p[7] || p[6]<3 ? 0 : p[6]<6 ? 1 : 2;
+        if(!b->turn)b->jogress_group=group;
+        else if(b->jogress_group!=group)b->jogress_group=0;
     }
     return true;
 }

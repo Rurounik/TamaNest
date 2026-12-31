@@ -736,10 +736,10 @@ test("Jogress rejects data before both approvals and a third payload",()=>{
   }
 });
 test("Jogress editions negotiate both directions across room hibernation",()=>{
-  for(const a of [0,5,6,7,8,9,11])for(const b of [0,5,6,7,8,9,11])for(const first of [0,1]){
+  for(const a of [0,1,2,3,4,5,6,7,8,9,11])for(const b of [0,1,2,3,4,5,6,7,8,9,11])for(const first of [0,1]){
     const {join,msg,all}=room();
     join("HJ");join("JJ");msg(first,"B");msg(1-first,"B");
-    const n=a>=6 && b>=6?4:2;
+    const n=(a>=6 && b>=6) || ([3,4,5].includes(a) && [3,4,5].includes(b)) ? 4 : 2;
     for(let t=0;t<n;t++){
       const f=frame("J",t,t%2?b:a);
       const who=first^(t%2);msg(who,f);

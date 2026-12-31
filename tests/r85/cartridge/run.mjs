@@ -79,12 +79,16 @@ try{
   assert.equal(await machines[1-first].read(),"WAIT");
   const digest=createHash("sha256");
   let count=4;
+  const ids=[];
   for(let turn=0;turn<count;turn++){
     const sender=first^(turn&1),other=1-sender;
     const tx=await machines[sender].read();
     assert.match(tx,/^TX F[a-f0-9]{32}$/);
     const frame=tx.slice(3);
-    if(mode==="J" && turn<2 && Buffer.from(frame.slice(1),"hex").readUInt16LE(6)<6)count=2;
+    if(mode==="J" && turn<2){
+      ids.push(Buffer.from(frame.slice(1),"hex").readUInt16LE(6));
+      if(turn===1 && !ids.every(v=>[3,4,5].includes(v)) && !ids.every(v=>[6,7,8,9,11].includes(v)))count=2;
+    }
     message(sender,frame);
     const rx=sockets[other].inbox.shift();
     assert.equal(rx,frame);

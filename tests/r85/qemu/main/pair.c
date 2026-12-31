@@ -41,7 +41,7 @@ static void network(void){
 }
 
 static unsigned scenario;
-static unsigned expected(uint8_t m){return m=='J' && scenario!=34?2:4;}
+static unsigned expected(uint8_t m){return m=='J' && scenario!=34 && scenario!=35?2:4;}
 struct Dmc {uint8_t mode,turn,ticks;bool done;};
 DmcPins dmc_pins(const Dmc *d){
     if(d->done || (d->turn+1==expected(d->mode) && !d->ticks))return (DmcPins){0};
@@ -91,7 +91,7 @@ static void sample(uint8_t mode,int turn,uint8_t *p){
     assert(turn>=0 && turn<4);
     memset(p,0,DMC_PACKET);memcpy(p,mode=='W'?"DGXW":mode=='D'?"DGCL":"DGpD",4);
     p[4]=dc_opcode(mode)+turn;
-    if(scenario>=32){p[6]=scenario==34?8+(turn&1):1;p[8]=2;p[10]=3;p[12]=4;}
+    if(scenario>=32){p[6]=scenario==34?8+(turn&1):scenario==35?3+(turn&1):scenario==36?5+(turn&1):1;p[8]=2;p[10]=3;p[12]=4;}
     else memcpy(p+6,records[scenario][turn],8);
     unsigned sum=0;
     for(int i=0;i<14;i+=2)sum+=p[i]+256*p[i+1];
@@ -204,7 +204,7 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=34);
+    assert(scenario<=36);
     if(scenario>=5 && scenario<=31){
         memcpy(pin,line+2,6);
         if(scenario>=25){
