@@ -815,6 +815,33 @@ static void fix_en_anim(void)
     ESP_LOGI(TAG, "Meets/On: English patch - 20 pet animation entries put back to the original frames (first at %06lx)", (unsigned long)at[0]);
 }
 
+/* Sanrio EN R37 RC1 placed two visit diary strings in writable bank
+ * 57. A normal format erases that bank. Appending a string of erased
+ * bytes would overwrite the guest's saved return address. Point only
+ * the matching table at its identical immutable entry. This view lives
+ * with the other translation overlays and never becomes a save sector. */
+static bool fix_visit_text(void)
+{
+    const unsigned b=0x1c;
+    const uint8_t *text=s_base[0x55],*copy=s_base[0x57];
+    if(s_rom_fp!=0xa0a9e45eu || !text || !copy || !s_base[b] || !s_base[0x16] ||
+       fnv(s_base[b],65536,2166136261u)!=0xc9d5c1e4u ||
+       fnv(s_base[0x16],65536,2166136261u)!=0x67f0c64bu ||
+       fnv(text,65536,2166136261u)!=0xa2c9ef82u ||
+       memcmp(text+0xe4ec,copy+0x5790,28) || memcmp(text+0xe4ec,copy+0x57b0,28))
+        return true;
+    if(!s_fix[b]){
+        s_fix[b]=heap_caps_malloc(65536,MALLOC_CAP_SPIRAM);
+        if(!s_fix[b])return false;
+        memcpy(s_fix[b],s_orig[b],65536);
+        s_orig[b]=t18_fblk[b]=s_fix[b];
+    }
+    const uint32_t entry=0x2055e4ecu;
+    memcpy(s_fix[b]+0x2d9c,&entry,4);
+    memcpy(s_fix[b]+0x2da0,&entry,4);
+    return true;
+}
+
 bool t18g_open(const uint8_t *const blk[128], void *state_mem)
 {
     { void t18_idle_reset(void), t18_memo_reset(void); t18_idle_reset(); t18_memo_reset(); }
@@ -824,6 +851,7 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     s_cow_fail = 0;
     fix_en_anim();
     s_rom_fp = blk[0] ? fnv(blk[0], 0x10000, 2166136261u) : 0;
+    if(!fix_visit_text()){t18g_close();return false;}
     /* Check immutable cartridge data, never a save's page overlays.
      * The reset block alone can be shared by different regional images. */
 #ifndef T18_NO_WG

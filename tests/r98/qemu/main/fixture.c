@@ -5,6 +5,7 @@
 #include "driver/uart.h"
 #include "esp_partition.h"
 #include "t18_wifi.h"
+#include "t18_nest_link.h"
 #include "mix_now.h"
 #include "t18_game.c"
 
@@ -153,6 +154,18 @@ void app_main(void){
                    (long long)elapsed,t18_xjit_on,(unsigned)s_xjx_bytes,
                    (unsigned)(t18_xj_runs-runs),(unsigned)(t18_xj_flushes-flushes));
             assert(interpreter || t18_xjit_on);
+            if((host&8) && keep && activity=='P'){
+                /* A complete PLAYDATE can outlive the wire by almost a
+                 * minute. Exercise the diary entry and the return home. */
+                for(int t=3000;t<57000;t+=2){
+                    t18link_service();
+                    t18g_run_us(2000,0);
+                }
+                uint32_t home_addr=t18g_home_byte();
+                assert(home_addr && t18g_ram_rd(home_addr)==1 && !t18link_on());
+                assert(interpreter || t18_xjit_on);
+                puts("TN PERF HOME");
+            }
             assert(t18g_snapshot());
             assert(!t18g_cow_fails());
             if(!interpreter){

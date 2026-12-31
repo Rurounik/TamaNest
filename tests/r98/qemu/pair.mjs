@@ -76,7 +76,8 @@ try{
     const seat=self.inbox.shift();
     assert(["S","W"].includes(seat));
     const profile=process.env.TN_INTERPRETER ? 2 : process.env.TN_FRAGMENTED ? 4 : 0;
-    m.send(String(profile+(seat==="S"?1:0)));
+    const checkHome=process.env.TN_VISIT ? 8 : 0;
+    m.send((profile+checkHome+(seat==="S"?1:0)).toString(16));
     for(;;){
       const cmd=await m.read();
       if(cmd.startsWith("DONE ")){
