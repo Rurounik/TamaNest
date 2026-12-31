@@ -22,6 +22,8 @@ static bool s_date_plus,s_emu_parked=true,s_present_on;
 static bool s_emu_lent,s_bt_lent,s_snap_req,s_save_hold;
 static Emu *s_emu,*s_emu_buf;
 static uint8_t *s_date;
+#define TN_ID_TASK 1
+static uint8_t id_kind;
 #include "plus_lcd_memory.inc"
 static MixCheckpoint *backup;
 static IdPages *pages;
@@ -82,6 +84,11 @@ void fixture_mix_end(char activity,bool keep)
     colour_restore();
     assert(!colour_external && s_date==s_emu->a0ram);
     assert(!id_pages && !tc_mix_tx && !tc_mix_rx);
+    // Stand in for the firmware page store while the game resumes.
+    id_pages_begin(pages,s_emu);
+    tc_ovl_evict=mix_wifi_evict;
     for(int i=0;i<1500;i++)assert(mix_wifi_run(s_emu,0));
+    assert(id_pages_ok(s_emu));
+    id_pages_end(true);
     assert(!s_emu->flash_lost_writes && heap_caps_check_integrity_all(true));
 }
