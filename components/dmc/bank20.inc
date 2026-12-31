@@ -3,7 +3,10 @@
 // Its old page can be stale. Never treat the paired partner as a backup.
 namespace {
 unsigned bank20_id(const Dmc *d,unsigned egg,unsigned species) {
-    if(!egg || egg>15 || species>=25)return DB_EMPTY;
+    // A fresh normal start uses egg code 0 for Ver.1. The JP1 selector
+    // uses 1 for that same egg. Preserve the exact code in words[18].
+    if(!egg)egg=1;
+    if(egg>15 || species>=25)return DB_EMPTY;
     unsigned id=d->rom.read16(0x23600+64*(egg-1)+2*species);
     return id<DB_20_COUNT?id:unsigned(DB_EMPTY);
 }
@@ -16,7 +19,8 @@ void bank20_observe(Dmc *d) {
         if(id<DB_20_COUNT)d->bank_seen[id/64]|=uint64_t(1)<<(id%64);
     };
     seen((p[1]>>4)&15,p+4);
-    seen(r[0xdba]&15,r+0xda4);
+    // On a C switch the ROM swaps the partners and their version nibbles.
+    if(r[0xdcb])seen((r[0xdcc]>>4)&15,r+0xda4);
 }
 bool bank20_art(Dmc *d,unsigned id,DbArt *art) {
     if(!art || id>=DB_20_COUNT || !d->good())return false;

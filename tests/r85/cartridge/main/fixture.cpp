@@ -65,6 +65,12 @@ extern "C" void app_main() {
         if(jp){
             press("AAAAAABAAAAAAB");wait(800);press("C");wait(5500);
             assert(d->g.ram[0xc88]==4);
+            auto origin=dmc_bank_info(d);
+            assert(origin.observed[0]==((1ull<<5)|(1ull<<23)));
+            press("C");wait(1000);press("C");wait(1000);
+            dmc_bank_ack(d);
+            assert(dmc_bank_info(d).observed[0]==origin.observed[0]);
+            press("C");wait(1000);
             press("AAAAAABAAABB");wait(4900);
             auto info=dmc_bank_info(d);
             assert(info.ready && info.backup.words[0]==5);
@@ -82,6 +88,17 @@ extern "C" void app_main() {
         }else{
             press("BBBBB");wait(800);press("C");wait(2000);press("B");wait(6800);
             assert(d->g.ram[0xc88]==3);
+            wait(71000);press("B");wait(1200);
+            press("AAAAAABAAABAAAB");wait(6000);
+            assert(dmc_bank_select20(d,3));
+            auto info=dmc_bank_info(d);
+            assert(info.ready && info.backup.words[0]==0 && info.backup.words[18]==0);
+            auto image=dmc_bank_prepare(d,&info.backup,false);
+            assert(image && dmc_bank_apply(d,image));
+            image=dmc_bank_prepare(d,&info.backup,true);
+            assert(image && dmc_bank_apply(d,image));
+            auto back=dmc_bank_info(d);
+            assert(back.ready && !memcmp(&info.backup,&back.backup,sizeof(DbPet)));
         }
         printf("TN BOOT %s\n",jp?"JP1 BANK":"NORMAL EGG");
         fflush(stdout);

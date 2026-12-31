@@ -186,6 +186,24 @@ static bool db_replace(const char *path,const void *data,size_t size)
     if(db_matches(path,data,size))return true;
     return db_stage(tmp,sizeof tmp,path,data,size) && db_install(path,tmp,data,size);
 }
+/* Keep one verified pre-upgrade book on the SD card. A replay already
+ * contains the exact post-transaction legacy bytes, before expansion. */
+static bool db_archive(const DbBook *b,const void *raw)
+{
+    if(b->magic==DB_TAG)return true;
+    const char *name=b->magic==DB_TAG_V1?DB_DIR "/bank-v1.bak":DB_DIR "/bank-v2.bak";
+    const size_t bytes=db_disk_size(b->magic);
+    struct stat st;
+    if(stat(name,&st)==0)return (size_t)st.st_size==bytes;
+    if(errno!=ENOENT)return false;
+    if(raw)return db_replace(name,raw,bytes);
+    void *disk=db_alloc(bytes);
+    if(!disk)return false;
+    bool ok=db_read(DB_BOOK,disk,bytes) && db_checksum(disk,bytes)==b->check &&
+            db_replace(name,disk,bytes);
+    heap_caps_free(disk);
+    return ok;
+}
 static bool db_apply_files(const DbJournal *j)
 {
     if(j->head.size && !db_replace(j->head.save,j+1,j->head.size))return false;
@@ -211,7 +229,12 @@ static bool db_recover(void)
         j->head.size==size-prefix && (!j->head.size || db_path_ok(j->head.save));
     if(ok){
         if(legacy && j->head.size)memmove(j+1,(uint8_t *)j+prefix,j->head.size);
-        ok=db_decode(&j->book,prefix-sizeof(DbHeader));
+        if(legacy){
+            uint32_t magic=prefix==old?DB_TAG_V1:DB_TAG_V2;
+            ok=j->book.magic==magic && j->book.check==db_checksum(&j->book,db_disk_size(magic)) &&
+               db_archive(&j->book,&j->book);
+        }
+        if(ok)ok=db_decode(&j->book,prefix-sizeof(DbHeader));
         if(ok && legacy){
             j->book.magic=DB_TAG;
             j->book.check=db_checksum(&j->book,sizeof j->book);
@@ -277,7 +300,7 @@ static bool db_journal_io(const char *path,bool write,const DbHeader *h,
 static DbResult db_commit(DbBook *b,const char *save,const void *image)
 {
     if(image && (!save || !db_path_ok(save)))return DB_REFUSED;
-    if(!db_unchanged(b))return DB_IO;
+    if(!db_unchanged(b) || !db_archive(b,NULL))return DB_IO;
     b->magic=DB_TAG;
     b->revision++;
     b->check=db_checksum(b,sizeof *b);
