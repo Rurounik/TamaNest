@@ -6,6 +6,7 @@
 #include "tc.h"
 /* All calls on guest owner task (or before starting/after stopping it). */
 int tc_dep_role(void);
+void tc_dep_checkpoint(void);
 bool tc_dep_begin(Emu *e,int role);
 void tc_dep_end(bool commit);
 unsigned tc_dep_take(uint8_t *b);

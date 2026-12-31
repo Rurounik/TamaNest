@@ -6,7 +6,7 @@ static EXT_RAM_BSS_ATTR struct {
     __typeof__(g_pn) pn;
     uint64_t due;
     uint32_t skipped;
-    bool irq, live;
+    bool irq, live, saved;
     uint8_t n, data[64];
 } dep;
 
@@ -30,14 +30,21 @@ static void dep_capture(void)
     g_pn.reg[8]=5;
 }
 
-bool tc_dep_begin(Emu *e,int role)
+void tc_dep_checkpoint(void)
 {
-    if(dep.live || g_pn.field || !e->dev.nfc_pn512 ||
-       (role?tc_dep_role()!=role:!tc_tn4u_field_ready()))return false;
+    if(dep.saved)return;
+    dep.saved=true;
     dep.pn=g_pn;
     dep.due=tn4u_adc_due;
     dep.irq=tn4u_irq_owned;
     dep.skipped=tn4u_skip_cycles;
+}
+
+bool tc_dep_begin(Emu *e,int role)
+{
+    if(dep.live || g_pn.field || !e->dev.nfc_pn512 ||
+       (role?tc_dep_role()!=role:!tc_tn4u_field_ready()))return false;
+    tc_dep_checkpoint();
     dep.live=true;
     dep.n=0;
     if(role>0)dep_capture();
@@ -47,7 +54,8 @@ bool tc_dep_begin(Emu *e,int role)
 
 void tc_dep_end(bool commit)
 {
-    if(!dep.live)return;
+    if(!dep.saved)return;
+    dep.saved=false;
     if(!commit){
         g_pn=dep.pn;
         tn4u_adc_due=dep.due;

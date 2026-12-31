@@ -148,15 +148,8 @@ static void plus_menu(void *arg)
     if(four){
         mode=tn4u_online_offer(s_emu);
         if(!mode || mode!=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE))return;
-        u4_dismiss=mode;
-        if(arg){
-            // Deferred until parked. Starting the touch chip costs 120 ms
-            // and the native game may otherwise expire during that delay.
-            PlusInput *input=arg;
-            s_touch_game=true;
-            touch_enable(true);
-            input->touch=true;
-        }
+        // A timed return may never fall through to HOST / JOIN.
+        if(arg && (!u4_returning(mode) || esp_timer_get_time()>=u4_dress.until))return;
     }else
 #else
     const bool four=false;
@@ -195,7 +188,7 @@ static void plus_menu(void *arg)
     if(four)resume=u4_rejoin(mode,pin,esp_timer_get_time());
 #endif
     if(!four && !irl_plus_stopped())error="RADIO BUSY";
-    else if(resume || dc_net_choose(pin,mode)){
+    else if(resume || (!arg && dc_net_choose(pin,mode))){
         irl_strip_release(true);
 #ifdef TN_ID_TASK
         if(!s_date_plus)error=id_connect(mode,pin);
@@ -250,19 +243,19 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     bool offer=allowed && __atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE) &&
         !s_shotbar_on && !s_low_exit && !s_power_req && !s_lcd_off_shown;
 #ifdef TN_4U_TASK
-    if(offer && !s_t18 && !input->touch && s_emu->dev.nfc_pn512 && !(s_keys&4)){
-        char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
-        if(mode && mode!='r' && mode!=u4_dismiss){
-            input->a=0;
-            s_btn_mask=0;
-            return emu_call_here(plus_menu,input);
-        }
-    }
+    bool four=!s_t18 && s_emu && s_emu->dev.nfc_pn512;
+    static int64_t touch_after;
 #endif
     if(input->touch!=offer){
         input->touch=offer;
         if(offer)s_touch_game=true;
         if(!s_shotbar_on)touch_enable(offer);
+#ifdef TN_4U_TASK
+        if(four && offer){
+            input->down=true;
+            touch_after=esp_timer_get_time()+60000;
+        }
+#endif
         if(!offer)s_touch_game=false;
     }
     int x=0,y=0;
@@ -271,17 +264,18 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     input->down=finger;
     bool hold=dc_net_hold(&input->a,offer,s_keys,now);
 #ifdef TN_4U_TASK
-    if(!s_t18 && s_emu->dev.nfc_pn512){
+    if(four){
         char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
-        static int64_t last_offer;
-        if(mode)last_offer=now;
-        // A cancelled transaction may retry ATR three times in 300 ms.
-        if(mode=='r' || (!mode && now-last_offer>350000))u4_dismiss=0;
-        // The native ATR window is shorter than a human reaction. Park
-        // immediately on the first offer, allow an explicit tap to retry.
-        hold=offer && mode && !(s_keys&4) &&
-            (mode=='r'?u4_request:mode!=u4_dismiss);
-        if(!mode || (offer && (hold || tap)))u4_request=false;
+        bool request=u4_request;
+        u4_request=false;
+        if(!offer || !mode || (s_keys&4))return false;
+        if(u4_returning(mode) && now<u4_dress.until){
+            s_btn_mask=0;
+            return emu_call_here(plus_menu,&u4_dress);
+        }
+        if(now<touch_after){input->down=true;tap=false;}
+        // The only shortcut is the explicit 4U WI-FI quick menu item.
+        hold=mode=='r' && request;
     }
 #endif
     if(!hold && !tap)return false;

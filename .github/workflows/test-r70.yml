@@ -1,4 +1,4 @@
-name: Digimon-Color R98 ON and Meets online
+name: Digimon-Color R99 4U and 4U+ rooms
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R98
+            rev: R99
           - board: lcd
-            rev: R98
+            rev: R99
     env:
       BOARD: ${{ matrix.board }}
     steps:

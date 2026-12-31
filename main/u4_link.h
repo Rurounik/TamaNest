@@ -53,6 +53,27 @@ static inline bool u4_accept(U4Link *u,unsigned n)
     return !u->pos && !u->ack && u4_record(u);
 }
 
+// Both players can select the same sending activity. After confirmation
+// only, let the joiner's ROM back out to its normal passive NFC listener.
+// C can cancel a choice, never buy, give, or accept a marriage. Work in
+// short slices and preserve the PN512 along with the guest on rollback.
+static inline int u4_listen(Emu *e,unsigned *elapsed,bool (*idle)(Emu *))
+{
+    if(!*elapsed)tc_dep_checkpoint();
+    for(unsigned i=0;i<24;i++){
+        unsigned t=(*elapsed)++;
+        if(t>=12500 || e->stopped)return U4_ERROR;
+        bool ready=idle(e);
+        uint8_t key=!ready && t>=420 && ((t-420)%180)<80 ? 4:0;
+        if(key!=e->btn_mask)periph_buttons(e,key);
+        if(ready)return U4_DONE;
+        unsigned hz=e->cmu.mclk_hz?e->cmu.mclk_hz:20000000;
+        if(tc_run(e,e->cycles+hz/1000+1))return U4_ERROR;
+        periph_rtc_ms(e);
+    }
+    return U4_MORE;
+}
+
 static inline bool u4_start(U4Link *u,Emu *e,char mode,uint8_t activity)
 {
     int role=u4_role(mode);

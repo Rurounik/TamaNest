@@ -43,3 +43,21 @@ static inline bool u4_rejoin(char mode,char pin[7],int64_t now)
     memcpy(pin,u4_dress.pin,7);
     return true;
 }
+
+// Guest task. Leave TOUCH on the game's own screen. Only its short NFC
+// timeout is parked. Home, BLE and BUMP do not use this window.
+typedef struct { int64_t end,seen; char mode; } U4Window;
+static inline bool u4_wait(U4Window *w,char mode,int64_t now,bool back)
+{
+    if(!mode || mode=='r'){
+        if(mode=='r' || now-w->seen>350000)w->mode=0;
+        return false;
+    }
+    if(w->mode!=mode){
+        w->mode=mode;
+        w->end=now+20000000;
+    }
+    w->seen=now;
+    if(back)w->end=0;
+    return now<w->end;
+}

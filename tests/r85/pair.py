@@ -78,6 +78,10 @@ pairs.extend([(9,L,A),(10,A,L),(11,A,L),(11,L,A),(11,A,A),(11,L,L),
               (12,A,A),(13,L,A),(14,A,L)])
 pairs.extend([(16,A,L),(17,L,A),(18,L,A),(19,A,L),(20,A,L)])
 pairs.extend([(21,A,L),(22,L,A),(23,L,A),(24,A,L)])
+cases += [(m,None) for m in ("xr","rx","gr","pp","am","xx","dd")]
+# Exercise number entry before the other families. These use the firmware's
+# own TLS stack, real keypad and both boards the user tried.
+pairs=[(25,A,A),(25,A,L),(26,L,A),(27,A,L),(28,A,A),(29,A,L),(30,A,L),(31,L,A)]+pairs
 for index,hb,jb in pairs:
     label,digest=cases[index]
     mode="P" if index==1 else "D"
@@ -99,6 +103,12 @@ for index,hb,jb in pairs:
             j.wait('TN PAIRED')
             h.wait('TN PAIRED')
             paired=time.monotonic()
+            if index>=25:
+                for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:
+                    board.wait('TN PASS '+role+' '+symbol)
+                    check_reserve(board,variant)
+                print("R99 4U",label,hb,"to",jb,"two S3s paired by keypad, both confirmed, records verified")
+                continue
             if index>=9:
                 turns=[50,74,154,192,266,154,0,158,158,154,230,256,154,154,154,154][index-9]
                 for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:

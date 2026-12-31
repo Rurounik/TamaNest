@@ -314,6 +314,14 @@ void tn4u_ble_cancel(void){atomic_store(&cancel,true);}
 bool tn4u_ble_busy(void){return atomic_load(&state)!=0||atomic_load(&bump_busy);}
 /* Only call on the guest task or while parked. Never infer a toy-to-toy
  * session from a phone/card polling loop or an unrecognised ROM. */
+bool tn4u_online_idle(Emu *e)
+{
+ return native_profile && mem_read32(e,0x4ffc)==native_profile->root &&
+    tn4u_room_idle(&room,e->a0ram,sizeof e->a0ram) &&
+    tn4u_native_eligible(native_profile,e->a0ram,sizeof e->a0ram) &&
+    e->lcd.disp_on && e->lcd.sleep_out && !e->flash_busy && !e->flash_autoselect &&
+    tc_tn4u_field_ready();
+}
 char tn4u_online_offer(Emu *e)
 {
  if(!native_ready || !native_profile || native_screen || boot_disabled ||

@@ -134,6 +134,7 @@ static uint8_t *s_snap;
 static bool s_snap_req,s_save_hold;
 static uint8_t *s_date;
 _Static_assert(PSA_ERROR_INSUFFICIENT_MEMORY==-141,"PSA memory status");
+#include "../r99/live.inc"
 #include "plus_online.inc"
 static void parked(void *arg){
     for(;;){plus_service();vTaskDelay(1);}
@@ -161,6 +162,8 @@ static void test_room_ui(void){
         s_emu->cmu.mclk_hz=18432000;
         s_emu->pc=host?0x02517f1e:0x0250bdb2;
         assert(ps_wait_mode(s_emu)==mode);
+    }else if(scenario>=25){
+        s_emu->dev.nfc_pn512=true;
     }else if(!s_date_plus){
         s_emu->ioram[0x277]=0x0c;
         s_emu->cmu.mclk_hz=18432000;
@@ -199,7 +202,15 @@ static void test_room_ui(void){
     internal_before=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     // Exercise a tap from STAND BY on both sides of the P's + iD L link.
     PlusInput input={0};
-    if(scenario>=21){
+    if(scenario>=25){
+        s_keys=0;
+        assert(!plus_poll(&input,esp_timer_get_time(),true));
+        assert(!plus_poll(&input,esp_timer_get_time()+250000,true));
+        assert(!step && !plus_reanchor && s_present_on);
+        screen_ready=true;
+        assert(plus_poll(&input,esp_timer_get_time()+500000,true));
+        assert(four_complete && !s_btn_mask && s_ready_new && !id_pages);
+    }else if(scenario>=21){
         s_keys=0;
         assert(plus_poll(&input,1000000,true));
         assert(input.touch && input.down);
@@ -212,6 +223,7 @@ static void test_room_ui(void){
     assert(s_emu==s_emu_buf && s_emu->lcd.gram==s_gram);
     assert(s_date==s_emu->dstram+0x16f && s_emu->fw_ptr==s_emu->a0ram+8);
     if(s_date_plus)assert(s_ready_new && record==5 && !pc_armed(s_emu) && !s_btn_mask);
+    else if(scenario>=25)assert(!irl_id && !irl_ps);
     else if(scenario==15){
         assert(s_ready_new && !irl_ps && !irl_id && !id_pages && !tc_pg_wptr && !tc_big_erase);
         assert(ps_verified==(host?78:63) && !s_btn_mask);

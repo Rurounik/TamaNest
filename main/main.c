@@ -70,10 +70,11 @@
 #define TN_PLUS_TASK 1
 #define TN_MEETS_TASK 1
 #define TN_4U_TASK 1
-static char u4_offer,u4_dismiss;
+static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
-#define TN_REVISION "R98"
+#include "tn4u/tn4u_core.h"
+#define TN_REVISION "R99"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -7000,7 +7001,8 @@ static void emu_task(void *arg)
     int64_t  irl_defer = 0;            /* (infrared link) lag put aside during an exchange, skipped after it */
     uint64_t plus_since=0;
     id_offer=0;
-    u4_request=false;u4_dismiss=0;u4_forget();
+    U4Window contact={0};
+    u4_request=false;u4_forget();
     __atomic_store_n(&u4_offer,0,__ATOMIC_RELEASE);
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     bool ps_visit_checked = false;      /* one verification per completed Designer exchange */
@@ -7071,6 +7073,9 @@ static void emu_task(void *arg)
         if(s_emu->dev.nfc_pn512){
             tn4u_ble_service(s_emu,now);
             char mode=s_time_warp==1?tn4u_online_offer(s_emu):0;
+            if(u4_wait(&contact,mode,now,(s_btn_mask&4)!=0)){
+                last=now;owed=0;
+            }else if(mode!='r')mode=0;
             __atomic_store_n(&u4_offer,mode,__ATOMIC_RELEASE);
             __atomic_store_n(&plus_offer,mode!=0,__ATOMIC_RELEASE);
         }
@@ -7314,6 +7319,8 @@ static void emu_task(void *arg)
 
                 if (mix && ((tc_mix_ir_enabled(s_emu) && !mix_guard) ||
                             (mix_guard && esp_timer_get_time()>=mix_poll))) break;
+                // Stop at the first ATR even during a frame catch-up.
+                if (s_emu->dev.nfc_pn512 && !contact.mode && tc_dep_role())break;
                 if (esp_timer_get_time() - now > 20000) break;   /* yield at least every 20 ms */
             }
             st_busy += esp_timer_get_time() - now;

@@ -65,11 +65,14 @@ try{
   console.log('ready',pair)
   for(let i=0;i<2;i++){
     assert.match(ready[i],/^READY [rgdsxaplm]$/);
-    const cmd="HJ"[i]+pair[i]+"000001";
+    const cmd="HJ"[i]+"n000001";
     assert.equal((await room.fetch(new Request("https://room/4u",{
       headers:{"X-Seat":cmd,"X-Follow":"1"}}))).status,101);
   }
-  assert.deepEqual(sockets[0].inbox.splice(0),["C000001","R"+pair]);
+  assert.deepEqual(sockets[0].inbox.splice(0),["C000001","P"]);
+  assert.deepEqual(sockets[1].inbox.splice(0),["P"]);
+  await message(1,"P"+pair[1]);await message(0,"P"+pair[0]);
+  assert.deepEqual(sockets[0].inbox.splice(0),["R"+pair]);
   assert.deepEqual(sockets[1].inbox.splice(0),["R"+pair]);
   message(0,"B");message(1,"B");
   for(;;){
@@ -95,9 +98,9 @@ try{
       const recv=Buffer.concat(active[1-tx].inbox.splice(0).map(v=>{assert(v instanceof ArrayBuffer);return Buffer.from(v)}));
       assert.equal(recv.compare(data),0);bytes+=n;
       r.send(n.toString(16).padStart(4,"0"));
-      for(let i=0;i<n;i+=192){
+      for(let i=0;i<n;i+=48){
         assert.equal(await r.read(),'NEXT');
-        r.send(recv.subarray(i,i+192).toString('hex'));
+        r.send(recv.subarray(i,i+48).toString('hex'));
       }
       tx=1-tx;console.log("received",j,n);
     }

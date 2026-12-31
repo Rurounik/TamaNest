@@ -5,6 +5,7 @@
 void tn4u_ble_begin(Emu *e, const char *rom_path);
 void tn4u_dress_follow(bool listen);
 char tn4u_online_offer(Emu *e);
+bool tn4u_online_idle(Emu *e);
 void tn4u_ble_service(Emu *e, long long now);
 void tn4u_ble_end(void);
 bool tn4u_ble_touch_allowed(void);

@@ -82,7 +82,7 @@ static void four_test(Emu *e,const uint8_t *src)
                 assert(n && n<=U4_MAX);
                 for(unsigned j=0;j<n;){
                     puts("TN NEXT");
-                    unsigned end=n-j>192?j+192:n;
+                    unsigned end=n-j>48?j+48:n;
                     for(;j<end;j++){
                         unsigned h=hex_digit();
                         u->data[j]=h*16+hex_digit();

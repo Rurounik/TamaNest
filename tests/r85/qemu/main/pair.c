@@ -52,6 +52,7 @@ bool dmc_step(Dmc *d,uint32_t elapsed,uint8_t k){
     return true;
 }
 static unsigned scenario;
+static bool screen_ready;
 static void sample(uint8_t mode,int turn,uint8_t *p){
     // Four payloads from each offline cartridge test. No IDs or save data.
     static const uint8_t records[5][4][8]={
@@ -135,7 +136,7 @@ static void vlcd_rect(int x,int y,int w,int h,int c){
 static int connected,step;
 static char pin[7],role,mode;
 static void vlcd_text(int x,int y,const char *s,int c){
-    if(!strcmp(s,"CONNECTED") || !strcmp(s,"B START") || !strcmp(s,"B MARRY?")){connected=1;puts("TN PAIRED");}
+    if(!strcmp(s,"B RECEIVE?") || !strcmp(s,"B SEND?") || !strcmp(s,"CONNECTED") || !strcmp(s,"B START") || !strcmp(s,"B MARRY?")){connected=1;puts("TN PAIRED");}
     if(!strcmp(s,"ERROR"))puts("TN ERROR");
     if(y==68 && strlen(s)==6 && strspn(s,"0123456789")==6){
         printf("TN PIN %s\n",s);fflush(stdout);
@@ -150,6 +151,7 @@ static uint8_t keys_poll(void){
     return s_keys=0;
 }
 static bool touch_panel(int *x,int *y){
+    if(scenario>=25 && step==0 && !screen_ready)return false;
     if(scenario>=21 && step==0){*x=240;*y=240;return true;}
     if(step%2)return false;
     if(step==2 && scenario!=15){*x=240;*y=role=='H'?150:300;return true;}
@@ -180,6 +182,8 @@ static int wifi_connect(const char *s,const char *p,int ms,const char **why){
     return xSemaphoreTake(ip,pdMS_TO_TICKS(ms))==pdTRUE?ESP_OK:ESP_FAIL;
 }
 static void wifi_off(void){if(scenario>=9)puts("TN CLOSED");}
+#define TN_4U_TASK 1
+#include "u4_dress.h"
 #include "dmc_online.inc"
 #include "../../../r86/replay.inc"
 
@@ -196,10 +200,14 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=24);
+    assert(scenario<=31);
     if(scenario>=5){
         memcpy(pin,line+2,6);
-        if(scenario==15){
+        if(scenario>=25){
+            s_date_plus=false;
+            u4_offer=mode=four_pairs[scenario-25][role=='J'];
+            test_room_ui();
+        }else if(scenario==15){
             s_date_plus=false;id_kind=M_PS;
             id_offer=mode=role=='H'?'4':'W';
             test_room_ui();

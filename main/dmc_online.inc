@@ -302,11 +302,11 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
         bool ps=strchr("WSNAOQ",mode)!=NULL || (mode>='2' && mode<='4');
         bool stream=strchr("IVLGRFMUB",mode)!=NULL;
 #ifdef TN_4U_TASK
-        if(u4_returning(mode))
+        if(four && u4_returning(mode))
             snprintf(header,sizeof header,"X-TamaNest: VZ%c%.6s%.32s\r\n",mode,pin,u4_dress.key);
         else
 #endif
-        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",four?"V":stream?"9":ps?"P":"",pin[0]?'J':'H',mode,pin);
+        snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",four?"V":stream?"9":ps?"P":"",pin[0]?'J':'H',four?'n':mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
         esp_transport_ws_set_path(ws,mode=='Z'?"/meets":battle?"/battle":four?"/4u":stream?"/id":ps?"/ps":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
@@ -342,6 +342,14 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
             int status=esp_transport_ws_get_upgrade_request_status(ws);
             dc_net_diagnose(dc_net_detail,rc,e,code,flags,status);
             error=dc_net_detail;
+#ifdef TN_4U_TASK
+            if(four){
+                if(status==404)error=u4_returning(mode)?"RETURN EXPIRED":"ROOM NOT FOUND";
+                if(status==409)error="ROOM IN USE";
+                if(status==410)error="ROOM EXPIRED";
+                if(status==412)error="UPDATE BOTH TO R99";
+            }
+#endif
 #ifdef TN_PLUS_TASK
             if(!battle && status<=0 && !flags &&
                (code==PSA_ERROR_INSUFFICIENT_MEMORY || code==-PSA_ERROR_INSUFFICIENT_MEMORY)){
