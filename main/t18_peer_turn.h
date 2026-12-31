@@ -15,19 +15,21 @@ typedef struct {
     uint64_t sent_cycle;
     int64_t deadline;
     uint8_t pos,addr,ctrl,last;
-    bool arm,waiting,paused;
+    bool arm,waiting,paused,escape;
     unsigned expired;
 } tn_turn;
 static inline void tn_turn_tx(tn_turn *g,uint8_t b){
     if(b==0xc0){
         g->pos=1;
-        g->arm=g->waiting=false;
+        g->escape=g->arm=g->waiting=false;
     }else if(b==0xc1){
-        g->last=g->pos==4 && (g->addr==4 || g->addr==5) ? g->ctrl : 0;
-        g->arm=g->pos==4 && (g->addr==4 || g->addr==5) && (g->ctrl&0x11)==0x10;
+        /* 0xfe/ff are discovery broadcasts. Session addresses vary. */
+        g->last=g->pos==4 && g->addr<0xfe ? g->ctrl : 0;
+        g->arm=(g->last&0x11)==0x10;
         g->pos=0;
     }else if(g->pos==1){
-        g->addr=b;g->pos=2;
+        if(!g->escape && b==0x7d){g->escape=true;return;}
+        g->addr=g->escape?b^0x20:b;g->pos=2;
     }else if(g->pos==2){
         g->ctrl=b;g->pos=3;
     }else if(g->pos==3)g->pos=4;

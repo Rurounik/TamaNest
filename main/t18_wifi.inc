@@ -20,6 +20,7 @@ bool t18_wifi_begin(T18Wifi *w,bool host)
 {
     if(state!=IDLE || w->active || !t18g_checkpoint())return false;
     w->activity=t18g_ir_activity();
+    w->address=4;
     w->active=true;
     w->host=host;
     w->wait=!host;
@@ -69,35 +70,65 @@ static unsigned on_seal(uint8_t *p,unsigned n,uint16_t f)
     return n;
 }
 
-// The initiator can release its separate IAS channel mid-GET. If a burst
-// is already in flight, consume that supervisory exchange locally. Only
-// the initiator's N(S) and its peer's N(R) then differ by one, modulo 8.
-// Verify the original FCS first. Do not touch OBEX or unnumbered frames.
-static unsigned on_number(uint8_t *p,unsigned n,bool inbound)
+// The initiator chooses a fresh IrLAP address, including after a visit.
+// Keep 04/05 on the wire and at the other ROM. Translate just the host's
+// SNRM offer and subsequent addresses, including locally resolved turns.
+// The IAS channel can also close mid-GET. In that case its local turn
+// offsets N(S)/N(R) by one, modulo 8. Never change the OBEX data.
+static unsigned on_route(T18Wifi *w,uint8_t **frame,unsigned n,bool inbound,bool shift)
 {
-    if(n<6 || p[0]!=0xc0 || (p[2]&1))return n;
-    if(p[1]!=(inbound?4:5) || (p[2]&0x11)!=0x10 || n>1090)return 0;
-    uint8_t ctrl=inbound?p[2]+32:(p[2]&0xf0)|((p[2]+14)&14);
-    uint16_t before=0xffff,after=0xffff;
-    unsigned stop[2]={0,0};
-    for(unsigned i=1;i<n-1;i++){
-        uint8_t b=p[i];
-        unsigned start=i;
-        if(b==0x7d){
+    uint8_t *p=*frame;
+    if(!w->host)return n;
+    unsigned at=0;
+    if(!inbound && n>=28 && p[10]==0xc0 && p[11]==0xff && p[12]==0x3f){
+        // A final discovery broadcast and SNRM share a single UART slice.
+        const uint8_t *end=memchr(p,0xc1,n);
+        if(!end)return 0;
+        at=(unsigned)(end+1-p);
+        if(at==n)return n;
+    }
+    while(at<n && p[at]==0xff)at++;
+    if(at+6>n || p[at]!=0xc0 || p[n-1]!=0xc1)return 0;
+    bool bind=!inbound && p[at+1]==0xff && p[at+2]==0x93;
+    if(!bind && ((w->address==4 && !shift) || p[at+1]>=0xfe))return n;
+    if(n>sizeof(w->adjusted)-8)return 0;
+    unsigned j=at+1,words=0,stop[2]={0,0};
+    uint8_t *out=w->adjusted,address=w->address;
+    memcpy(out,p,j);
+    uint16_t before=0xffff,after=0xffff,tail[2]={0,0};
+    for(unsigned i=j;i<n-1;i++,words++){
+        uint8_t v=p[i];
+        if(v==0x7d){
             if(++i>=n-1)return 0;
-            b=p[i]^0x20;
+            v=p[i]^0x20;
+        }else if(v==0xc0 || v==0xc1)return 0;
+        before=on_crc(before,v);
+        if(bind && words==10){
+            if((v&1) || v==0xfe)return 0;
+            address=v;v=4;
+        }else if(!bind && !words){
+            if(v!=(inbound?4:(address|1)))return 0;
+            v=inbound?address:5;
+        }else if(!bind && words==1 && shift && !(v&1)){
+            if(!(v&0x10))return 0;
+            v=inbound?v+32:(v&0xf0)|((v+14)&14);
         }
-        before=on_crc(before,b);
-        stop[0]=stop[1];stop[1]=start;
+        // Keep the offset and CRC immediately preceding the two FCS bytes.
+        stop[0]=stop[1];stop[1]=j;
+        tail[0]=tail[1];tail[1]=after;
+        after=on_crc(after,v);
+        if(v==0xc0 || v==0xc1 || v==0x7d){out[j++]=0x7d;v^=0x20;}
+        out[j++]=v;
     }
-    if(before!=0xf0b8 || stop[0]<3)return 0;
-    p[2]=ctrl;
-    for(unsigned i=1;i<stop[0];i++){
-        uint8_t b=p[i];
-        if(b==0x7d)b=p[++i]^0x20;
-        after=on_crc(after,b);
-    }
-    return on_seal(p,stop[0],after);
+    if(before!=0xf0b8 || words<(bind?13u:4u))return 0;
+    w->address=address;
+    *frame=out;
+    return on_seal(out,stop[0],tail[0]);
+}
+static bool on_inject(T18Wifi *w,uint8_t *p,unsigned n,bool shift)
+{
+    n=on_route(w,&p,n,true,shift);
+    return n && nest_ir_push(&w->rx,p,n);
 }
 
 // A full non-final OBEX PUT or GET body always requires just a Continue
@@ -118,6 +149,23 @@ static unsigned on_ack(const uint8_t *p,unsigned n,uint8_t *out)
     return on_seal(out,9,f);
 }
 
+/* Device IDs can also contain escaped octets after the first visit. */
+static int on_xid_slot(const uint8_t *p,unsigned n)
+{
+    if(n<28 || p[10]!=0xc0 || p[11]!=0xff || p[12]!=0x3f)return -1;
+    unsigned i=13;
+    for(int j=0;j<11;j++){
+        if(i>=n-1)return -1;
+        int b=p[i++];
+        if(b==0x7d){
+            if(i>=n-1)return -1;
+            b=p[i++]^0x20;
+        }
+        if(j==10)return b;
+    }
+    return -1;
+}
+
 static bool on_receive(T18Wifi *w)
 {
     if(!w->pos)w->pos=1;
@@ -127,15 +175,10 @@ static bool on_receive(T18Wifi *w)
     if(!end || end-p<5)return false;
     unsigned n=(unsigned)(end-p)+1;
     w->pos+=n;
-    if(w->shift){
-        if(n>1090)return false;
-        memcpy(w->adjusted,p,n);
-        unsigned m=on_number(w->adjusted,n,true);
-        if(!m || !nest_ir_push(&w->rx,w->adjusted,m))return false;
-    }else if(!nest_ir_push(&w->rx,p,n))return false;
+    if(!on_inject(w,p,n,w->shift))return false;
     // The final XID broadcast and SNRM can share a UART slice. The
     // receiver needs time to re-arm after the broadcast, even on fast Wi-Fi.
-    if(n>=28 && p[10]==0xc0 && p[11]==0xff && p[12]==0x3f && p[23]==0xff){
+    if(on_xid_slot(p,n)==0xff){
         if(w->pos>=w->nin || w->frames!=1)return false;
         w->delay=55;
         return true;
@@ -180,14 +223,14 @@ static int on_advance(T18Wifi *w)
         if(!n || w->txbuf[n-1]!=0xc1)continue;
         uint8_t *p=w->txbuf;
         if(!w->frames && w->host && w->activity=='I' &&
-           (n<28 || p[10]!=0xc0 || p[11]!=0xff || p[12]!=0x3f || p[23]!=0)){
+           on_xid_slot(p,n)!=0){
             // The native Invite starts discovery without a second B.
             // Resume at the next full inquiry if the tap split a burst.
             w->tx.tail=w->tx.head=0;
             continue;
         }
         if(n<6 || nest_ir_count(&w->rx))return ON_ERROR;
-        if(n>=28 && p[10]==0xc0 && p[11]==0xff && p[12]==0x3f && p[23]==0xff &&
+        if(on_xid_slot(p,n)==0xff &&
            !memchr(p,0xc1,n-1))continue;
         w->tx.tail=w->tx.head=0;
         w->frames++;
@@ -198,13 +241,13 @@ static int on_advance(T18Wifi *w)
         t18g_run_us(1000,0);
         w->ms++;
         if(nest_ir_count(&w->tx) || t18g_cow_fails())return ON_ERROR;
-        if(w->shift && !(n=on_number(p,n,false)))return ON_ERROR;
+        if(!(n=on_route(w,&p,n,false,w->shift)))return ON_ERROR;
         if(w->check){
             if(!w->shift && w->host && n==10 && p[1]==5 && p[2]==w->expected[2] &&
                !memcmp(p+3,"\x80\x01\x02\x01",4)){
                 uint8_t rr[8]={0xc0,4,(uint8_t)(0x11|(((p[2]&14)+2)<<4))};
                 unsigned size=on_seal(rr,3,on_crc(on_crc(0xffff,4),rr[2]));
-                if(!nest_ir_push(&w->rx,rr,size))return ON_ERROR;
+                if(!on_inject(w,rr,size,false))return ON_ERROR;
                 w->shift=true;
                 continue;
             }
@@ -218,7 +261,7 @@ static int on_advance(T18Wifi *w)
         w->nout+=n;
         unsigned ack=on_ack(p,n,w->expected);
         if(ack){
-            if(!nest_ir_push(&w->rx,w->expected,ack))return ON_ERROR;
+            if(!on_inject(w,w->expected,ack,false))return ON_ERROR;
             if(w->nout<=ON_CAP-1040)continue;
             w->out[0]=1;
         }else{

@@ -9,6 +9,7 @@ typedef struct {
     uint8_t in[ON_CAP+1],out[ON_CAP],expected[16];
     unsigned pos,nin,nout,check,ms,idle,delay,frames;
     char activity;
+    uint8_t address;
     bool shift,host,wait,disc,final,started,active;
     int result;
 } T18Wifi;
