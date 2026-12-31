@@ -91,14 +91,19 @@ static const char *on_connect(T18Wifi *w,const char *pin)
     wifi_txt_import();
     if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     portal_prepare();
-    bool lent=t18_bt_lend_memory();
+    /* Keep the warm full cache when there is room. For leaner boards,
+     * leave a small executable arena available through the exchange. */
+    if(heap_caps_get_free_size(T18_FAST)<80*1024 || heap_caps_get_largest_free_block(T18_FAST)<16384)
+        t18_bt_lend_memory();
     dc_release_keys();
     const char *error="WI-FI FAILED";
-    if(colour_station(&error)==ESP_OK)
+    g_wifi_t18=true;
+    esp_err_t station=colour_station(&error);
+    g_wifi_t18=false;
+    if(station==ESP_OK)
         error=colour_room('Z',pin,w,on_exchange,&w->started);
     else if(!error)error="WI-FI FAILED";
     wifi_off();
-    if(lent)t18_bt_unlend_memory();
     return error;
 }
 
@@ -111,6 +116,8 @@ static void on_menu(void *arg)
     if(!activity)return;
     plus_reanchor=true;
     s_btn_mask=0;
+    t18_wifi_hold=true;      /* avoid a restore/reloan on the ESP-NOW handoff */
+    t18_peer_strip(true);    /* acknowledged by the AMOLED presenter while still running */
     s_present_on=false;
     while(s_presenting)vTaskDelay(1);
     s_vlcd_direct=true;
@@ -148,5 +155,8 @@ static void on_menu(void *arg)
     s_clock_redraw=s_bars_redraw=s_show_all=s_bat_redraw=true;
     s_present_on=true;
     xSemaphoreGive(s_present_req);
+    t18_wifi_hold=false;
+    t18_peer_strip(false);
+    t18_bt_unlend_memory();
     pm_hold(s_pm_ui,false);
 }

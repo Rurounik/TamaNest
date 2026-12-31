@@ -74,7 +74,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R99"
+#define TN_REVISION "R100"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -7961,6 +7961,7 @@ static void t18_emu_task(void *arg)
     int64_t dg_last = 0, dg_gap = 0, dg_step = 0, dg_nap = 0, dg_out = 0, dg_napmax = 0; int dg_naps = 0, dg_longnaps = 0;   /* longest gap between steps / step, time napping / outside */
     t18g_set_cpu_k(cpu_k);
     { extern uint32_t t18_hle_q, t18_fp_q; t18_hle_q = 16; t18_fp_q = 16; }
+    int64_t offer_due=0;
     int r02_mode=-1, r02_rate=0;
     int64_t held_us = 0;                         /* R65, time to settle while the toy is powered down */
     bool peer_lock = false;                       /* (Rurounik R26) a nest-to-nest link holds the native CPU ratio */
@@ -7992,7 +7993,14 @@ static void t18_emu_task(void *arg)
                 int64_t s0_ = esp_timer_get_time();
                 if (dg_last && s0_ - dg_last > dg_gap) dg_gap = s0_ - dg_last;   /* (2026-12-03 diagnostics) */
                 t18link_service();                          /* phone BLE or automatic native UART bridge */
-                __atomic_store_n(&plus_offer,t18link_wifi_ready(),__ATOMIC_RELEASE);
+                /* Only the touch hint is sampled. Recheck the live ROM at entry. */
+                if(!t18link_on()){
+                    if(offer_due)__atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
+                    offer_due=0;
+                }else if(s0_>=offer_due){
+                    __atomic_store_n(&plus_offer,t18link_wifi_ready(),__ATOMIC_RELEASE);
+                    offer_due=s0_+16000;
+                }
                 if (peer_strip_request && !t18link_on()) t18_peer_strip(false);
                 if (peer_lock != t18link_peer_active()) {
                     peer_lock=t18link_peer_active();
@@ -8117,7 +8125,11 @@ static void t18_emu_task(void *arg)
                 if (wake && lit) s_t18_wake_pic0=s_t18_pic_n;
                 bool r02_publish=false, changed=false, repeat=false;
                 const uint16_t *pic = t18g_take_view(&repeat);
-                if (pic) {
+                if (pic && repeat && !s_show_all && !s_lcd_off_shown && !wake) {
+                    /* A stable probe is also a wake heartbeat. Nothing
+                     * to hand to the presenter, keep its mutex free. */
+                    s_t18_pic_n++;
+                } else if (pic) {
                     /* The display and producer exchange ownership only
                      * inside the same lock used to take a snapshot. */
                     xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
@@ -8261,6 +8273,12 @@ static void t18_emu_task(void *arg)
                 last=adapt_t=esp_timer_get_time();owed=0;ad_busy=0;
                 key_hold=false;gmask=0;gm_until=0;
                 t18_note=(StableNote){0};
+                /* A room can take minutes. Start a fresh pacing window. */
+                behind_t0=owed_prev=boost_t0=offer_due=0;
+                boost_end=home_end=0;
+                cpu_ok=0;cpu_k=k_min=k_max=4;t18g_set_cpu_k(cpu_k);
+                sv_prev=t18_fp_calls;sv_on=false;
+                st_g0=gns;st_busy=0;st_t0=last;
                 plus_reanchor=false;
             }
             s_emu_job=NULL;s_emu_job_done=true;
@@ -8366,102 +8384,7 @@ static void t18_emu_task(void *arg)
     s_emu_task_alive = false;
     emu_task_end();
 }
-/* 2026-12-03: extra internal RAM pieces for the T18 translator's code (the owner's session runs ~113 KB of translated
- * code, the colour core's block holds ~57 KB). A reserve stays free for the sound driver and the SD card (saves). */
-#define XJX_RESERVE (20 * 1024)   /* (2026-12-03: 24 -> 20 KB; the game had 53 KB free, largest 23.5 KB, and got nothing) */
-#define XJX_KEEP_BLOCK (8 * 1024)
-static void *s_xjx[6]; static int s_xjx_n; static uint32_t s_xjx_bytes; static void *s_xjp[2];
-#define XJP_USE 0   /* 2026-12-03: PSRAM pieces made the owner's session slower (108.7 vs 93 s): off */
-#define XJP_BYTES (124 * 1024 + 64)   /* the translator's PSRAM pieces (2) */
-static uint32_t s_xjx_reserve = XJX_RESERVE;   /* (the bench lowers it to test the pieces) */
-static void t18_extra_cache(void)
-{
-    void t18_xjit_add_cache(void *, uint32_t), t18_xjit_add_cache_ext(void *, uint32_t);
-    for (int i = 0; i < 2 && XJP_USE; i++) { if (!s_xjp[i]) s_xjp[i] = heap_caps_aligned_alloc(64, XJP_BYTES, MALLOC_CAP_SPIRAM); if (s_xjp[i]) t18_xjit_add_cache_ext(s_xjp[i], XJP_BYTES); }
-    if (!s_xjx_n) {
-        s_xjx_bytes = 0;
-        while (s_xjx_n < 6) {
-            size_t fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            size_t lb = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            if (fr < s_xjx_reserve + 8192) break;
-            size_t take = lb; if (fr - take < s_xjx_reserve) take = fr - s_xjx_reserve;
-            if (take < 8192) break;
-            void *p = heap_caps_malloc(take, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            ESP_LOGI(TAG, "  translator piece: free %u, largest %u -> take %u: %s", (unsigned)fr, (unsigned)lb, (unsigned)take, p ? "ok" : "failed");
-            if (!p) break;
-            if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < XJX_KEEP_BLOCK) {
-                /* (taking the whole block left no XJX_KEEP_BLOCK piece: take less of it, the rest stays free) */
-                heap_caps_free(p);
-                if (take < XJX_KEEP_BLOCK + 512 + 8192) break;
-                take -= XJX_KEEP_BLOCK + 512;
-                p = heap_caps_malloc(take, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-                if (!p) break;
-                if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < XJX_KEEP_BLOCK) { heap_caps_free(p); break; }
-            }
-            s_xjx[s_xjx_n++] = p; s_xjx_bytes += (uint32_t)take;
-        }
-    }
-    for (int i = 0; i < s_xjx_n; i++) t18_xjit_add_cache(s_xjx[i], (uint32_t)heap_caps_get_allocated_size(s_xjx[i]));
-    ESP_LOGI(TAG, "T18 translator extra pieces: %d internal, %u bytes, PSRAM %s | internal free now %u, largest %u",
-             s_xjx_n, (unsigned)s_xjx_bytes, s_xjp[1] ? "2 x 124 KB" : s_xjp[0] ? "124 KB" : "none", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-}
-/* 2026-12-03 MyMeets (t18_ble.c): when Bluetooth does not start for lack of fast memory, the translator pauses and lends
- * its code block (the colour core's s_emu_buf); given back when Bluetooth is off. Emulator task only. */
-static bool s_bt_lent, s_bt_shrunk;
-static void t18_extra_cache_free(void);
-bool t18_bt_lend_memory(void)
-{
-    extern int t18_xjit_on; void t18_xjit_free(void);
-    if (!t18_xjit_on || !s_emu_buf || s_emu_lent || s_bt_lent) return false;   /* (without the translator the core's state may be in it) */
-    t18_xjit_on = 0; t18_xjit_free(); t18_extra_cache_free();
-    heap_caps_free(s_emu_buf); s_emu_buf = NULL; s_bt_lent = true;
-    return true;
-}
-void t18_bt_unlend_memory(void)
-{
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void);
-    if (!s_bt_lent) return;
-    s_bt_shrunk = false;                           /* (its extra pieces come back with it below) */
-    s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    t18_peer_strip(false);   /* reserve the strip before refilling optional caches */
-    if (s_emu_buf) {
-        extern int t18_xjit_cache_ready(void);
-        s_bt_lent=false; t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
-        if (t18_xjit_cache_ready()) { t18_extra_cache(); t18_xjit_on=1; }
-        else { t18_xjit_free(); t18_xjit_on=0; }
-    }
-    ESP_LOGI(TAG, "MyMeets: translator memory back: %s", s_emu_buf ? "yes" : "NO (the game runs without it; TamaNest restarts after the game)");
-}
-/* (2026-12-16) before lending: the translator gives back its EXTRA pieces and keeps running in its main block (the
- * pieces had grown to take the internal RAM freed for Bluetooth). Emulator task only. t18_bt_unshrink_memory puts
- * them back after Bluetooth. */
-bool t18_bt_shrink_memory(size_t peer_need)
-{
-    if (peer_need) {
-        t18_peer_strip(true);
-        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= peer_need)
-            return false;  /* enough now, keep all translated code */
-    }
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void); extern int t18_xjit_cache_ready(void);
-    if (!t18_xjit_on || !s_emu_buf || s_emu_lent || s_bt_lent || s_bt_shrunk || !s_xjx_n) return false;
-    t18_xjit_on = 0; t18_xjit_free(); t18_extra_cache_free();
-    t18_xjit_set_cache(s_emu_buf, sizeof(Emu));
-    if (t18_xjit_cache_ready()) t18_xjit_on = 1; else t18_xjit_free();
-    s_bt_shrunk = true;
-    return true;
-}
-void t18_bt_unshrink_memory(void)
-{
-    extern int t18_xjit_on; void t18_xjit_set_cache(void *, uint32_t), t18_xjit_free(void); extern int t18_xjit_cache_ready(void);
-    if (!s_bt_shrunk) return;
-    t18_peer_strip(false);
-    s_bt_shrunk = false;
-    if (!s_emu_buf || s_bt_lent) return;
-    t18_xjit_on = 0; t18_xjit_free();
-    t18_xjit_set_cache(s_emu_buf, sizeof(Emu));
-    if (t18_xjit_cache_ready()) { t18_extra_cache(); t18_xjit_on = 1; } else t18_xjit_free();
-}
-static void t18_extra_cache_free(void) { for (int i = 0; i < s_xjx_n; i++) heap_caps_free(s_xjx[i]); s_xjx_n = 0; s_xjx_bytes = 0; for (int i = 0; i < 2; i++) { heap_caps_free(s_xjp[i]); s_xjp[i] = NULL; } }
+#include "t18_cache.inc"
 static void game_stop(void);
 static void r02_t18_worker(void *arg)
 {
@@ -8497,25 +8420,8 @@ static bool t18_start(const char *filename)
     static EXT_RAM_BSS_ATTR const uint8_t *blk[128];
     for (uint32_t b = 0; b < 128; b++)
         blk[b] = s_rom_ram[b] ? s_rom_ram[b] : s_rom_map[b] < s_rs_nblk ? s_rs_base + (size_t)s_rom_map[b] * RS_BLK : NULL;
-    /* 2026-12-02: the translator (game code -> ESP32 code) gets the colour core's fast internal block (unused while a T18
-     * game runs) as its code cache, the core's state goes to PSRAM. Without that block: no translator, the state there. */
-    extern int t18_xjit_on; void t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t), t18_xjit_reset(void);
-    extern int t18_xjit_cache_ready(void);
-    t18_xjit_free();
-    bool xjit=s_emu_buf && !s_emu_lent && esp_ptr_in_diram_dram(s_emu_buf);
-    if (xjit) {
-        t18_xjit_set_cache(s_emu_buf,sizeof(Emu));
-        xjit=t18_xjit_cache_ready()!=0;
-        if (!xjit) t18_xjit_free();
-    }
+    bool xjit=t18_cache_start();
     void *mem=NULL;
-    t18_xjit_on=xjit;
-    ESP_LOGI(TAG,"[R02] ON start: JIT %s | PSRAM free %u largest %u | internal free %u largest %u",
-        xjit?"permission verified":"safe interpreter fallback",
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
-        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
-        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     s_emu = NULL;
 #if defined(T18_TF_STATS) && defined(T18_PROF_CC)
     { void t18_tfs_reset(void); t18_tfs_reset(); }   /* (measuring build) */
@@ -8523,7 +8429,7 @@ static bool t18_start(const char *filename)
     loading_step(40, 62);                          /* (finds the game's routines: ~3 s) */
     t18g_char_name_reset();                        /* (another ROM: look for its name table again) */
     if (!t18g_open(blk, mem)) {
-        t18_xjit_on = 0; t18_xjit_free();
+        t18_cache_detach(); t18_cache_finish();
         s_rom_in_store = false; rom_ram_free();
         show_error("OUT OF MEMORY", s_loading_name);
         return false;
@@ -9462,7 +9368,7 @@ static void game_stop(void)
         t18rec_write();
         heap_caps_free(s_t18rec); s_t18rec = NULL; heap_caps_free(s_t18recb); s_t18recb = NULL;   /* (PSRAM back in one piece) */
         t18g_close();
-        { extern int t18_xjit_on; void t18_xjit_release(void), t18_memo_release(void); t18_xjit_on = 0; t18_xjit_release(); t18_extra_cache_free(); t18_memo_release(); }   /* s_emu_buf is the colour core's again */
+        { extern int t18_xjit_on; void t18_xjit_release(void), t18_memo_release(void); t18_xjit_on = 0; t18_xjit_release(); t18_cache_finish(); t18_memo_release(); }   /* s_emu_buf is the colour core's again */
         t18ble_release();
         ESP_LOGI(TAG, "Meets/On ended: internal RAM free %u, largest %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
@@ -9470,11 +9376,6 @@ static void game_stop(void)
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
         s_t18 = false; s_t18_scr_on = false; s_wg_hybrid=false;
         if (s_rom_in_store) { s_rom_in_store = false; rom_ram_free(); }
-        if (s_bt_lent) {                           /* (MyMeets: the colour core's block was not given back during the game) */
-            s_emu_buf = heap_caps_calloc(1, sizeof(Emu), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            if (!s_emu_buf) { ESP_LOGW(TAG, "MyMeets: emulator memory not back after the game: restarting"); vTaskDelay(pdMS_TO_TICKS(300)); esp_restart(); }
-            s_bt_lent = false;
-        }
     }
     skin_shell_free();
     skin_classic_free();

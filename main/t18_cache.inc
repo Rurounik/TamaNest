@@ -44,13 +44,13 @@ static void t18_extra_cache_free(void) { for (int i = 0; i < s_xjx_n; i++) heap_
 static bool s_bt_lent, s_bt_shrunk, t18_wifi_hold;
 static void *t18_pin;
 extern int t18_xjit_on;
-void t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t);
+void t18_xjit_park(void), t18_xjit_free(void), t18_xjit_set_cache(void *, uint32_t);
 int t18_xjit_cache_ready(void);
 
 static void t18_cache_detach(void)
 {
     t18_xjit_on=0;
-    t18_xjit_free();
+    t18_xjit_park();
     t18_extra_cache_free();
 }
 
@@ -106,7 +106,7 @@ bool t18_bt_lend_memory(void)
     if(!t18_xjit_on || !s_emu_buf || s_emu_lent || s_bt_lent)return false;
     if(t18_pin)return t18_bt_shrink_memory(0);
     void *backup=heap_caps_calloc(1,sizeof(Emu),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!backup)return false;
+    if(!backup)return t18_bt_shrink_memory(0);
     t18_cache_detach();
     t18_pin=heap_caps_realloc(s_emu_buf,T18_PIN_BYTES,T18_FAST);
     if(t18_pin){

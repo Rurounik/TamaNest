@@ -1,4 +1,4 @@
-name: Digimon-Color R99 4U and 4U+ rooms
+name: Digimon-Color R100 ON and Meets performance
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R99
+            rev: R100
           - board: lcd
-            rev: R99
+            rev: R100
     env:
       BOARD: ${{ matrix.board }}
     steps:

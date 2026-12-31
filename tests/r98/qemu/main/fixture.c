@@ -88,6 +88,10 @@ void app_main(void){
     fragmented=host&4;
     s_emu_buf=heap_caps_calloc(1,sizeof(Emu),T18_FAST);
     assert(s_emu_buf);
+    /* Keep only a board-sized budget for extra regions. The blank
+     * runner has no display, radio or audio threads occupying SRAM. */
+    unsigned fr=heap_caps_get_free_size(T18_FAST);
+    if(fr>52*1024)s_xjx_reserve=fr-32*1024;
     if(!interpreter){
         assert(t18_cache_start());
         assert(t18_bt_lend_memory() && t18_pin && t18_xjit_on);
@@ -145,7 +149,7 @@ void app_main(void){
             int64_t t0=esp_timer_get_time();
             for(int i=0;i<3000;i++)t18g_run_us(1000,0);
             int64_t elapsed=esp_timer_get_time()-t0;
-            printf("TN PERF %lld %lld %d %u %u %u\\n",(long long)exchange_us,
+            printf("TN PERF %lld %lld %d %u %u %u\n",(long long)exchange_us,
                    (long long)elapsed,t18_xjit_on,(unsigned)s_xjx_bytes,
                    (unsigned)(t18_xj_runs-runs),(unsigned)(t18_xj_flushes-flushes));
             assert(interpreter || t18_xjit_on);

@@ -69,7 +69,7 @@ static esp_err_t base_init(void)                     /* network stack + event lo
     return ESP_OK;
 }
 
-bool g_wifi_lean;
+bool g_wifi_lean,g_wifi_t18;
 esp_err_t wifi_on(void)
 {
     if (s_on) return ESP_OK;
@@ -90,6 +90,16 @@ esp_err_t wifi_on(void)
      * 100 KB/s once seen with 6 buffers turned out to be the router's distance. */
     const bool lean = g_wifi_lean || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 70000;
     if (lean) cfg.static_tx_buf_num = 6;
+    if (g_wifi_t18) {
+        /* One request/response stream. Leave internal memory for the
+         * TLS task, display DMA and a small live ON/Meets translator. */
+        cfg.static_tx_buf_num=4;
+        if (cfg.cache_tx_buf_num>4) cfg.cache_tx_buf_num=4;
+        if (cfg.mgmt_sbuf_num>8) cfg.mgmt_sbuf_num=8;
+        if (cfg.rx_mgmt_buf_num>3) cfg.rx_mgmt_buf_num=3;
+        cfg.ampdu_tx_enable=cfg.ampdu_rx_enable=cfg.amsdu_tx_enable=0;
+        cfg.rx_ba_win=0;
+    }
     if (lean && !g_wifi_lean) ESP_LOGI(TAG, "Wi-Fi with 6 send buffers (internal RAM short)");
     esp_err_t e = esp_wifi_init(&cfg);
     if (e != ESP_OK) {
