@@ -1,0 +1,109 @@
+name: Publish verified Rurounik R103 firmware
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-r103.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tamanest-r103-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == 'ea7c93c5af1a8968926bb75669047106c198c964'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: Rurounik/TamaNest
+      TAG: wavie-1.18.0-r103
+      BUILD_REV: 70367c9eb04b9d42e7d3fb910429a3d8d6ba8f1f
+      REV: ea7c93c5af1a8968926bb75669047106c198c964
+    steps:
+      - name: Package the tested source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "https://github.com/$GH_REPO.git"
+          git -C src fetch --no-tags --depth=1 origin "$REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$REV"
+          mkdir dist
+          git -C src archive --format=zip --prefix=Rurounik_R103/ "$REV" -- . ':!web' ':!.github' >dist/TamaNest_R103_Source.zip
+          unzip -tq dist/TamaNest_R103_Source.zip
+          unzip -Z1 dist/TamaNest_R103_Source.zip > files.txt
+          if grep -Ei '\.(bin|rom|sav|mp4)$' files.txt; then exit 1; fi
+      - name: Retrieve and verify both full images from the successful R103 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/52987052442" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(gh api "repos/$GH_REPO/actions/runs/52987052476" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(git -C src rev-parse "$REV^{tree}")" = "291e8d979001924881626a608804443963e4fc4a"
+          git -C src fetch --no-tags --depth=1 origin "$BUILD_REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$BUILD_REV"
+          git -C src diff --exit-code "$BUILD_REV" "$REV" -- . ':!README.md' ':!docs/GUIDE.md' ':!docs/RELEASE_NOTES.md' ':!docs/UPSTREAM.md' ':!docs/rurounik.svg'
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18338114396/zip" -o amoled.zip
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18339700836/zip" -o lcd.zip
+          echo '58615f1d014a9fb9320d382f19e1e2711dcf6ddbc60c4f59aa5053d511a5cf57  amoled.zip' | sha256sum -c -
+          echo 'db388595379ed259d50af56ecc0ebc7e13514de713dc61269af479f9c1af8394  lcd.zip' | sha256sum -c -
+          unzip -p amoled.zip R103_TamaNest_AMOLED216.bin >dist/TamaNest_AMOLED216.bin
+          unzip -p lcd.zip R103_TamaNest_LCD154.bin >dist/TamaNest_LCD154.bin
+          echo '769f0cc73506ee0cce81d1a8d4a80dfbd88f09665e2717e1a312e0751630ba26  dist/TamaNest_AMOLED216.bin' | sha256sum -c -
+          echo 'ce83532c7b182e797700cf1d09cddb652edd0186edd6e2f416c391b7dcf0507c  dist/TamaNest_LCD154.bin' | sha256sum -c -
+          (cd dist && sha256sum TamaNest* >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Verify the uploaded assets before publishing the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "wavie-1.18.0-r100"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          TamaNest 1.18.0 by [WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7) · Rurounik R103 · ESP32-S3 · ESP-IDF 6.1
+
+          | Waveshare board | Full USB image for ESPConnect |
+          | --- | --- |
+          | AMOLED 2.16″ | [TamaNest_AMOLED216.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/TamaNest_AMOLED216.bin) |
+          | LCD 1.54″ | [TamaNest_LCD154.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/TamaNest_LCD154.bin) |
+
+          **Instalação por USB**  
+          Faça uma cópia dos saves e escolha apenas o BIN da sua placa. Grave a imagem completa pelo ESPConnect no endereço `0x0`. Ela pode apagar as configurações de Wi-Fi e redefinir a seleção do aplicativo. Não coloque estes BINs na pasta de atualização do microSD.
+
+          **USB installation**  
+          Back up your saves and choose the BIN for your board. Flash the full image with ESPConnect at `0x0`. This may clear Wi-Fi settings and reset the active application slot. Keep these full images out of the microSD update folder.
+
+          ### Online play
+
+          - Open **HOST** or enter a six-digit code while Wi-Fi connects. The keypad updates only the controls and digits that change.
+          - **Digimon Color Xros Wars** adds online battles between two Xros Wars devices. Choose **CONNECT** and the first option above **DIGIMON**, then open a room at **BATTLE**.
+          - **Pendulum Color** supports online Jogress. Select **JOGRES → CONNECT** on each device. Both players must confirm **B FUSE?** before the exchange. The games decide whether the partners can evolve.
+          - **Tamagotchi M!X** supports Play, Fortune, items, Propose, the Anniversary Gift special and compatible connections with Meets. **ON / Meets** uses the faster room menu and keypad.
+
+          Update both devices to R103. For an existing compatible installation, the [app-only update instructions](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r103/docs/GUIDE.md#update-from-source) explain how to keep Wi-Fi settings. ROMs, BIOS files and saves are not included.
+
+          [Online guide](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r103/docs/GUIDE.md#online-play) · [Guia em português](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r103/docs/GUIDE.md#guia-em-português) · [Changes](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r103/docs/RELEASE_NOTES.md)
+
+          [Source archive](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/TamaNest_R103_Source.zip) · [SHA-256 checksums](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/SHA256SUMS) · [Firmware build](https://github.com/Rurounik/TamaNest/actions/runs/52987052442) · [Connection tests](https://github.com/Rurounik/TamaNest/actions/runs/52987052476)
+          NOTES
+          gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R103_Source.zip dist/SHA256SUMS --target "$REV" --title "Rurounik R103 · Online · Xros Wars & Jogress · AMOLED 2.16 + LCD 1.54" --notes-file notes.md --draft
+          gh release download "$TAG" --dir verified
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Check public downloads against the verified files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir public
+          for asset in TamaNest_AMOLED216.bin TamaNest_LCD154.bin TamaNest_R103_Source.zip SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$asset" -o "public/$asset"
+            cmp "dist/$asset" "public/$asset"
+          done
+          (cd public && sha256sum -c SHA256SUMS)
