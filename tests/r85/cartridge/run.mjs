@@ -62,8 +62,8 @@ try{
   const readBoth=()=>Promise.all(machines.map(m=>m.read()));
   const ready=await readBoth();
   console.log("S3",ready);
-  assert.equal(ready[0],ready[1]);assert.match(ready[0],/^READY [DP]$/);
-  const mode=ready[0].at(-1), first=mode==="D"?0:1;
+  assert.equal(ready[0],ready[1]);assert.match(ready[0],/^READY [DPWJ]$/);
+  const mode=ready[0].at(-1), first=Number(process.env.TN_FIRST??(mode==="D"?0:1));
   for(const role of ["H","J"]){
     const res=room.fetch(new Request("https://room/battle",{headers:{"X-Seat":role+mode+"000001"}}));
     assert.equal(res.status,101);
@@ -71,10 +71,15 @@ try{
   assert.deepEqual(sockets[0].inbox.splice(0),["C000001","R"]);
   assert.deepEqual(sockets[1].inbox.splice(0),["R"]);
   message(first,"B");
+  if(mode==="J"){
+    for(const s of sockets)assert.equal(s.inbox.length,0);
+    message(1-first,"B");
+  }
   for(let i=0;i<2;i++)machines[i].send(sockets[i].inbox.shift());
   assert.equal(await machines[1-first].read(),"WAIT");
   const digest=createHash("sha256");
-  for(let turn=0;turn<4;turn++){
+  const count=mode==="J"?2:4;
+  for(let turn=0;turn<count;turn++){
     const sender=first^(turn&1),other=1-sender;
     const tx=await machines[sender].read();
     assert.match(tx,/^TX F[a-f0-9]{32}$/);
@@ -85,7 +90,7 @@ try{
     digest.update(frame);
     machines[other].send(rx);
   }
-  console.log("4 validated records, SHA256",digest.digest("hex"));
+  console.log(count,"validated records, SHA256",digest.digest("hex"));
   assert.equal(await machines[first].read(),"TX A");
   message(first,"A");
   for(let i=0;i<2;i++){
@@ -97,12 +102,17 @@ try{
   console.log("Mode, battles, wins, screen changes, guest ms",results);
   let wins=0;
   for (const result of results){
-    const match=result.match(/^RESULT ([DP]) 1 ([01]) (\d+) (\d+)$/);
+    if(mode==="J"){
+      const evolution=result.match(/^EVOLVED (\d+) (\d+) (\d+) (\d+)$/);
+      assert(evolution && evolution[1]!==evolution[2] && Number(evolution[3])>10);
+      continue;
+    }
+    const match=result.match(/^RESULT ([DPWJ]) 1 ([01]) (\d+) (\d+)$/);
     assert(match && match[1]===mode && Number(match[3])>10);
     wins+=Number(match[2]);
   }
-  assert.equal(wins,1);
-  console.log("PASS",mode,"two S3s back home, exactly one winner");
+  if(mode!=="J")assert.equal(wins,1);
+  console.log("PASS",mode,"two S3s back home,",mode==="J"?"both evolved":"exactly one winner");
 }finally{
   clearTimeout(watchdog);
   for(const m of machines)m.child.kill("SIGKILL");

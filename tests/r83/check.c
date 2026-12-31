@@ -157,7 +157,8 @@ int main(void){
     assert(!dc_net_hold(&held,false,1,2000000) && !held);
     assert(!dc_net_port((DmcPins){'D',true,true}));
     assert(!dc_net_port((DmcPins){'P',false,false}));
-    for(const char *p="JWA3V";*p;p++) assert(!dc_net_port((DmcPins){*p,false,true}));
+    for(const char *p="JW";*p;p++)assert(dc_net_port((DmcPins){*p,false,true}));
+    for(const char *p="A3V";*p;p++) assert(!dc_net_port((DmcPins){*p,false,true}));
     assert(dc_net_hit(true,0,27)==-1 && dc_net_hit(true,159,159)==11);
     assert(dc_net_hit(false,25,80)==-1 && dc_net_hit(true,160,70)==-1);
     for(width=240;width<=480;width+=240){

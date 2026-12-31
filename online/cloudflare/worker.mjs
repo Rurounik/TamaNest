@@ -2,7 +2,7 @@
 // No device IDs, external database, secrets or access to the Vault.
 // Route the upgrade itself. Never put the room code in a URL or an event log.
 const reject = status => new Response(null, {status, headers:{"Cache-Control":"no-store"}});
-const route = /^H[DP]$|^J[DP][0-9]{6}$/;
+const route = /^H[DPWJ]$|^J[DPWJ][0-9]{6}$/;
 const pin = () => {
   const r = new Uint32Array(1);
   do { crypto.getRandomValues(r); } while (r[0] >= 4294000000);
@@ -66,11 +66,16 @@ export default {
   }
 };
 
+// All four modes use 16-byte contacts. PenC battle and Jogress have
+// the same header but disjoint opcodes and different exchange lengths.
+function contactCount(mode) { return mode==="J" ? 2 : 4; }
 export function validRecord(s, mode, turn) {
+  const op={D:0,P:16,W:32,J:20}[mode];
+  const prefix=mode==="D"?"F4447434c":mode==="W"?"F44475857":"F44477044";
   if (typeof s !== "string" || s.length !== 33 || !/^F[0-9a-f]{32}$/.test(s) ||
-      turn<0 || turn>=4 || !s.startsWith(mode==="D"?"F4447434c":"F44477044")) return false;
+      !Number.isInteger(op) || !Number.isInteger(turn) || turn<0 || turn>=contactCount(mode) || !s.startsWith(prefix)) return false;
   const word = i => parseInt(s.slice(i+2,i+4)+s.slice(i,i+2),16);
-  if (word(9) !== turn+(mode==="D"?0:16)) return false;
+  if (word(9) !== turn+op) return false;
   let sum=0;
   for (let i=1;i<29;i+=4) sum+=word(i);
   return (sum&65535) === word(29);
@@ -91,7 +96,7 @@ export class BattleRoom {
       try { w.close(1000); } catch {}
     }
   }
-  validSeat(arg) { return /^[HJ][DP][0-9]{6}$/.test(arg); }
+  validSeat(arg) { return /^[HJ][DPWJ][0-9]{6}$/.test(arg); }
   matches(a,b) { return a===b; }
   fetch(req) {
     const arg=req.headers.get("X-Seat")||"";
@@ -128,13 +133,22 @@ export class BattleRoom {
     if (typeof msg!=="string" || msg.length>33) return this.finish(list,"E");
     const save=()=>{for (const w of list) w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if (msg==="B" && cur.phase==="paired") {
-      cur.phase="battle"; cur.first=cur.seat; cur.until=Date.now()+17500;
+      let first=cur.seat;
+      if (cur.mode==="J") {
+        // Evolution changes the pet. Require separate confirmations.
+        // The first confirmation cannot count twice, even after hibernation.
+        if (cur.first===-1) { cur.first=cur.seat; save(); return; }
+        if (cur.first===cur.seat) return;
+        first=cur.first;
+      }
+      cur.phase="battle"; cur.first=first; cur.until=Date.now()+17500;
       save(); this.schedule(cur);
-      other.send("W"); ws.send("S"); return;
+      for (const peer of list) peer.send(this.state(peer).seat===first?"S":"W");
+      return;
     }
     if (cur.phase!=="battle") return this.finish(list,"E");
     if (msg==="B") return; // Crossed start buttons, including an in-flight B.
-    if (msg==="A" && cur.turn===4 && cur.seat===cur.first) return this.finish(list,"K");
+    if (msg==="A" && cur.turn===contactCount(cur.mode) && cur.seat===cur.first) return this.finish(list,"K");
     if (cur.seat!==(cur.first^(cur.turn&1)) || !validRecord(msg,cur.mode,cur.turn))
       return this.finish(list,"E");
     cur.turn++; save(); other.send(msg);

@@ -25,12 +25,12 @@ function room(Room=BattleRoom) {
   return {all,ctx,make,join,msg:(who,m)=>make().webSocketMessage(all[who],m)};
 }
 function frame(mode,i) {
-  const f=Buffer.alloc(16);f.write(mode==="D"?"DGCL":"DGpD");
-  f[4]=i+(mode==="D"?0:16);f[6]=i;
+  const f=Buffer.alloc(16);f.write(mode==="D"?"DGCL":mode==="W"?"DGXW":"DGpD");
+  f[4]=i+({D:0,P:16,W:32,J:20})[mode];f[6]=i;
   let sum=0;for(let j=0;j<14;j+=2)sum+=f.readUInt16LE(j);
   f.writeUInt16LE(sum&65535,14);return "F"+f.toString("hex");
 }
-for(const m of ["D","P"]) for(const starter of [0,1]) test(m+" first seat "+starter,()=>{
+for(const m of ["D","P","W","J"]) for(const starter of [0,1]) test(m+" first seat "+starter,()=>{
   const {all,join,msg}=room();
   assert.equal(join("J"+m),404);
   assert.equal(join("H"+m),101);
@@ -39,10 +39,15 @@ for(const m of ["D","P"]) for(const starter of [0,1]) test(m+" first seat "+star
   assert.equal(join("J"+m),101);
   assert.equal(join("J"+m),404);
   assert.deepEqual(all[0].inbox,["C000124","R"]);assert.deepEqual(all[1].inbox,["R"]);
-  msg(starter,"B");msg(1-starter,"B");
+  msg(starter,"B");
+  if(m==="J"){
+    msg(starter,"B");
+    for(const s of all)assert.equal(s.inbox.at(-1),"R");
+  }
+  msg(1-starter,"B");
   assert.equal(all[starter].inbox.at(-1),"S");
   assert.equal(all[1-starter].inbox.at(-1),"W");
-  for(let i=0;i<4;i++){
+  for(let i=0;i<(m==="J"?2:4);i++){
     let side=starter^(i%2);msg(side,frame(m,i));
     assert.equal(all[1-side].inbox.at(-1),frame(m,i));
   }
@@ -68,7 +73,7 @@ test("rate limit and invalid upgrade",async()=>{
  const env={ATTEMPTS:{async limit(){return {success:false};}}};
  const ask=s=>worker.fetch(new Request("https://server/battle",{headers:{Upgrade:"websocket","X-TamaNest":s}}),env);
  assert.equal((await ask("JD000012")).status,429);
- for(const s of ["HD1","JD0","JW123456","JDa00112"])assert.equal((await ask(s)).status,400);
+ for(const s of ["HD1","JD0","JW12345","JDa00112"])assert.equal((await ask(s)).status,400);
 });
 test("route only the intended upgrade and never include a PIN in the upstream URL",async()=>{
   let id,seat;
@@ -83,7 +88,7 @@ test("route only the intended upgrade and never include a PIN in the upstream UR
       }};
     }}
   };
-  for(const cmd of ["HD","JP001234"]) {
+  for(const cmd of ["HD","JP001234","HW","JW001234","HJ","JJ001234"]) {
     const res=await worker.fetch(new Request("https://server/battle",{headers:{Upgrade:"websocket","X-TamaNest":cmd}}),env);
     assert.equal(res.status,101);
     assert.match(id,/^dp1-[0-9]{6}$/);
@@ -704,4 +709,34 @@ test("M!X roles, both confirmations and incompatible activities",()=>{
       assert(all.every(w=>w.inbox.at(-1)==="X"));
     }
   }
+});
+
+for(const m of ["J","W"]) test(m+" requires its own native records, count and partner",()=>{
+  for(const wrong of "DPJW")if(wrong!==m){
+    const {join,all,msg}=room();
+    assert.equal(join("H"+m),101);
+    assert.equal(join("J"+wrong),404);
+    assert.equal(join("J"+m),101);
+    msg(0,"B");msg(1,"B");msg(0,frame(wrong,0));
+    for(const ws of all)assert.equal(ws.inbox.at(-1),"E");
+  }
+  for(const wrong of ["A",frame(m,1),frame(m,0).slice(0,-4)+"0000"]){
+    const {join,all,msg}=room();
+    join("H"+m);join("J"+m);msg(0,"B");msg(1,"B");msg(0,wrong);
+    for(const ws of all)assert.equal(ws.inbox.at(-1),"E");
+  }
+});
+test("Jogress rejects data before both approvals and a third payload",()=>{
+  for(const count of [0,2]){
+    const {join,msg,all}=room();
+    join("HJ");join("JJ");msg(0,"B");
+    if(count){msg(1,"B");msg(0,frame("J",0));msg(1,frame("J",1));}
+    msg(0,frame("J",count));
+    for(const ws of all)assert.equal(ws.inbox.at(-1),"E");
+  }
+});
+test("Jogress cancel while waiting for consent",()=>{
+  const {join,msg,all}=room();
+  join("HJ");join("JJ");msg(1,"B");msg(0,"X");
+  for(const ws of all)assert.equal(ws.inbox.at(-1),"X");
 });
