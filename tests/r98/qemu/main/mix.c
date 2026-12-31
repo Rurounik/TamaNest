@@ -5,6 +5,8 @@
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "mix_session.h"
 #include "../../../r86/cartridge/main/state.h"
 

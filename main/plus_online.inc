@@ -244,6 +244,7 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
         !s_shotbar_on && !s_low_exit && !s_power_req && !s_lcd_off_shown;
 #ifdef TN_4U_TASK
     bool four=!s_t18 && s_emu && s_emu->dev.nfc_pn512;
+    bool mix_input=!s_t18 && s_emu && tc_is_mix(s_emu);
     static int64_t touch_after;
 #endif
     if(input->touch!=offer){
@@ -251,7 +252,7 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
         if(offer)s_touch_game=true;
         if(!s_shotbar_on)touch_enable(offer);
 #ifdef TN_4U_TASK
-        if((four || mix_pet) && offer){
+        if((four || mix_input) && offer){
             input->down=true;
             touch_after=esp_timer_get_time()+60000;
         }
@@ -264,7 +265,7 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     input->down=finger;
     bool hold=dc_net_hold(&input->a,offer,s_keys,now);
 #ifdef TN_4U_TASK
-    if(mix_pet && now<touch_after){input->down=true;tap=false;}
+    if(mix_input && now<touch_after){input->down=true;tap=false;}
     if(four){
         char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
         bool request=u4_request;
