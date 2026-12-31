@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // T18 is paused between guest slices, including discovery and local consent.
 // WSS belongs to the UI. The 8 KiB ARM guest stack never runs TLS.
+#include "mix_session.h"
+_Static_assert(sizeof(MixCheckpoint)==sizeof(PlusSnapshot),"M!X rollback space");
+
+static char on_route_mode(const T18Wifi *w)
+{
+    return w->mix_tick || w->activity=='L' || w->activity=='D'?'K':'Z';
+}
+
 static const char *on_title(char a)
 {
     switch(a){
+    case 'L':case 'p':return "M!X PLAY";
+    case 'f':return "M!X FORTUNE";
+    case 'm':return "M!X PROPOSE";
+    case 'g':return "M!X ITEM GIVE";
+    case 'D':case 'r':return "M!X ITEM RECEIVE";
+    case 's':return "M!X GIFT";
     case 'P':return "PLAYDATE";
     case 'G':return "GIFT - GIVE";
     case 'R':return "GIFT - RECEIVE";
@@ -91,6 +105,30 @@ static const char *on_connect(T18Wifi *w,const char *pin)
     wifi_txt_import();
     if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     portal_prepare();
+    if(w->mix_tick){
+        if(!s_snap || s_snap_req || s_save_hold || !s_pg_on)return "SAVE BUFFER BUSY";
+        IdPages *pages=heap_caps_malloc(sizeof(*pages),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        if(!pages)return "LOW MEMORY";
+        MixCheckpoint *save=(MixCheckpoint *)(void *)s_snap;
+        colour_reserve();
+        dc_release_keys();
+        const char *error="WI-FI FAILED";
+        dc_net_card("M!X ONLINE","WI-FI","CONNECTING");
+        if(colour_station(&error)==ESP_OK){
+            tc_flash_hook=NULL;tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
+            mix_checkpoint(s_emu,save,pages);
+            error=colour_room('K',pin,w,on_exchange,&w->started);
+            bool commit=!error && w->active && w->result==ON_DONE && id_pages_ok(s_emu);
+            if(!commit && !error)error="SYNC ERROR";
+            mix_finish(save,commit);
+            tc_mix_tx=mix_now_tx;tc_mix_rx=mix_now_rx;
+            tc_flash_hook=flash_hook;tc_lcd_row_hook=lcd_row_hook;tc_lcd_done_hook=lcd_done_hook;
+        }else if(!error)error="WI-FI FAILED";
+        wifi_off();
+        colour_restore();
+        heap_caps_free(pages);
+        return error;
+    }
     /* Keep the warm full cache when there is room. For leaner boards,
      * leave a small executable arena available through the exchange. */
     if(heap_caps_get_free_size(T18_FAST)<80*1024 || heap_caps_get_largest_free_block(T18_FAST)<16384)
@@ -101,7 +139,7 @@ static const char *on_connect(T18Wifi *w,const char *pin)
     esp_err_t station=colour_station(&error);
     g_wifi_t18=false;
     if(station==ESP_OK)
-        error=colour_room('Z',pin,w,on_exchange,&w->started);
+        error=colour_room(on_route_mode(w),pin,w,on_exchange,&w->started);
     else if(!error)error="WI-FI FAILED";
     wifi_off();
     return error;
@@ -110,27 +148,29 @@ static const char *on_connect(T18Wifi *w,const char *pin)
 static void on_menu(void *arg)
 {
     (void)arg;
-    if(!s_t18 || !s_emu_parked || !s_emu_task_alive || s_snap_req || s_save_hold ||
-       !t18link_wifi_ready())return;
-    char activity=t18g_ir_activity();
+    if(!s_emu_parked || !s_emu_task_alive || s_snap_req || s_save_hold)return;
+    bool mix=!s_t18;
+    char activity=mix?mix_online_offer():(t18link_wifi_ready()?t18g_ir_activity():0);
     if(!activity)return;
     plus_reanchor=true;
     s_btn_mask=0;
-    t18_wifi_hold=true;      /* avoid a restore/reloan on the ESP-NOW handoff */
+    t18_wifi_hold=!mix;      /* avoid a restore/reloan on the ESP-NOW handoff */
     t18_peer_strip(true);    /* acknowledged by the AMOLED presenter while still running */
     s_present_on=false;
     while(s_presenting)vTaskDelay(1);
     s_vlcd_direct=true;
     pm_hold(s_pm_ui,true);
     tone_reset();
-    t18link_stop_now();
+    if(mix)mix_now_shutdown();
+    else t18link_stop_now();
     char pin[7]={0};
     const char *error=NULL;
     T18Wifi *w=heap_caps_calloc(1,sizeof(*w),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!w)error="LOW MEMORY";
     else{
         w->activity=activity;
-        if(dc_net_choose(pin,'Z'))error=on_connect(w,pin);
+        if(mix)w->mix_tick=mix_online_tick;
+        if(dc_net_choose(pin,on_route_mode(w)))error=on_connect(w,pin);
         t18_wifi_end(w,!error && w->active && w->result==ON_DONE);
         heap_caps_free(w);
     }
@@ -146,6 +186,11 @@ static void on_menu(void *arg)
     kq_reset();
     __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     xSemaphoreTake(s_ready_mtx,portMAX_DELAY);
+    if(mix){
+        memcpy(s_ready,s_gram,GRAM_W*GRAM_H*sizeof(uint16_t));
+        s_r02_frame_madctl=s_emu->lcd.madctl;s_r02_frame_inv=s_emu->lcd.inverted;
+        s_r02_frame_valid=true;
+    }
     s_ready_new=true;s_ready_big=false;s_ready_t=esp_timer_get_time();
     xSemaphoreGive(s_ready_mtx);
     s_vlcd_direct=false;
@@ -156,7 +201,10 @@ static void on_menu(void *arg)
     s_present_on=true;
     xSemaphoreGive(s_present_req);
     t18_wifi_hold=false;
-    t18_peer_strip(false);
-    t18_bt_unlend_memory();
+    // M!X keeps the DMA loan until the native UART closes or retries locally.
+    if(!mix){
+        t18_peer_strip(false);
+        t18_bt_unlend_memory();
+    }
     pm_hold(s_pm_ui,false);
 }

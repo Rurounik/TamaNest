@@ -204,6 +204,7 @@ char t18g_ir_activity(void)
             if(a<0x10000 || a>0x15ff8 || (a&3))continue;
             const uint8_t *d=t18_sram+a;
             if(d[0] || d[1] || d[2]!=1)continue;
+            if(!d[4] && (d[3]==2 || d[3]==4))return d[3]==2?'L':'D';
             if(d[3]==14 && d[4]==17)return 'I';
             if(d[3]==15 && d[4]==18)return 'V';
             if(!d[4] && d[3]>=13 && d[3]<=16)return "PGRM"[d[3]-13];

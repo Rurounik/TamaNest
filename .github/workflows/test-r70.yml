@@ -1,4 +1,4 @@
-name: Digimon-Color R100 ON and Meets performance
+name: Digimon-Color R101 M!X Online
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R100
+            rev: R101
           - board: lcd
-            rev: R100
+            rev: R101
     env:
       BOARD: ${{ matrix.board }}
     steps:

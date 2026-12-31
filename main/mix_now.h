@@ -11,6 +11,8 @@ int mix_now_rx(uint8_t *byte);
 void mix_now_service(bool uart,bool memory_ready,int64_t now_us);
 void mix_now_shutdown(void);
 bool mix_now_busy(void);
+// Only before native data flows. Gift's automatic discovery can be restarted.
+bool mix_now_can_switch(bool automatic);
 /* True only during a late reply to a delivered block, with a live peer. */
 bool mix_now_reply_pending(void);
 

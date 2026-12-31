@@ -36,6 +36,7 @@
 #include "t18_nest_link.h"
 #include "t18_wifi.h"
 #include "mix_now.h"
+#include "mix_wifi.h"
 #include "tn4u_ble.h"                       /* (Rurounik: 4U/4U+ NFC over Bluetooth, BUMP) */
 #include "irlink.h"                         /* (2026-12-20: infrared between boards over ESP-NOW) */
 #include <strings.h>
@@ -74,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R100"
+#define TN_REVISION "R101"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -6988,6 +6989,13 @@ static void ezgrow_stop(void);
 #include "mix_minute.h"
 #include "mix_sleep_session.inc"
 
+static char mix_online_offer(void)
+{
+    if(!mix_pet || s_time_warp!=1 || !s_emu)return 0;
+    char a=mix_wifi_activity(s_emu);
+    return a && mix_now_can_switch(a=='s')?a:0;
+}
+
 static void emu_task(void *arg)
 {
     while (s_emu_hold && s_emu_running) vTaskDelay(1);   /* (game_start: until the screen is ready) */
@@ -7058,6 +7066,7 @@ static void emu_task(void *arg)
             }
             mix_now_service(uart,!mix_loan_pending,now);
             tc_mix_reply_pending=uart && mix_now_reply_pending();
+            __atomic_store_n(&plus_offer,uart && mix_online_offer()!=0,__ATOMIC_RELEASE);
             mix_poll=now+1500;
             if (!uart && !mix_now_busy() && mix_guard) {
                 mix_now_shutdown();
@@ -7378,6 +7387,11 @@ static void emu_task(void *arg)
                 // The online exchange already serviced RTC ticks during the link.
                 // Do not replay time spent waiting for Wi-Fi or the other user.
                 last=esp_timer_get_time();owed=0;irl_defer=0;plus_reanchor=false;
+                if(mix){
+                    mix_keys=0;mix_key_until=mix_boost_end=0;
+                    mix_note=(StableNote){0};
+                    mix_poll=last;
+                }
                 memset(&r02_gate,0,sizeof r02_gate);r02_colour_area=0;
             }
             s_emu_job=NULL;s_emu_job_done=true;
@@ -9862,7 +9876,7 @@ static void game_loop_run(void)
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
         }
-        if((s_t18 || (s_emu && !s_cls && (s_emu->dev.nfc_pn512 || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))))) &&
+        if((s_t18 || (s_emu && !s_cls && (s_emu->dev.nfc_pn512 || mix_pet || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))))) &&
            plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
             qm_hold=s_keys;
             continue;
@@ -18204,8 +18218,12 @@ static void settings_menu(void)
 
 #pragma GCC pop_options
 #include "dmc_session.inc"
+// Keep cold connection menus compact. The UART and CPU run in their own units.
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "plus_online.inc"
 #include "t18_online.inc"
+#pragma GCC pop_options
 #include "tamagezi_session.inc"
 #include "digivice_session.inc"
 #include "nano_session.inc"

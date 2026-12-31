@@ -7,7 +7,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
 import assert from "node:assert/strict";
-import {TamagotchiMeets} from "../../../online/cloudflare/worker.mjs";
+import {TamagotchiMeets,TamagotchiMix} from "../../../online/cloudflare/worker.mjs";
 
 const [blank,...args]=process.argv.slice(2);
 assert(args.length===4);
@@ -19,7 +19,7 @@ function start(i){
   const buf=readFileSync(blank);
   assert.equal(buf.length,0x1000000);
   assert.equal(rom.length,0x800000);
-  assert.equal(save.subarray(0,4).toString(),"T18S");assert(save.length<=0x200000);
+  assert(["T18S","MX01"].includes(save.subarray(0,4).toString()));assert(save.length<=0x200000);
   rom.copy(buf,0x400000); save.copy(buf,0xc00000);
   const file=join(dir,i+".img");
   writeFileSync(file,buf,{mode:0o600});
@@ -55,16 +55,18 @@ globalThis.Response=class{constructor(body,init){Object.assign(this,init);}};
 const sockets=[];
 const ctx={acceptWebSocket:s=>sockets.push(s),getWebSockets:()=>sockets,
            waitUntil:()=>{},storage:{setAlarm:()=>{}}};
-const room=new TamagotchiMeets(ctx);
+let room;
 const message=(i,s)=>room.webSocketMessage(sockets[i],s);
 try{
   for(let i=0;i<2;i++)machines.push(start(i));
   const ready=await Promise.all(machines.map(m=>m.read()));
   console.log("QEMU ready",ready);
+  const mix=ready.some(line=>/[pgrmfsLD]$/.test(line));
+  room=mix?new TamagotchiMix(ctx):new TamagotchiMeets(ctx);
   for(let i=0;i<2;i++){
-    assert.match(ready[i],/^READY [PGRMIVT]$/);
-    const headers={"X-Seat":"HJ"[i]+"Z000001"};
-    assert.equal(room.fetch(new Request("https://room/meets",{headers})).status,101);
+    assert.match(ready[i],/^READY [PGRMIVTpgrmfsLD]$/);
+    const headers={"X-Seat":"HJ"[i]+(mix?"K":"Z")+"000001"};
+    assert.equal(room.fetch(new Request(mix?"https://room/mix":"https://room/meets",{headers})).status,101);
   }
   assert.deepEqual(sockets[0].inbox.splice(0),["C000001","R"]);
   assert.deepEqual(sockets[1].inbox.splice(0),["R"]);

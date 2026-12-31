@@ -47,6 +47,8 @@ static void line_end(void)
     uint8_t c;
     assert(uart_read_bytes(UART_NUM_0,&c,1,pdMS_TO_TICKS(120000))==1 && c=='\n');
 }
+char fixture_mix_open(const uint8_t *,const uint8_t *,T18Wifi *);
+void fixture_mix_end(char,bool);
 void app_main(void){
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,1024,0,0,NULL,0));
     const esp_partition_t *part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
@@ -56,50 +58,57 @@ void app_main(void){
     const void *start=NULL;
     ESP_ERROR_CHECK(esp_partition_mmap(part,0,0xa00000,ESP_PARTITION_MMAP_DATA,&start,&handle));
     const uint8_t *rom=start,*src=rom+0x800000;
-    SavHdr h;
-    memcpy(&h,src,sizeof h);
-    if(h.magic!=SAV_MAGIC){puts("TN EMPTY");return;}
-    const uint8_t *banks[128];
-    for(unsigned i=0;i<128;i++)banks[i]=rom+i*65536;
-    assert(t18g_open(banks,NULL));
-    assert(h.rom_fp==s_rom_fp && h.ver==SAV_VER && h.state_len==tg18_state_size(T) &&
-           h.sram_len==T18_SRAM_SIZE && h.nsec<460);
-    src+=sizeof h;
-    assert(tg18_load_state(T,src,h.state_len)==0);
-    src+=h.state_len;
-    r64_new_boot();
-    memcpy(t18_sram,src,T18_SRAM_SIZE);
-    src+=T18_SRAM_SIZE;
-    for(unsigned i=0;i<h.nsec;i++){
-        uint32_t sector;
-        memcpy(&sector,src,4);src+=4;
-        assert(sector<2048);
-        uint8_t *out=cow(sector/16);
-        assert(out);
-        memcpy(out+(sector%16)*SEC,src,SEC);src+=SEC;
-    }
-    t18g_set_native_rate(40);
-    char activity=t18g_ir_activity();
-    assert(activity && t18g_ir_rx_enabled());
     T18Wifi *w=heap_caps_calloc(1,sizeof(*w),MALLOC_CAP_SPIRAM);
     assert(w);
+    const bool mix=!memcmp(src,"MX01",4);
+    char activity;
+    if(mix)activity=fixture_mix_open(rom,src,w);
+    else{
+        SavHdr h;
+        memcpy(&h,src,sizeof h);
+        if(h.magic!=SAV_MAGIC){puts("TN EMPTY");return;}
+        const uint8_t *banks[128];
+        for(unsigned i=0;i<128;i++)banks[i]=rom+i*65536;
+        assert(t18g_open(banks,NULL));
+        assert(h.rom_fp==s_rom_fp && h.ver==SAV_VER && h.state_len==tg18_state_size(T) &&
+               h.sram_len==T18_SRAM_SIZE && h.nsec<460);
+        src+=sizeof h;
+        assert(tg18_load_state(T,src,h.state_len)==0);
+        src+=h.state_len;
+        r64_new_boot();
+        memcpy(t18_sram,src,T18_SRAM_SIZE);
+        src+=T18_SRAM_SIZE;
+        for(unsigned i=0;i<h.nsec;i++){
+            uint32_t sector;
+            memcpy(&sector,src,4);src+=4;
+            assert(sector<2048);
+            uint8_t *out=cow(sector/16);
+            assert(out);
+            memcpy(out+(sector%16)*SEC,src,SEC);src+=SEC;
+        }
+        t18g_set_native_rate(40);
+        activity=t18g_ir_activity();
+        assert(activity && t18g_ir_rx_enabled());
+    }
     printf("TN READY %c\n",activity);
     unsigned host=hex_digit();line_end();
     bool interpreter=host&2;
     fragmented=host&4;
-    s_emu_buf=heap_caps_calloc(1,sizeof(Emu),T18_FAST);
-    assert(s_emu_buf);
-    /* Keep only a board-sized budget for extra regions. The blank
-     * runner has no display, radio or audio threads occupying SRAM. */
-    unsigned fr=heap_caps_get_free_size(T18_FAST);
-    if(fr>52*1024)s_xjx_reserve=fr-32*1024;
-    if(!interpreter){
-        assert(t18_cache_start());
-        assert(t18_bt_lend_memory() && t18_pin && t18_xjit_on);
-        t18_wifi_hold=true;
-        t18_bt_unlend_memory();
-        assert(s_bt_lent && t18_pin && t18_xjit_on);
-    }else t18_xjit_on=0;
+    if(!mix){
+        s_emu_buf=heap_caps_calloc(1,sizeof(Emu),T18_FAST);
+        assert(s_emu_buf);
+        /* Keep only a board-sized budget for extra regions. The blank
+         * runner has no display, radio or audio threads occupying SRAM. */
+        unsigned fr=heap_caps_get_free_size(T18_FAST);
+        if(fr>52*1024)s_xjx_reserve=fr-32*1024;
+        if(!interpreter){
+            assert(t18_cache_start());
+            assert(t18_bt_lend_memory() && t18_pin && t18_xjit_on);
+            t18_wifi_hold=true;
+            t18_bt_unlend_memory();
+            assert(s_bt_lent && t18_pin && t18_xjit_on);
+        }else t18_xjit_on=0;
+    }
     assert(t18_wifi_begin(w,(host&1)!=0));
     int64_t exchange_us=0;
     static const char hex[]="0123456789abcdef";
@@ -141,6 +150,11 @@ void app_main(void){
             printf("TN DONE %u\n",w->frames);
             unsigned keep=hex_digit();line_end();
             t18_wifi_end(w,keep==1);
+            if(mix){
+                fixture_mix_end(activity,keep==1);
+                puts("TN OK");
+                return;
+            }
             if(!keep)assert(activity==t18g_ir_activity());
             t18_wifi_hold=false;
             t18_bt_unlend_memory();

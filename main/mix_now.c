@@ -247,6 +247,12 @@ static void check_reply(uint32_t now)
     if (age>=120u && !late) {late=true;late_replies++;}
 }
 bool mix_now_reply_pending(void) {return late;}
+bool mix_now_can_switch(bool automatic)
+{
+    return !t18_owner && !wire_service && !heard && !overflow &&
+        (automatic || (!turn_bytes && !early_n)) &&
+        (!bound || !nest_ir_count(&link_state.rx));
+}
 static void release_storage(void)
 {
     bound=false;

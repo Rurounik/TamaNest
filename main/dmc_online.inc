@@ -55,7 +55,7 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
         if(redraw){
             vlcd_clear(0);
             if(!pad){
-                const char *title=mode=='Z'?"MEETS / ON ONLINE":
+                const char *title=mode=='K'?"M!X ONLINE":mode=='Z'?"MEETS / ON ONLINE":
                     mode==DMC_PORT_PEN?"PENDULUM ONLINE":
                     mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
                     mode>='a' && mode<='z'?u4_title(mode):
@@ -308,14 +308,14 @@ static const char *dc_net_room(uint8_t mode,const char *pin,void *context,RoomEx
 #endif
         snprintf(header,sizeof header,"X-TamaNest: %s%c%c%.6s\r\n",four?"V":stream?"9":ps?"P":"",pin[0]?'J':'H',four?'n':mode,pin);
         bool battle=mode==DMC_PORT_COLOR || mode==DMC_PORT_PEN;
-        esp_transport_ws_set_path(ws,mode=='Z'?"/meets":battle?"/battle":four?"/4u":stream?"/id":ps?"/ps":"/plus-color");
+        esp_transport_ws_set_path(ws,mode=='K'?"/mix":mode=='Z'?"/meets":battle?"/battle":four?"/4u":stream?"/id":ps?"/ps":"/plus-color");
         if(esp_transport_ws_set_headers(ws,header)!=ESP_OK)goto cleanup;
         int rc;
 #ifdef ESP_PLATFORM
         DcDial job={.ws=ws};
 #ifdef TN_PLUS_TASK
         // The Plus guest is between frames. Reuse its 16 KiB stack for TLS.
-        if(!battle && mode!='Z'){
+        if(!battle && mode!='Z' && !(mode=='K' && s_t18)){
             job.parked=true;
             plus_dispatch(dc_net_dial_task,&job);
         }else
