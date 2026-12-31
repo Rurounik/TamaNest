@@ -615,6 +615,14 @@ bool Dmc::restore(const Saved &s) {
     return true;
 }
 
+bool dmc_online_checkpoint(Dmc *d,bool undo) {
+    if (!d || !d->save) return false;
+    if (undo) return d->restore(*d->save);
+    if (!d->good() || !dmc_pins(d).ready) return false;
+    d->capture(*d->save);
+    return true;
+}
+
 static bool tmp_name(char (&tmp)[192],const char *path) {
     int n=std::snprintf(tmp,sizeof tmp,"%s.tmp",path);
     return n>0 && size_t(n)<sizeof tmp;

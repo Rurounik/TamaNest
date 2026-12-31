@@ -1,0 +1,73 @@
+name: R100 Meets, 4U pairing and Color S3 cartridges
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['tests/r99/**','tests/r98/**','main/t18_wifi*','main/t18_cache.inc','components/t18_core/t18xjit.c','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  meets:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r98/qemu/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r98-on-offline-qemu
+          path: tests/r98/qemu/empty.img
+          if-no-files-found: error
+          retention-days: 1
+  offline:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r86/cartridge/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r97-plus-offline-qemu
+          path: tests/r86/cartridge/empty.img
+          if-no-files-found: error
+          retention-days: 1
+  rooms:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test isolated production rooms
+        run: |
+          node --test online/cloudflare/room.test.mjs
+          python3 -m venv "$RUNNER_TEMP/rooms"
+          "$RUNNER_TEMP/rooms/bin/python" -m pip install -q websockets==15.0.1
+          curl -4fsS --retry 6 --retry-all-errors --max-time 12 https://tamanest-link.tamanest.workers.dev/plus-color/health | grep -Fx 'TamaNest R86 Plus Color v1'
+          "$RUNNER_TEMP/rooms/bin/python" tests/r86/rooms.py
+          for retry in {1..18}; do
+            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/4u/health | grep -Fx 'TamaNest R99 4U and 4U+ v3'; then break; fi
+            sleep 5
+          done
+          "$RUNNER_TEMP/rooms/bin/python" tests/r96/rooms.py
+          # Keep the two suites within the shared 4U per-minute quota.
+          sleep 62
+          "$RUNNER_TEMP/rooms/bin/python" tests/r99/rooms.py
+          for retry in {1..24}; do
+            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/meets/health | grep -Fx 'TamaNest R98 Meets and ON v1'; then break; fi
+            sleep 5
+          done
+          "$RUNNER_TEMP/rooms/bin/python" tests/r98/rooms.py

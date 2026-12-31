@@ -1,21 +1,26 @@
-name: R77 Digivice 25th and D-3 test firmware
+name: Digimon-Color R100 ON and Meets performance
 on:
   push:
-    branches: [test-r70-restore]
+    branches: [Digimon-Color]
+    paths-ignore: ['tests/r92/**','.github/workflows/test-r92-s3.yml','tests/r88/**','.github/workflows/test-r88-s3.yml','tests/r85/**','tests/r86/**','.github/workflows/test-r86-s3.yml','.github/workflows/test-r85-s3.yml','.github/workflows/test-r85-offline.yml']
 permissions:
   contents: read
 concurrency:
-  group: tamanest-test-r70-restore
+  group: tamanest-Digimon-Color
   cancel-in-progress: true
 jobs:
   boards:
-    if: github.repository == 'Rurounik/TamaNest'
+    if: github.repository == 'Rurounik/TamaNest' && !contains(github.event.head_commit.message, '[test-link]')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        board: [amoled, lcd]
+        include:
+          - board: amoled
+            rev: R100
+          - board: lcd
+            rev: R100
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -24,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           git init -q src
-          git -C src fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/test-r70-restore
+          git -C src fetch --no-tags --depth=1 https://github.com/Rurounik/TamaNest.git refs/heads/Digimon-Color
           test "$(git -C src rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           mkdir work dist
           git -C src archive --format=tar "$GITHUB_SHA" | tar -xf - -C work
@@ -34,6 +39,10 @@ jobs:
           python3 -B tests/r70/config.py
           python3 -B tests/r70/library.py
           python3 -B tests/digivice_r74_usb.py
+          bash tests/r78/check.sh
+          bash tests/r83/check.sh
+          python3 -B tests/r79/check.py
+          R82_LCD=1 python3 -B tests/r79/check.py
           for panel in 0 1; do
             cc -std=gnu17 -O2 -DCONFIG_TAMANEST_BOARD_LCD154=$panel -Imain -Icomponents/dmc tests/digivice_panel.c -o "$RUNNER_TEMP/panel"
             "$RUNNER_TEMP/panel"
@@ -57,9 +66,9 @@ jobs:
               export TN_FRAMEWORK="$IDF_PATH"
               idf.py --version
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
-              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r77.first
+              sha256sum build/ESPConnect/TamaNest_*.bin >/tmp/r86.first
               python3 -Bu amoled216/tamanest.py build_${{ matrix.board }}
-              sha256sum -c /tmp/r77.first
+              sha256sum -c /tmp/r86.first
             ' >>"$log" 2>&1
           else
             echo "Using the official v6.1 Git tag for ESP32-S3"
@@ -71,7 +80,7 @@ jobs:
             set -u
             export TN_FRAMEWORK="$IDF_PATH" IDF_TARGET=esp32s3
             idf.py --version
-            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r77.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r77.first") >>"$log" 2>&1
+            (cd work && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum build/ESPConnect/TamaNest_*.bin >"$RUNNER_TEMP/r86.first" && python3 -Bu amoled216/tamanest.py build_${{ matrix.board }} && sha256sum -c "$RUNNER_TEMP/r86.first") >>"$log" 2>&1
           fi
           grep -E "ESP-IDF v|^\[BUILD\]|^\[OK\]|^\[ESPConnect\]|binary size " "$log" | tail -20
       - name: Check the ESPConnect files against the board builds
@@ -87,14 +96,33 @@ jobs:
           for target in (tn.AMOLED if "${{ matrix.board }}" == "amoled" else tn.LCD,):
               linked = (target.build / (target.project + '.map')).read_bytes()
               assert b'libt18_core.a' in linked and b'libnest_on.a' not in linked
-              for obj in (b'digivice.cpp.obj', b'nano.cpp.obj', b'dmc.cpp.obj', b'tamagezi.c.obj', b'classic_game.c.obj'):
+              for obj in (b'digivice.cpp.obj', b'nano.cpp.obj', b'dmc.cpp.obj', b'tamagezi.c.obj', b'classic_game.c.obj', b'splb20.c.obj'):
                   assert obj in linked, obj
+              for symbol in (b'esp_now_init', b'digimon_now_poll', b'tamagezi_now_poll',
+                             b'dv_link_pins', b'dmc_pins', b'irl_game_start', b'nest_now_poll',
+                             b'mix_now_service', b'mix_air_init_contact'):
+                  assert symbol in linked, symbol
               image = target.export.read_bytes()
               app = target.app.read_bytes()
               table = target.table.read_bytes()
               tn.check_table(table)
               version = check_image(app, project=target.project)
-              assert b'RUROUNIK R77' in app and b'TEST-R70-RESTORE' in app
+              assert b'RUROUNIK ${{ matrix.rev }}' in app and b'Digimon-Color' in app
+              assert b'R78 ESP-NOW service' in app
+              config = target.config.read_text().splitlines()
+              assert 'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y' in config
+              assert 'CONFIG_WS_BUFFER_SIZE=4096' in config
+              assert b'TLS LOW RAM 008D' in app
+              assert '# CONFIG_MBEDTLS_HARDWARE_SHA is not set' in config
+              assert 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' in config
+              assert b'WI-FI START %04X' in app
+              for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'/id', b'PACKETS %u', b'SYNC %.6s %u/%u', b'iD L PLAY ONLINE', b'iD L PHOTO ONLINE', b'iD ONLINE', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
+                             b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'ROOM CODE', b'B START'):
+                  assert marker in app, marker
+              for retired in (b'tn83-wire', b'tn84-room', b'VAULT   WSS'):
+                  assert retired not in app, retired
+              for name in (b'SUPER GYAOPPI', b'BIG CAT', b'APOLLO 2IN1', b'APOLLO 8IN1', b'PRINCE & PRINCESS', b'ELFIN TWINS', b'NIKKO'):
+                  assert name in app, name
               assert 0 < len(app) <= 0x300000
               assert version == '1.18.0', version
               assert image[0] == 0xe9 and len(image) == 0x612000
@@ -104,7 +132,7 @@ jobs:
               digest = hashlib.sha256(image).hexdigest()
               files.add(digest)
               print(target.label, version, len(app), 'bytes, full image', len(image), digest)
-              pathlib.Path('dist', 'R77_' + target.export.name).write_bytes(image)
+              pathlib.Path('dist', '${{ matrix.rev }}_' + target.export.name).write_bytes(image)
           assert len(files) == 1
           PY
           cd dist
@@ -113,7 +141,7 @@ jobs:
       - name: Store ESPConnect image
         uses: actions/upload-artifact@v4
         with:
-          name: Rurounik_R77_ESPConnect_${{ matrix.board }}
+          name: Rurounik_${{ matrix.rev }}_ESPConnect_${{ matrix.board }}
           path: dist/
           if-no-files-found: error
           retention-days: 7

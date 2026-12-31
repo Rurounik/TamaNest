@@ -11,7 +11,7 @@
 typedef struct {
     MixAir air;
     TgzWire wire;
-    uint8_t storage[2*NEST_IR_CAP];
+    uint8_t storage[2*MIX_CONTACT_CAP];
     unsigned open_at,close_at,opens,frames;
     bool live,stopping;
 } TestStation;
@@ -35,8 +35,7 @@ NestNowView tamagezi_now_poll(uint8_t mode,bool open,bool ready,bool aborting,in
     }
     if (!ready) return (NestNowView){0};
     if (!s->live) {
-        mix_air_init(a,s->storage,1+owner+ms*3);
-        a->service=mode;
+        mix_air_init_contact(a,s->storage,1+owner+ms*3,mode);
         s->opens++;
         s->live=true;
         s->stopping=false;

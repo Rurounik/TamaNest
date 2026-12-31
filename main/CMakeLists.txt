@@ -19,10 +19,10 @@ set(TN_PMMINI_SOURCES
     "${PM}/libretro/libretro-common/time/rtime.c" "${PM}/libretro/libretro-common/vfs/vfs_implementation.c"
     "${PM}/pmmini_core.c")
 idf_component_register(
-    SRCS "main.c" "tamagezi.c" "mix_air.c" "mix_now.c" "wg_panel.c" "rtc_pcf85063.c" "battery_axp2101.c" "wifi_update.c" "file_server.c" "png_out.c" "gif_out.c" "gif_in.c" "font_p2_woff2.c" "dlc.c" "t18_bench.c" "t18_game.c" "t18_ble.c" "t18_nest_link.c" "tn4u_ble.c" "battery_lcd154.c" "classic_game.c" "classic/mini191x.c" "classic/v3/v3cpu.c" "classic/ura/vintage_uracpu.c" "classic/t7/t7.c" "classic/t7/t7_cpu.c" "classic/t7/t7_memory.c" "classic/t7/t7_eeprom.c" "classic/t7/t7_sound.c" "classic/t7/figure_data.c" "classic/t7/tn_t7_port.c" "classic/friends_link.c" "classic/cls_pet.c" "classic/dpower/dpower_port.cpp" "classic/devil/devil_bridge.cpp" ${TN_PMMINI_SOURCES} "skin_img.c" "jpg_thumb.c" "motion.c" "irlink.c" "food_rom.c"
+    SRCS "main.c" "tamagezi.c" "mix_air.c" "mix_now.c" "wg_panel.c" "rtc_pcf85063.c" "battery_axp2101.c" "wifi_update.c" "file_server.c" "png_out.c" "gif_out.c" "gif_in.c" "font_p2_woff2.c" "dlc.c" "t18_bench.c" "t18_game.c" "t18_ble.c" "t18_nest_link.c" "tn4u_ble.c" "battery_lcd154.c" "classic_game.c" "classic/splb20.c" "classic/mini191x.c" "classic/v3/v3cpu.c" "classic/ura/vintage_uracpu.c" "classic/t7/t7.c" "classic/t7/t7_cpu.c" "classic/t7/t7_memory.c" "classic/t7/t7_eeprom.c" "classic/t7/t7_sound.c" "classic/t7/figure_data.c" "classic/t7/tn_t7_port.c" "classic/friends_link.c" "classic/cls_pet.c" "classic/dpower/dpower_port.cpp" "classic/devil/devil_bridge.cpp" ${TN_PMMINI_SOURCES} "skin_img.c" "jpg_thumb.c" "motion.c" "irlink.c" "food_rom.c"
     INCLUDE_DIRS "."
     LDFRAGMENTS "classic.lf"
-    REQUIRES dmc tama_core t18_core fatfs esp_timer esp_partition nvs_flash esp_driver_gpio perfmon esp_pm esp_driver_usb_serial_jtag app_update esp_wifi esp_netif esp_event esp_http_client mbedtls esp_http_server dns_server bt esp_adc
+    REQUIRES dmc tama_core t18_core fatfs esp_timer esp_partition nvs_flash esp_driver_gpio perfmon esp_pm esp_driver_usb_serial_jtag app_update esp_wifi esp_netif esp_event esp_http_client esp-tls tcp_transport mbedtls esp_http_server dns_server bt esp_adc
 )
 
 # Developer build (battery diary, flash-save records, traces) without editing main.c: idf.py -DTAMANEST_DEV=1 ...
@@ -67,3 +67,10 @@ target_include_directories(${COMPONENT_LIB} PRIVATE "${PM}/source" "${PM}/resour
     "${PM}/libretro/libretro-common/include")
 set_source_files_properties(${TN_PMMINI_SOURCES} PROPERTIES COMPILE_DEFINITIONS "__LIBRETRO__;MINX_AUDIOFREQ=44100;MINX_AUDIOINC=184969"
     COMPILE_OPTIONS "-Wno-error;-O2")
+
+# R79: favor compact code in setup, file handling, BLE adapters and Classic UI.
+# Hot emulator and board output loops keep their existing speed options.
+set_source_files_properties(classic/cls_pet.c classic/friends_link.c tn4u_ble.c
+    t18_ble.c irlink.c t18_nest_link.c t18_bench.c PROPERTIES COMPILE_OPTIONS "-Os")
+set_source_files_properties(classic/splb20.c PROPERTIES COMPILE_OPTIONS "-O2;-fjump-tables;-ftree-switch-conversion")
+set_source_files_properties(classic_game.c PROPERTIES COMPILE_OPTIONS "-Os;-fjump-tables;-ftree-switch-conversion")

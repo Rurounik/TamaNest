@@ -1,0 +1,27 @@
+name: R95 P's, iD and iD L ESP32-S3 memory and cartridge
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['tests/r88/cartridge/**','.github/workflows/test-r88-s3.yml','main/ps_peer.h','main/id_stream.h','main/id_wire.h','main/id_pages.h','main/plus_lcd_memory.inc','components/tama_core/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r88/cartridge/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r95-offline-qemu
+          path: tests/r88/cartridge/empty.img
+          if-no-files-found: error
+          retention-days: 1

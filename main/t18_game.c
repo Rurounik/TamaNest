@@ -46,14 +46,23 @@ static int s_hle_tries;               /* (2026-12-16) looks without a fill: the 
 /* ---- the guest's flash ---- */
 static uint32_t s_cow_fail;           /* (2026-12-18) flash writes lost: no PSRAM for the block copy */
 uint32_t t18g_cow_fails(void) { return s_cow_fail; }
+/* Wi-Fi checkpoint, owned by the parked T18 task. Keep the old bank
+ * alive until both guests have finished. SD snapshots are independent. */
+typedef struct {
+    uint8_t *bank[128];
+    bool written;
+    uint8_t bytes[];
+} T18Checkpoint;
+static T18Checkpoint *checkpoint;
 static uint8_t *copy_bank(uint32_t b)
 {
     if(b>=128u)return NULL;
     t18_search_banks[b]=0; /* Covers normal writes, erase, DLC and imported sectors. */
-    if (s_cow[b]) return s_cow[b];
+    if (s_cow[b] && (!checkpoint || checkpoint->bank[b]!=s_cow[b])) return s_cow[b];
     uint8_t *p = heap_caps_malloc(0x10000, MALLOC_CAP_SPIRAM);
     if (!p) return NULL;
-    if (s_orig[b]) memcpy(p, s_orig[b], 0x10000); else memset(p, 0xFF, 0x10000);
+    if (s_cow[b]) memcpy(p,s_cow[b],0x10000);
+    else if (s_orig[b]) memcpy(p, s_orig[b], 0x10000); else memset(p, 0xFF, 0x10000);
     s_cow[b] = p; t18_fblk[b] = p;
     return p;
 }
@@ -161,7 +170,7 @@ int t18g_away(void)
 
 /* Detect the ROM's own connection dispatcher, before its short IR handshake.
  * Unlike away(), ignore old return addresses below the currently live stack. */
-int t18g_ir_menu(void)
+static int ir_dispatch(void)
 {
     if (!T || !s_away_ret[2] || !t18_sram) return -1;
     arm7_t *c=tg18_cpu(T);
@@ -172,7 +181,34 @@ int t18g_ir_menu(void)
     if(lo<0x17800u)lo=0x17800u;
     for(uint32_t o=lo;o<0x17A00u;o+=4){
         uint32_t w;memcpy(&w,t18_sram+o,4);
-        if(w==s_away_ret[2])return 1;
+        if(w==s_away_ret[2])return (int)o;
+    }
+    return 0;
+}
+int t18g_ir_menu(void)
+{
+    int offset=ir_dispatch();
+    return offset>0 ? 1 : offset;
+}
+/* Read the active connection descriptor through its live dispatcher
+ * frame. ON, Meets and translated editions relocate both the stack
+ * and the request pointer. Never guess from the cursor or translated text. */
+char t18g_ir_activity(void)
+{
+    int first=ir_dispatch();
+    if(first<=0)return 0;
+    for(unsigned i=first<0x178a0 ? 0x178a0u : (unsigned)first;i<0x17a00;i+=4){
+        if(t18_sram_rd(i,4)!=s_away_ret[2])continue;
+        for(unsigned j=i-0x60;j>=i-0xa0;j-=4){
+            uint32_t a=t18_sram_rd(j,4)-0xf8000000u;
+            if(a<0x10000 || a>0x15ff8 || (a&3))continue;
+            const uint8_t *d=t18_sram+a;
+            if(d[0] || d[1] || d[2]!=1)continue;
+            if(d[3]==14 && d[4]==17)return 'I';
+            if(d[3]==15 && d[4]==18)return 'V';
+            if(!d[4] && d[3]>=13 && d[3]<=16)return "PGRM"[d[3]-13];
+            if(d[3]==19)return 'T';
+        }
     }
     return 0;
 }
@@ -427,6 +463,10 @@ static void present(void *u, uint32_t src, uint32_t len)
     (void)u;
     if (!s_pic) return;
     if(r64_boot!=tg18_boot_count(T))return;
+    /* During a Wi-Fi checkpoint only the room card can be presented.
+     * The guest LCD keeps running. Keep its source for the first
+     * visible frame and leave any unfinished native window pending. */
+    if(checkpoint){s_lcd_src=src;s_lcd_len=len;return;}
     if(t18_r64.fill){
         s_lcd_src=src;s_lcd_len=len;
         r64_present(src,len);
@@ -578,7 +618,7 @@ static void wg_window_step(void)
 static uint64_t s_fill_cyc;
 static void fill_done_cb(void)
 {
-    if(t18_r64.fill)return;
+    if(checkpoint || t18_r64.fill)return;
     int t18_hle_en(void);
     if (t18_wg_cart && s_draw_mode>=2 && !t18_hle_en()) {
         if (t18_wg_area>wg_area) wg_area=t18_wg_area;
@@ -775,6 +815,33 @@ static void fix_en_anim(void)
     ESP_LOGI(TAG, "Meets/On: English patch - 20 pet animation entries put back to the original frames (first at %06lx)", (unsigned long)at[0]);
 }
 
+/* Sanrio EN R37 RC1 placed two visit diary strings in writable bank
+ * 57. A normal format erases that bank. Appending a string of erased
+ * bytes would overwrite the guest's saved return address. Point only
+ * the matching table at its identical immutable entry. This view lives
+ * with the other translation overlays and never becomes a save sector. */
+static bool fix_visit_text(void)
+{
+    const unsigned b=0x1c;
+    const uint8_t *text=s_base[0x55],*copy=s_base[0x57];
+    if(s_rom_fp!=0xa0a9e45eu || !text || !copy || !s_base[b] || !s_base[0x16] ||
+       fnv(s_base[b],65536,2166136261u)!=0xc9d5c1e4u ||
+       fnv(s_base[0x16],65536,2166136261u)!=0x67f0c64bu ||
+       fnv(text,65536,2166136261u)!=0xa2c9ef82u ||
+       memcmp(text+0xe4ec,copy+0x5790,28) || memcmp(text+0xe4ec,copy+0x57b0,28))
+        return true;
+    if(!s_fix[b]){
+        s_fix[b]=heap_caps_malloc(65536,MALLOC_CAP_SPIRAM);
+        if(!s_fix[b])return false;
+        memcpy(s_fix[b],s_orig[b],65536);
+        s_orig[b]=t18_fblk[b]=s_fix[b];
+    }
+    const uint32_t entry=0x2055e4ecu;
+    memcpy(s_fix[b]+0x2d9c,&entry,4);
+    memcpy(s_fix[b]+0x2da0,&entry,4);
+    return true;
+}
+
 bool t18g_open(const uint8_t *const blk[128], void *state_mem)
 {
     { void t18_idle_reset(void), t18_memo_reset(void); t18_idle_reset(); t18_memo_reset(); }
@@ -784,6 +851,7 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     s_cow_fail = 0;
     fix_en_anim();
     s_rom_fp = blk[0] ? fnv(blk[0], 0x10000, 2166136261u) : 0;
+    if(!fix_visit_text()){t18g_close();return false;}
     /* Check immutable cartridge data, never a save's page overlays.
      * The reset block alone can be shared by different regional images. */
 #ifndef T18_NO_WG
@@ -1143,6 +1211,7 @@ void t18g_run_us(uint32_t us, int mask)
         }
         return;
     }
+    if(checkpoint)return;
     if(t18g_seamless()){r69_detach_frame();r64_set_active(false);} /* code signature changed */
     if(t18_hle_pc==1u && tg18_cycles(T)-r64_boot_time<T18G_HZ/2)return;
     /* (2026-12-26 battery) the game's screen is off: no picture work. The stable-frame probe still compared the 32 KB
@@ -1221,6 +1290,51 @@ static bool sec_changed(uint32_t b, uint32_t s)
     return false;
 }
 
+bool t18g_checkpoint(void)
+{
+    if(!T || checkpoint || s_cow_fail)return false;
+    uint32_t n=tg18_state_size(T);
+    T18Checkpoint *c=heap_caps_malloc(sizeof(*c)+T18_SRAM_SIZE+n,MALLOC_CAP_SPIRAM);
+    if(!c)return false;
+    if(tg18_save_state(T,c->bytes,n)!=(int)n){free(c);return false;}
+    memcpy(c->bytes+n,t18_sram,T18_SRAM_SIZE);
+    memcpy(c->bank,s_cow,sizeof s_cow);
+    c->written=s_written;
+    checkpoint=c;
+    return true;
+}
+void t18g_checkpoint_end(bool keep)
+{
+    T18Checkpoint *c=checkpoint;
+    if(!c)return;
+    checkpoint=NULL;
+    frame_probe_reset();
+    for(unsigned b=0;b<128;b++){
+        if(s_cow[b]==c->bank[b])continue;
+        free(keep?c->bank[b]:s_cow[b]);
+        if(!keep){
+            s_cow[b]=c->bank[b];
+            t18_fblk[b]=s_cow[b]?s_cow[b]:s_orig[b];
+            t18_search_banks[b]=0;
+        }
+    }
+    if(!keep){
+        uint32_t n=tg18_state_size(T);
+        tg18_load_state(T,c->bytes,n);
+        memcpy(t18_sram,c->bytes+n,T18_SRAM_SIZE);
+        /* A cancelled transfer may have run translated code against
+         * temporary RAM and COW banks. Drop all dependent state. */
+        { void t18_idle_reset(void),t18_memo_reset(void);
+          t18_idle_reset();t18_memo_reset(); }
+#ifdef ESP_PLATFORM
+        { void t18_xjit_reset(void);t18_xjit_reset(); }
+#endif
+        r64_new_boot();
+        s_cow_fail=0;
+        s_written=c->written;
+    }
+    free(c);
+}
 bool t18g_snapshot(void)
 {
     if (!T || s_cow_fail) return false;

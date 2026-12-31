@@ -1,0 +1,7 @@
+{
+  "name": "tamanest-link",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test room.test.mjs", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.68.0" }
+}

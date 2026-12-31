@@ -405,14 +405,25 @@ Each Digivice needs R28 or newer. The common mode keeps the R27 DMC and PenC wir
 | Xros Wars | VS OTHERS | CONNECT → DIGIMON |
 | Pendulum Color, including Godzilla | VS OTHERS | BATTLE → CONNECT → DIGIMON |
 
-Wait for **BATTLE** on both displays. Start on one side with **B on D-Ark, DMC or PenC**
-or **A on D-3 or 25th**. If both players press together, TamaNest
+Wait for **BATTLE** on both displays. On R77 and later, press **B** on one
+handheld, including the D-3 and 25th. A goes back on all three Digivices.
+Use DIGIMON on PenC for VS OTHERS. PENDULUM only pairs with another PenC.
+If both players press together, TamaNest
 selects a single initiator. Each ROM controls its own eligibility, battle and
 result. PENDULUM, JOGRES and XROS use separate protocols.
 
 Keep the quick menu closed until the exchange ends. Opening it disconnects the
 radio. If interrupted, return to the battle screen on both handhelds and retry.
 Automatic saves wait for the link to finish. R27 saves keep the same format.
+
+R78 keeps one local B press for up to 15 seconds during discovery. Leaving
+the battle screen clears it. Use `tests/DIGIVICE_USB.cmd` on either board
+to capture ESP-NOW startup, pairing and traffic counters. Service 68 is the
+common mode. A different service on each board means the modes do not match.
+Stage callbacks with result 0 indicates successful driver startup. Paired 1
+indicates a peer. An ordinary completed common battle carries 33 bytes each
+way, including the one-byte negotiation. The diagnostic does not log MAC
+addresses or game payloads.
 
 The host tests run two cartridges through the production packet transport with
 simulated radio delivery. Range and timing on physical boards still need testing.

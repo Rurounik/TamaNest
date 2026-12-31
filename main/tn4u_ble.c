@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Experimental NFC card and app transport. All guest state is owned by the emulator task. */
 #include "tn4u_ble.h"
+#include "u4_link.h"
 #include "tn4u/tn4u_core.h"
 #include "tn4u/tn4u_idle.h"
 #include "tn4u/tn4u_profile.h"
@@ -270,7 +271,10 @@ static bool notify(uint16_t c,uint8_t code,const uint8_t*p,size_t n){
  uint8_t b[20];if(n>15||!tn4u_header(b,code,n))return false;if(n)memcpy(b+5,p,n);
  struct os_mbuf*m=ble_hs_mbuf_from_flat(b,n+5);return m&&ble_gatts_notify_custom(c,txh,m)==0;
 }
+static bool dress_follow;
+void tn4u_dress_follow(bool listen){dress_follow=listen;}
 void tn4u_ble_begin(Emu *e,const char *rom_path){
+ dress_follow=false;
  native_ready=false;boot_disabled=false;tc_tn4u_enable(false);
  if(atomic_load(&state)!=0){ESP_LOGE(TAG,"R05 previous host not released; restart required");return;}
  tc_tn4u_end();tc_tn4u_begin(NULL);last_allowed=false;link_start=last_payload=0;hold=(tn4u_hold){.down=true,.consumed=true};last_poll=activity=0;last_rf=retry=field_off=0;mode=phase=0;read_logged=false;
@@ -308,6 +312,29 @@ void tn4u_ble_touch(bool down,unsigned long long now){
 void tn4u_ble_bump_request(long long now){atomic_store(&ui_gate,true);bump_req_until=now+4000000;bump_retry_until=now+15000000;}
 void tn4u_ble_cancel(void){atomic_store(&cancel,true);}
 bool tn4u_ble_busy(void){return atomic_load(&state)!=0||atomic_load(&bump_busy);}
+/* Only call on the guest task or while parked. Never infer a toy-to-toy
+ * session from a phone/card polling loop or an unrecognised ROM. */
+bool tn4u_online_idle(Emu *e)
+{
+ return native_profile && mem_read32(e,0x4ffc)==native_profile->root &&
+    tn4u_room_idle(&room,e->a0ram,sizeof e->a0ram) &&
+    tn4u_native_eligible(native_profile,e->a0ram,sizeof e->a0ram) &&
+    e->lcd.disp_on && e->lcd.sleep_out && !e->flash_busy && !e->flash_autoselect &&
+    tc_tn4u_field_ready();
+}
+char tn4u_online_offer(Emu *e)
+{
+ if(!native_ready || !native_profile || native_screen || boot_disabled ||
+    !e->dev.nfc_pn512 || tn4u_ble_busy() || field_off || e->stopped)return 0;
+ if(!e->a0ram[room.comm])dress_follow=false;
+ // Only the visitor from the first completed Dress Up waits for a
+ // second field-on edge. The other pet will issue its own ATR.
+ if(dress_follow && e->a0ram[native_profile->session]==4 && tc_tn4u_field_ready())return 'l';
+ if(tn4u_ble_touch_allowed() && tc_tn4u_field_ready() &&
+    tn4u_room_idle(&room,e->a0ram,sizeof e->a0ram))return 'r';
+ if(!e->a0ram[room.comm])return 0;
+ return u4_mode(e->a0ram[native_profile->session],tc_dep_role());
+}
 void tn4u_ble_service(Emu*e,long long now){
  /* The UI task must not scan ROMs or initialise BLE before the guest opens.
   * Let the normal core finish booting. Never enable while flash status is active. */

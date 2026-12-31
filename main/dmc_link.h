@@ -17,7 +17,7 @@ typedef struct {
 } DcWire;
 
 /* The native headers never start with F8/F9. Reserve the first turn
- * only after a local confirm edge (B on GPCE4/D-Ark, A on D-3/25th).
+ * only after a local confirm edge (B on all five families).
  * If both press at once, the transport session IDs break the tie. */
 enum { DC_REQUEST_TURN=0xf8, DC_GRANT_TURN=0xf9 };
 
@@ -38,9 +38,10 @@ static inline uint8_t dc_wire_keys(DcWire *w,uint8_t keys,int64_t now,
     if(now>=w->request_until){w->asked=false;w->request_until=0;}
     if(press && !w->sent && !w->received && !w->driving &&
        now>=w->reserved_until && !w->request_until){
-        // A player can confirm on the COLOR screen while the other board
-        // is still opening Wi-Fi. Keep one edge only, scoped to this visit.
-        w->request_until=now+(w->service==DMC_PORT_COLOR?6000000:1500000);
+        // Keep one local B edge while the other player navigates to
+        // BATTLE. Start the short reply deadline only once the request
+        // has actually entered the paired transport. Cancel/exit clears it.
+        w->request_until=now+15000000;
     }
     return (keys&~confirm) | (now<w->pulse_until ? confirm : 0u);
 }
@@ -129,6 +130,7 @@ static inline void dc_wire_poll(DcWire *w,DcGuest guest,DmcPins pins,
     }else if(pins.ready && now<w->request_until && !w->asked && !w->sent && !w->received){
         const uint8_t tag=DC_REQUEST_TURN;
         w->asked=nest_ir_push(v.tx,&tag,1);
+        if(w->asked)w->request_until=now+1500000;
     }
     if(w->pending && nest_ir_push(v.tx,w->packet,DMC_PACKET)){
         w->pending=false;

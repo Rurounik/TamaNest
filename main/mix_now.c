@@ -5,6 +5,8 @@
 #include "mix_air.h"
 #include "wifi_update.h"
 #include "esp_attr.h"
+#include "driver/usb_serial_jtag.h"
+#include <stdio.h>
 #include "esp_heap_caps.h"
 #include "esp_now.h"
 #include "esp_wifi.h"
@@ -19,6 +21,9 @@
  * All guest sessions are mutually exclusive at the launcher. */
 static bool t18_owner;
 static uint8_t wire_service;
+// Only link transitions go to USB. No identifiers, packet bytes or SD writes.
+#define CONTACT_LOG(fmt, ...) do { if (wire_service && usb_serial_jtag_is_connected()) \
+    printf("[DIGIVICE] R78 ESP-NOW service %u " fmt "\n", (unsigned)wire_service, ##__VA_ARGS__); } while(0)
 #define TAG (wire_service >= TGZ_NOW_BASE ? "TgzNOW" : wire_service ? "DigiNOW" : t18_owner ? "NestNOW" : "MixNOW")
 enum { CHANNEL=6, INBOX=16, DRAIN_MS=180, CLOSE_MS=550 };
 _Static_assert(MIX_MTU<=ESP_NOW_MAX_DATA_LEN,"ESP-NOW packet too large");
@@ -26,7 +31,7 @@ typedef struct { uint8_t src[6],data[MIX_MTU]; unsigned n; } RxFrame;
 /* No callback ever borrows an emulator allocation or keeps an SDK pointer. */
 static EXT_RAM_BSS_ATTR RxFrame inbox[INBOX];
 static uint32_t in_head,in_tail,excess,accepting,tx_busy,tx_failed;
-static uint32_t live,opened,stopping,abort_now,peer_seen,peer_up;
+static uint32_t live,opened,stopping,abort_now,peer_seen,peer_up,ever_paired;
 static MixAir link_state;
 static inline uint32_t read_flag(const uint32_t *p) {return __atomic_load_n(p,__ATOMIC_ACQUIRE);}
 static inline void publish(uint32_t *p,uint32_t n) {__atomic_store_n(p,n,__ATOMIC_RELEASE);}
@@ -112,6 +117,7 @@ static esp_err_t radio_open(Radio *r)
 
 static void radio_run(uint32_t start)
 {
+    (void)start;
     MixAir *a=&link_state;
     bool known=false,closing=false,paired=false;
     uint32_t close_at=0,last_send=0,errors=0;
@@ -127,7 +133,9 @@ static void radio_run(uint32_t start)
         if (a->linked && read_flag(&peer_seen)!=a->seen_at) publish(&peer_seen,a->seen_at);
         if (paired!=a->linked) {
             paired=a->linked;
+            if(paired)publish(&ever_paired,1);
             publish(&peer_up,paired ? (a->local>a->remote ? 2u : 1u) : 0u);
+            CONTACT_LOG("paired %u", (unsigned)paired);
             ESP_LOGI(TAG,"peer %s | +%lu ms",paired?"ready":"searching",(unsigned long)(now-start));
         }
         if (!closing && read_flag(&stopping)) {closing=true;close_at=now;}
@@ -156,6 +164,8 @@ static void radio_run(uint32_t start)
         }
         vTaskDelay(1);
     }
+    CONTACT_LOG("TX %u RX %u retries %u rejected %u",(unsigned)a->sent,(unsigned)a->received,
+                (unsigned)a->retries,(unsigned)a->rejected);
     ESP_LOGI(TAG,"bytes TX %lu RX %lu | repeats %lu duplicates %lu | dropped %lu failed %lu errors %lu rejected %lu",
              (unsigned long)a->sent,(unsigned long)a->received,(unsigned long)a->retries,
              (unsigned long)a->duplicates,(unsigned long)read_flag(&excess),
@@ -172,7 +182,11 @@ static void radio_worker(void *arg)
         ESP_LOGI(TAG,"ESP-NOW start %d | internal %u largest %u",attempt+1,
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+        CONTACT_LOG("start free %u largest %u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
         esp_err_t e=radio_open(&r);
+        CONTACT_LOG("stage %s result %d",r.stage,(int)e);
         if (e==ESP_OK) {
             ESP_LOGI(TAG,"ESP-NOW ready | channel %u | +%lu ms",
                      (unsigned)CHANNEL,(unsigned long)(clock_ms()-start));
@@ -193,6 +207,9 @@ static void radio_worker(void *arg)
 /* Emulator-owned state. A UART write can occur in the same slice that
  * opens the port. Capture it before the worker exists, never stall B. */
 static uint8_t *storage;
+// The single radio worker owns one transport at a time. Do not request
+// a contiguous 64 KiB on a loaded Digivice, DMC, PenC or Tamagezi.
+static EXT_RAM_BSS_ATTR uint8_t contact_io[2*MIX_CONTACT_CAP];
 static EXT_RAM_BSS_ATTR uint8_t early[1024];
 static unsigned early_n,overflow;
 static bool bound,attempted;
@@ -233,7 +250,8 @@ bool mix_now_reply_pending(void) {return late;}
 static void release_storage(void)
 {
     bound=false;
-    if (storage) { heap_caps_free(storage);storage=NULL; }
+    if (storage && storage!=contact_io) heap_caps_free(storage);
+    storage=NULL;
 }
 bool mix_now_busy(void) {return read_flag(&opened) || read_flag(&live);}
 void mix_now_tx(uint8_t b)
@@ -256,7 +274,16 @@ int mix_now_rx(uint8_t *b)
 }
 void mix_now_service(bool uart,bool memory_ready,int64_t now_us)
 {
-    if (!read_flag(&live) && storage) release_storage();
+    if (!read_flag(&live) && storage) {
+        release_storage();
+        // A failed worker used to leave attempted latched until the
+        // player left BATTLE. Retry only a cold start. Never re-pair a
+        // live exchange or carry a gift over to a different device.
+        if(uart && wire_service && attempted && !read_flag(&ever_paired) && attempts<3) {
+            attempted=false;
+            retry_us=now_us+250000*attempts;
+        }
+    }
     if (!uart) {
         if (read_flag(&opened)) {
             bound=false;
@@ -271,12 +298,16 @@ void mix_now_service(bool uart,bool memory_ready,int64_t now_us)
     if (!t18_owner) check_reply((uint32_t)(now_us/1000));
     publish(&opened,1);
     if (!memory_ready || attempted || read_flag(&live) || now_us<retry_us) return;
-    storage=heap_caps_malloc(2*NEST_IR_CAP,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    ++attempts;
+    storage=wire_service ? contact_io : heap_caps_malloc(2*NEST_IR_CAP,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (storage) {
         publish(&peer_seen,0);publish(&peer_up,0);
-        mix_air_init(&link_state,storage,esp_random());
-        if (wire_service) link_state.service=wire_service;
-        if (early_n) nest_ir_push(&link_state.tx,early,early_n);
+        publish(&ever_paired,0);
+        if(wire_service)mix_air_init_contact(&link_state,storage,esp_random(),wire_service);
+        else {
+            mix_air_init(&link_state,storage,esp_random());
+            if (early_n) nest_ir_push(&link_state.tx,early,early_n);
+        }
         publish(&stopping,0);publish(&abort_now,0);publish(&live,1);
         if (xTaskCreatePinnedToCore(radio_worker,"mix_now",5120,NULL,5,NULL,0)==pdPASS) {
             attempted=bound=true;early_n=0;return;
@@ -284,8 +315,9 @@ void mix_now_service(bool uart,bool memory_ready,int64_t now_us)
         publish(&live,0);release_storage();
     }
     ESP_LOGW(TAG,"no space for ESP-NOW worker or UART buffers");
-    if (++attempts>=3) attempted=true;
-    retry_us=now_us+50000;
+    CONTACT_LOG("worker unavailable attempt %u",attempts);
+    if (attempts>=3) attempted=true;
+    retry_us=now_us+(wire_service?250000:50000);
 }
 void mix_now_shutdown(void)
 {
@@ -316,8 +348,9 @@ static NestNowView poll_stream(uint8_t service,bool open,bool memory_ready,bool 
         view.closing=t18_owner;
         return view;
     }
-    view.failed=attempted && !read_flag(&live);
-    if (bound && !view.failed) {
+    const bool running=read_flag(&live);
+    view.failed=attempted && !running && (!wire_service || attempts>=3 || read_flag(&ever_paired));
+    if (bound && running) {
         view.tx=&link_state.tx;
         view.rx=&link_state.rx;
         const uint32_t peer=read_flag(&peer_up);

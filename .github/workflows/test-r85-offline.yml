@@ -1,0 +1,51 @@
+name: R85 offline ESP32-S3 cartridge test kit
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['tests/r85/cartridge/**','.github/workflows/test-r85-offline.yml','main/dmc_online.h','components/dmc/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r85/cartridge/build.sh
+      - name: Package the verified upstream S3 emulator with QIO flash timing support
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 'https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz' -o qemu.tar.xz
+          echo 'fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  qemu.tar.xz' | sha256sum -c -
+          tar xf qemu.tar.xz
+          if ldd qemu/bin/qemu-system-xtensa | grep 'not found'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libslirp0 libglib2.0-0t64 libpixman-1-0 libsdl2-2.0-0 libgcrypt20
+          fi
+          qemu/bin/qemu-system-xtensa --version
+          mkdir kit
+          cp "$GITHUB_WORKSPACE/tests/r85/cartridge/empty.img" kit/
+          cp qemu.tar.xz kit/
+          echo 'https://github.com/espressif/qemu/tree/esp-develop-9.2.2-20261109' >kit/SOURCES.txt
+          curl -fsSL --retry 2 'https://raw.githubusercontent.com/espressif/qemu/esp-develop-9.2.2-20261109/COPYING' -o kit/COPYING
+          for lib in $(ldd qemu/bin/qemu-system-xtensa | awk '/libslirp|libfdt|libcapstone|libvdeplug/{print $3}'); do
+            test -f "$lib" || continue
+            package=$(dpkg-query -S "*/$(basename "$lib")" | head -1 | cut -d: -f1)
+            cp -L "$lib" kit/
+            cp "/usr/share/doc/$package/copyright" "kit/$package.copyright"
+            dpkg-query -W -f='${source:Package} ${source:Version}\n' "$package" >>kit/SOURCES.txt
+          done
+          (cd kit && sha256sum empty.img qemu.tar.xz *.so* || sha256sum empty.img qemu.tar.xz)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r85-offline-qemu-test-kit
+          path: ${{ runner.temp }}/kit/
+          if-no-files-found: error
+          retention-days: 1

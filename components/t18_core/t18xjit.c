@@ -85,7 +85,7 @@ static void xj_start(void);
 /* links made (slot data address, its original 3 bytes), undone when the stop addresses change */
 #define XJ_MAXLINK 2048
 static struct { uint8_t *slot; uint32_t *lit; uint8_t orig[3]; } *xj_lk; static uint32_t xj_nlk;
-static xj_ent *xj_tab;
+static xj_ent *xj_tab, *xj_parked;
 static uint8_t *xj_d, *xj_i;       /* code cache: data address (write), instruction address (run) */
 static inline uint8_t *xj_iaddr(const uint8_t *d) { return xj_i + (d - xj_d); }
 static uint32_t xj_ndyn;
@@ -197,6 +197,17 @@ static void xj_sync(const uint8_t *d, uint32_t n)
         esp_cache_msync((void *)a0, a1 - a0, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
         esp_cache_msync((void *)(a0 + 0x06000000u), a1 - a0, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
     }
+#ifdef TN_QEMU_SPLIT_SRAM
+    /* In the ESP32-S3 QEMU model the instruction and data windows use
+     * separate backing. Mirror only the words just emitted by this JIT.
+     * The physical chip already aliases these two views of SRAM. */
+    if(n && esp_ptr_in_diram_dram(d)){
+        uintptr_t first=(uintptr_t)d & ~(uintptr_t)3;
+        const uint32_t *from=(const uint32_t *)first;
+        volatile uint32_t *to=(volatile uint32_t *)(first+xj_ioff);
+        for(;first<(uintptr_t)d+n;first+=4)*to++=*from++;
+    }
+#endif
     __asm__ volatile("isync");
 }
 static uint32_t xj_pmin, xj_pmax;   /* pool words written since the last sync */
@@ -204,20 +215,30 @@ static inline void xj_pooltouch(uint32_t i) { if (i < xj_pmin) xj_pmin = i; if (
 static void xj_poolsync(void) { if (xj_pmax > xj_pmin) xj_sync(xj_d + xj_pmin * 4u, (xj_pmax - xj_pmin) * 4u); xj_pmin = 0xFFFFFFFFu; xj_pmax = 0; }
 static uint8_t *xj_dt_mem;   /* the dispatch table's memory (PSRAM) */
 static void *xj_tp;          /* the translators' work area (PSRAM) */
+static void xj_advance_generation(void)
+{
+    if (++xj_tgen == 0) { memset(xj_tab, 0, XJ_HASH * sizeof(xj_ent)); xj_tgen = 1; }
+}
 static int xj_init(void)
 {
     if (xj_tab) return 1;
 #if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
     if (!xj_given_ext && !t18_ram_code_open) { t18_xjit_on = 0; return 0; }
 #endif
-    xj_tab = heap_caps_calloc(XJ_HASH, sizeof(xj_ent), MALLOC_CAP_SPIRAM);
+    if (xj_parked) {
+        xj_tab = xj_parked;
+        xj_parked = NULL;
+        xj_advance_generation();
+    } else xj_tab = heap_caps_calloc(XJ_HASH, sizeof(xj_ent), MALLOC_CAP_SPIRAM);
     if (!xj_lk) xj_lk = heap_caps_calloc(XJ_MAXLINK, sizeof *xj_lk, MALLOC_CAP_SPIRAM);
     if (!xj_ioset) xj_ioset = heap_caps_calloc(XJ_IOSET, 4, MALLOC_CAP_SPIRAM);
     if (!xj_ph) xj_ph = heap_caps_calloc(XJ_PHN, 2, MALLOC_CAP_SPIRAM);
     if (xj_ioset) memset(xj_ioset, 0, XJ_IOSET * 4);
     xj_nlk = 0;
     xj_ext = 0; XJ_POOL = 2048;
-    if (xj_given) { xj_d = xj_given; XJ_CODE = xj_given_n; xj_ext = xj_given_ext; if (xj_ext) XJ_POOL = 4096; }
+    if (xj_given) { xj_d = xj_given; XJ_CODE = xj_given_n; xj_ext = xj_given_ext; if (xj_ext) XJ_POOL = 4096;
+        else if (XJ_CODE < 32768u) XJ_POOL = XJ_CODE / 32u; /* same ratio as small extra regions */
+    }
     else { XJ_CODE = 28 * 1024; xj_d = heap_caps_aligned_alloc(4, XJ_CODE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
     if (!xj_tab || !xj_d || !xj_ioset || !xj_ph || !(xj_ext ? ((uintptr_t)xj_d >= 0x3C000000u && (uintptr_t)xj_d < 0x3E000000u) : esp_ptr_in_diram_dram(xj_d))) {
         printf("T18 translator: no room (table %p, code %p, internal free %u, largest %u)\n", (void *)xj_tab, (void *)xj_d,
@@ -247,11 +268,21 @@ static int xj_init(void)
 void t18_xjit_reset(void) { if (xj_tab) xj_flush(); xj_hot = xj_hot_base; }
 uint32_t t18_xjit_hot(void) { return xj_hot; }
 void t18_xjit_free(void) { xj_ram_exec(0); xj_glf_i = 0; xj_dclear(); xj_dtab = 0; heap_caps_free(xj_tab); if (xj_nreg && xj_reg[0].d != xj_given) heap_caps_free(xj_reg[0].d); xj_tab = 0; xj_d = 0; xj_i = 0; xj_given = 0; xj_nreg = 0; xj_nextra = 0; xj_cur = 0; xj_npsr = 0; xj_nlk = 0; xj_stops[0] = xj_stops[1] = xj_stops[2] = 0; }
+/* Resizing the code arena must not force a new contiguous allocation of
+ * the PSRAM hash table. All lookups check gen. xj_start clears the direct
+ * dispatch table and creates fresh trampolines before the next run. */
+void t18_xjit_park(void)
+{
+    if (xj_tab) { xj_parked = xj_tab; xj_tab = NULL; }
+    xj_dtab = NULL;
+    t18_xjit_free();
+}
 /* the game ended: give back EVERYTHING the translator kept in PSRAM, so the memory is in one piece again for the next
  * game (a 4 MB colour ROM needs one unbroken 4 MB block - owner 2026-12-05: CANNOT LOAD ROM after a Meets/On game) */
 void t18_xjit_release(void)
 {
     t18_xjit_free();
+    heap_caps_free(xj_parked); xj_parked = NULL;
     heap_caps_free(xj_lk); xj_lk = 0; heap_caps_free(xj_ioset); xj_ioset = 0; heap_caps_free(xj_ph); xj_ph = 0;
     heap_caps_free(xj_dt_mem); xj_dt_mem = 0; heap_caps_free(xj_tp); xj_tp = 0; heap_caps_free(xj_wset); xj_wset = 0;
 }
@@ -345,7 +376,7 @@ uint8_t *xj_i2d_pub(uint32_t i) { return xj_i2d(i); }
 /* the piece holding data address p (-1: none); J reach between two code addresses */
 static int xj_regof(const uint8_t *p) { for (int r = 0; r < xj_nreg; r++) if (p >= xj_reg[r].d && p < xj_reg[r].d + xj_reg[r].n) return r; return -1; }
 static inline int xj_jreach(const uint8_t *from, const uint8_t *to) { int32_t o = (int32_t)(to - from) - 4; return o >= -131072 && o < 131072; }
-static void xj_flush(void) { xj_dclear(); memset(xj_ioset, 0, XJ_IOSET * 4); if (++xj_tgen == 0) { memset(xj_tab, 0, XJ_HASH * sizeof(xj_ent)); xj_tgen = 1; } xj_start(); xj_nlk = 0; t18_xj_flushes++; }
+static void xj_flush(void) { memset(xj_ioset, 0, XJ_IOSET * 4); xj_advance_generation(); xj_start(); xj_nlk = 0; t18_xj_flushes++; }
 static void xj_unlink_all(void)
 {
     xj_dclear();

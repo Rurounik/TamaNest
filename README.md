@@ -1,33 +1,143 @@
-# Rurounik R77 · Test firmware for AMOLED 2.16″ and LCD 1.54″
+# Rurounik R92 · Tamagotchi P's online
 
-Based on WavieGotchi's TamaNest 1.18.0 and the [R69 release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69).
-R77 reduces cold storage stalls and speeds up the Digivice interpreter.
-The 25th and D-3 use the same A/B buttons and C combinations as D-Ark.
-Square mode hides the sliding bezel on the 25th clock and menus.
-Round mode keeps the original frame. The ROM handles animation timing.
-The original sample rate, volume and save format are unchanged.
-It includes the
-devices and automatic ROM organization restored in R70. ON / Meets keeps
-the R69 T18 core, frame handoff, M!X audio timing, item saves, DLC handling, Bluetooth
-and ESP-NOW. The link can buffer up to 8 KiB while waiting for the peer to join.
+Play HIDESEEK or COOKING over Wi-Fi with two, three or four devices.
+In PLAY the host picks INVITE and one to three friends. Each friend picks
+GO PLAY. Hold A for 0.8 seconds or tap at the connection prompt. The host
+presses B once the room is full. Local ESP-NOW still pairs two devices.
 
-The [R77 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
+[Room codes, controls, updates and tests](docs/R92_ONLINE.md)
+
+# Rurounik R91 · AMOLED TLS 008D
+
+Update AMOLED 2.16 first if creating or joining a room stops at TLS 008D.
+LCD 1.54 can stay on R90. R91 uses the same optimized room protocol and
+keeps the LCD keyboard touch controls.
+
+[Wi-Fi memory fix, application-only updates and hardware checks](docs/R91_ONLINE.md)
+
+# Rurounik R90 · repeat iD and iD L connections
+
+Use R90 or R91 on both consoles for online iD and iD L play. This fixes a
+SYNC ERROR on repeat connections, including Princess Spacy and 15th
+Anniversary. It keeps the optimized transfer and LCD keyboard touch.
+
+At STAND BY, hold A for 0.8 seconds or tap the screen.
+Select iD L on both iD L games.
+Select iD on both sides when pairing with an original iD or Lovely Melody.
+
+[Menus, transfer behavior and verification](docs/R90_ONLINE.md)
+
+[Archived R88 test notes](docs/R88_ONLINE.md). The R88 protocol is retired.
+
+# Rurounik R87 LCD 1.54 · Plus Color online
+
+R87 is an LCD-only firmware fix for TLS 008D. An AMOLED 2.16 running R86
+can host or join an R87 LCD room. The server, room code, local ESP-NOW
+controls and native connection modes are unchanged.
+
+The LCD uses its reserved snapshot buffer while gameplay and autosaving
+are parked. It makes room in internal RAM for Wi-Fi and TLS by moving
+the running Plus Color state into PSRAM for the exchange, then tries to
+restore fast memory. A failed allocation leaves the working game intact.
+A pre-upgrade TLS allocation error can trigger one fresh connection.
+Certificate and hostname checks remain enabled. A started session never
+gets replayed. Run FAST_UPDATE_LCD.cmd from R86 with the incremental
+files, or select the LCD image for an ESPConnect full flash.
+
+[Plus Color and Hexagontchi pairing](docs/R86_ONLINE.md)
+
+# Rurounik R86 · Plus Color and Hexagontchi online
+
+Choose the usual connection in each game. At STAND BY, touch the screen
+or hold A for 0.8 seconds, then choose HOST or JOIN. Both players need R86.
+Use TMGC+COLOR to pair a Hexagontchi with a Plus Color and HEXAGONTCHI
+to pair two Hexagontchis. Direct B still starts local ESP-NOW.
+
+[Pairing, supported modes and troubleshooting](docs/R86_ONLINE.md)
+
+# Rurounik R85 · Digimon Color and Pendulum Color online
+
+Both players need R85. At the native BATTLE waiting screen, touch the
+screen or hold A for 0.8 seconds, choose HOST or JOIN and share the
+six digits. Either player can press B once both are connected.
+Pressing B directly in the original game still selects local ESP-NOW.
+
+[Pairing, troubleshooting and test coverage](docs/R85_ONLINE.md)
+for AMOLED 2.16 and LCD 1.54. The new relay uses one secure WebSocket
+per device and a Cloudflare Durable Object per active room.
+
+## Previous builds
+
+# Rurounik R84 · Online rooms over HTTPS
+
+[Room setup and troubleshooting](docs/R84_ONLINE.md) for Digimon Color and
+Pendulum Color on AMOLED and LCD. Online uses a persistent HTTPS client,
+with the previous secure WebSocket as a pre-registration fallback.
+Pressing B directly at BATTLE still starts local ESP-NOW.
+
+# Rurounik R83 · Digimon Color and Pendulum Color
+
+Touch the battle waiting screen or hold A to open HOST / JOIN.
+Press B directly on the original screen for local ESP-NOW.
+The [R83 guide](docs/R83_ONLINE.md) covers pairing, supported modes,
+the relay and reproducible tests for both AMOLED and LCD.
+
+# Rurounik R82 · Classics
+
+The [R82 controls](docs/R82_CLASSICS.md) keep the native physical order
+for Super Gyaoppi and Nikko. The other five pets use A for next, B for
+confirm and C for back, with additional AMOLED touch directions and LCD
+shortcuts. R81 saves, ROMs and skins are compatible.
+
+# Rurounik R81 · Classics
+
+The [R81 guide](docs/R81_CLASSICS.md) covers the in-game C command on
+AMOLED and the display and button timing fixes for Prince & Princess
+and Apollo 8 on both boards. The R79 saves and R80 skins still work.
+
+# Rurounik R80 · Classics
+
+The [R80 guide](docs/R80_CLASSICS.md) covers the new AMOLED controls,
+LCD button shortcuts, screen updates and microSD artwork for the seven pets.
+This test branch keeps the R79 save format and the original game clocks.
+
+# Rurounik R79 · Classics
+
+Test firmware for AMOLED 2.16″ and LCD 1.54″. This branch adds Super Gyaoppi,
+Big Cat, three Apollo pets, Elfin Twins and Nikko on top of R78.
+See the [R79 guide](docs/R79_CLASSICS.md) for installation, controls, ROM identification,
+LightSleep, care tools and the remaining on-device tests. No game ROMs are bundled.
+
+# Rurounik R78 · ESP-NOW test firmware for AMOLED 2.16″ and LCD 1.54″
+
+Based on [R77](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77).
+R78 frees internal memory for ESP-NOW, retries failed radio startup before
+pairing and accommodates a later second player on the battle screen.
+The R77 Digivice optimizations, button layout and save formats are retained.
+
+The [R78 test branch](https://github.com/Rurounik/TamaNest/tree/test-r70-restore)
 builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
 or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
 because the generated configuration now limits routine logs to warnings and errors.
 The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
 
-## Guia rápido da R77
+## Guia rápido da R78
 
 O [relatório do Digivice](docs/R77_DIGIVICE.md) explica os testes de desempenho
-e como medir o 25th e o D-3 no aparelho. O incremental da R77 parte da R76 completa.
+e como medir o 25th e o D-3 no aparelho. O incremental da R78 parte da R77 completa.
 
-Extraia o incremental sobre a pasta do projeto R76, com o projeto fechado. Use o CMD
+Extraia o incremental sobre a pasta do projeto R77, com o projeto fechado. Use o CMD
 da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
-aplicativo em uma placa já configurada com a R76, use `FAST_UPDATE.cmd` no AMOLED
+aplicativo em uma placa já configurada com a R77, use `FAST_UPDATE.cmd` no AMOLED
 ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
 `0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
 antes do primeiro teste, em especial de `saves/` e do Bank.
+
+Para batalhar com o Pendulum Color, selecione **LINK → VS OTHERS** no Digivice
+e **BATTLE → CONNECT → DIGIMON** no Pendulum. Quando os dois mostrarem
+**BATTLE**, aperte **B** em um deles. A opção **PENDULUM** usa outro protocolo.
+O [guia de conexões](docs/R70_DEVICES.md#esp-now-battles) inclui os outros modos.
+O monitor `tests/DIGIVICE_USB.cmd` também aceita os eventos do rádio do Tamagezi.
 
 Em **Settings → ROMs → ROM Folders**, o padrão é **AUTO**. Se você já usava
 **OFF**, essa escolha continua valendo. AUTO procura as ROMs reconhecidas na raiz do
@@ -72,7 +182,7 @@ continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhe
 conexão e gerenciamento do Bank, veja o [guia dos aparelhos](docs/R70_DEVICES.md).
 Use apenas ROMs dos seus próprios aparelhos.
 
-Os downloads da seção abaixo continuam sendo da **R69 publicada**. A R77 está
+Os downloads da seção abaixo correspondem à **R77 publicada**. A R78 está
 em teste nesta branch.
 
 ---
@@ -89,23 +199,23 @@ em teste nesta branch.
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [Rurounik R69](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69)
+## Latest · [Rurounik R77](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77)
 
-**ON / Meets · AMOLED 2.16″ and LCD 1.54″** &nbsp; · &nbsp; 28 December 2026
+**Digivice · AMOLED 2.16″ and LCD 1.54″** &nbsp; · &nbsp; 28 December 2026
 
-This modified edition is based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). R69 focuses on ON / Meets. For Pix and Digimon Bank builds, see [previous editions](#previous-editions).
+This modified edition is based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). R77 includes Digivice and Tamagezi along with the R69 ON / Meets improvements. For Pix and Digimon Bank builds, see [previous editions](#previous-editions).
 
 ## Choose your board
 
 | Waveshare ESP32-S3 | Full USB image for ESPConnect | Incremental build | App-only update |
 | --- | --- | --- | --- |
-| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
-| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
+| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
+| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-[R69 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/TamaNest_R69_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r69/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r69)
+[R77 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_R77_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r77)
 
 > [!IMPORTANT]
-> Back up your microSD saves before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset settings. Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R69.
+> Back up your microSD saves before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset settings. Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R77.
 
 ### ON / Meets changes
 
@@ -266,7 +376,7 @@ their radios (no Wi-Fi network needed).
 
 | Toy | Notes |
 |---|---|
-| Digimon Color (Digital Monster Color), Pendulum Color (incl. Ver. 8 and 9) | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. Pendulum Color: shake the device for the pendulum (motion sensor). The connection to a second TamaNest is still untested |
+| Digimon Color (Digital Monster Color), Pendulum Color (incl. Ver. 8 and 9) | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. Pendulum Color: shake the device for the pendulum (motion sensor). [ESP-NOW battle modes](docs/R70_DEVICES.md#esp-now-battles) |
 
 Each game ROM is a `.bin` in `roms/` like the other games. The toy's own internal ROM (BIOS) is needed too, in a `bios/`
 folder on the card: `bios/internal_rom_221017A.bin` for the Digimon Color and `bios/internal_rom_231024A.bin` for the
@@ -339,7 +449,7 @@ Everything works the same on both boards, with a few differences on the smaller 
 - **Screen:** 240 x 240 pixels, so the game is drawn at 1.5 screen pixels per game pixel with softened edges (the
   AMOLED 2.16 shows each game pixel as a crisp 3 x 3 block). SIZE offers NORMAL, LARGE and FULL, plus SHARP: each
   game pixel as a crisp 2 x 2 block, filling the screen and cutting a little off the edges.
-- **Typing:** Wi-Fi passwords are typed with the buttons, or use SET UP BY PHONE.
+- Enter the Wi-Fi name and password by touch, with A/B/C or with SET UP BY PHONE.
 - **Clock:** the board has no clock chip with its own battery, so the clock stops while it is switched off. TamaNest
   remembers the time it was switched off and asks at the next start: CONTINUE FROM that time, SET FROM INTERNET (a few
   seconds) or set it BY HAND.
@@ -489,7 +599,7 @@ example the Digimon can have their buttons on the side and the Tamagotchis at th
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download, delete, rename, move and copy files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
 | **Battery friendly** | The device sleeps while the ROM sleeps (about 0.7 % per hour for the colour toys on the AMOLED 2.16; the On and Meets sleep too, in short naps between bursts of game time); the TamaNest menus sleep after 1 minute of inactivity. |
-| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen (AMOLED 2.16) or with the buttons, set it up from your phone with SET UP BY PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
+| **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen of either board or with the buttons, set it up from your phone with SET UP BY PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
 | **Safe updates** | Updates must be signed by TamaNest, so a changed or unofficial file is refused. A new version that fails to start falls back to the previous one automatically. |
 
 ## If something goes wrong

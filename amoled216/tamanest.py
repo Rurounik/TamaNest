@@ -179,13 +179,73 @@ def migrate_log_default(config):
     temp.replace(config)
 
 
+def migrate_r83(config):
+    """Apply the R83 size defaults once in existing build directories."""
+    if not config.is_file():
+        return
+    original = config.read_bytes()
+    lines = original.splitlines()
+    required = (b'CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y',
+                b'CONFIG_WS_TRANSPORT=y', b'CONFIG_WS_BUFFER_SIZE=4096')
+    if all(x in lines for x in required):
+        return
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    keep = [x for x in lines if not x.removeprefix(b'# ').startswith(
+        (b'CONFIG_COMPILER_OPTIMIZATION_ASSERTION', b'CONFIG_WS_TRANSPORT', b'CONFIG_WS_BUFFER_SIZE'))]
+    temp = config.with_suffix('.r83.tmp')
+    temp.write_bytes(nl.join([*keep, *required]) + nl)
+    temp.replace(config)
+
+
+def migrate_r85(config):
+    """Align cached configs with the certificate bundle used in a clean build."""
+    if not config.is_file():
+        return False
+    original = config.read_bytes()
+    lines = original.splitlines()
+    name = b'CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY'
+    required = name + b'=y'
+    keep = [line for line in lines if line != b'# ' + name + b' is not set'
+            and not line.startswith(name + b'=')]
+    if len(keep) == len(lines)-1 and required in lines:
+        return False
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    temp = config.with_suffix('.r85.tmp')
+    temp.write_bytes(nl.join([*keep, required]) + nl)
+    temp.replace(config)
+    return True
+
+
+def migrate_room_sha(config):
+    """Use software SHA on both boards, including existing incremental builds."""
+    if not config.is_file():
+        return False
+    original = config.read_bytes()
+    lines = original.splitlines()
+    key = b'CONFIG_MBEDTLS_HARDWARE_SHA'
+    off = b'# ' + key + b' is not set'
+    keep = [line for line in lines if line != off and not line.startswith(key + b'=')]
+    if len(keep) == len(lines)-1 and off in lines:
+        return False
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    temp = config.with_suffix('.r91.tmp')
+    temp.write_bytes(nl.join([*keep, off]) + nl)
+    temp.replace(config)
+    return True
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
+    if migrate_room_sha(target.config):
+        fast = False
     migrate_log_default(target.config)
+    migrate_r83(target.config)
+    if migrate_r85(target.config):
+        fast = False  # regenerate the IDF configuration after a one-time migration
     args = [sys.executable, str(sdk / 'tools/idf.py'), '-B', str(target.build), '-G', 'Ninja',
             '-DIDF_TARGET=esp32s3', '-DTAMANEST_BOARD=' + target.board,
             '-DSDKCONFIG=' + target.config.as_posix()]

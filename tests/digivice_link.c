@@ -7,6 +7,7 @@
  * Replace only ESP-NOW delivery. Exercise discovery, IDs, retries, priority,
  * contact checksums and the original guest responses. */
 #include "dmc_link.h"
+#include "digivice_smooth.h"
 #include "mix_air.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,14 +18,15 @@ typedef struct {
     DcGuest guest;
     DcWire wire;
     MixAir air;
-    uint8_t storage[2*NEST_IR_CAP];
+    uint8_t storage[2*MIX_CONTACT_CAP];
     unsigned open_at,close_at,opens,frames,pulses;
     bool live,closing,pressed;
 } Station;
 static Station stations[2];
+static _Alignas(16) uint8_t workspace[2][65536];
 static unsigned ms,turns;
 static int owner;
-static bool drop,disconnected,late;
+static bool drop,disconnected,late,late_right;
 static const uint8_t mac[2][6]={{2,0,0,0,0,1},{2,0,0,0,0,2}};
 
 NestNowView digimon_now_poll(uint8_t service,bool open,bool ready,bool aborting,int64_t now)
@@ -39,9 +41,8 @@ NestNowView digimon_now_poll(uint8_t service,bool open,bool ready,bool aborting,
     }
     if(!ready)return (NestNowView){0};
     if(!s->live){
-        mix_air_init(a,s->storage,1+owner+ms*3);
-        a->service=service;
-        s->open_at=ms+(late && owner?4000:95);
+        mix_air_init_contact(a,s->storage,1+owner+ms*3,service);
+        s->open_at=ms+(late && owner!=late_right?8250:95);
         s->opens++;
         s->live=true;s->closing=false;
     }
@@ -74,7 +75,8 @@ static DcGuest load(const char *path,const char *save,const char *bios)
     DcGuest guest={0};
     if(dv_model(h)){
         const char *reason=NULL;
-        guest.dv=dv_open(path,h,&reason);
+        guest.dv=dv_open_fast(path,h,&reason,workspace[owner],sizeof workspace[owner]);
+        CHECK(dv_fast_memory(guest.dv));
         CHECK(guest.dv && dv_load(guest.dv,save));
     }else{
         char mask[1024];
@@ -98,7 +100,7 @@ static void simulate(Station *s,bool press,bool cancel)
     if((keys&confirm) && !s->pressed)s->pulses++;
     s->pressed=(keys&confirm)!=0;
     if(g.dv){
-        CHECK(dv_run(g.dv,1000,keys,4096)<DV_OFF);
+        CHECK(dv_work(g.dv,1000,keys,NULL)<DV_OFF);
         dv_audio(g.dv,32,NULL);
     }else CHECK(dmc_step(g.dmc,1000,keys));
     unsigned sent=w->sent;
@@ -130,7 +132,7 @@ static void check_rejection(DcGuest g)
 int main(int argc,char **argv)
 {
     if(argc!=6 && argc!=7){
-        fprintf(stderr,"usage: %s rom1 sav1 rom2 sav2 left|right|both|late|loss|cancel|isolate|disconnect|pause [bios-dir]\n",argv[0]);
+        fprintf(stderr,"usage: %s rom1 sav1 rom2 sav2 left|right|both|late|late-right|loss|cancel|isolate|disconnect|pause [bios-dir]\n",argv[0]);
         return 2;
     }
     const char *mode=argv[5],*bios=argc==7?argv[6]:"bios";
@@ -138,7 +140,9 @@ int main(int argc,char **argv)
     bool cancel=!strcmp(mode,"cancel"),isolate=!strcmp(mode,"isolate"),disconnect=!strcmp(mode,"disconnect");
     bool pause=!strcmp(mode,"pause"),interrupted=false;
     late=!strcmp(mode,"late");
+    // The second radio becomes available 6.5 s after the first press.
     left|=late;
+    if(!strcmp(mode,"late-right"))late=late_right=right=true;
     drop=!strcmp(mode,"loss");
     CHECK(left || right || both || drop || cancel || isolate || disconnect || pause);
     for(owner=0;owner<2;owner++){
@@ -148,7 +152,7 @@ int main(int argc,char **argv)
     uint8_t service=pins(stations[0].guest,false).service;
     CHECK((service!=pins(stations[1].guest,false).service)==isolate);
     if(pause)CHECK(stations[0].guest.dv);
-    for(ms=0;ms<10000;ms++){
+    for(ms=0;ms<13000;ms++){
         if(disconnect && ms>=800)disconnected=true;
         deliver(0);deliver(1);
         for(owner=0;owner<2;owner++){

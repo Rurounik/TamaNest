@@ -370,6 +370,7 @@ static void nano_session(const char *file)
         tone_reset();publish_nano_cycles(0,0);s_game_hz=NANO_EXEC_HZ;
         dc_audio_prime();
         esp_lv_adapter_set_dummy_draw(s_disp,true);
+        MENU_BAND(false);  // Direct panel mode. Return the launcher DMA band to the system.
         panel_fill_black(0,0,SCR_W,SCR_H);
         nb_redraw();
         s_emu_running=s_emu_task_alive=true;

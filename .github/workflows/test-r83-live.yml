@@ -1,0 +1,30 @@
+name: R84 live HTTPS and WebSocket rooms
+on:
+  push:
+    branches: [Digimon-Color]
+    paths: ['online/index.ts','online/install.sql','online/https/**','tests/r84/live.mjs','tests/r83/live.mjs','.github/workflows/test-r83-live.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relay:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify IP, TLS 1.2 and the HTTPS room endpoint
+        run: |
+          set -euo pipefail
+          test "$(curl -4 --http1.1 --tlsv1.2 --tls-max 1.2 --fail --silent --show-error --max-time 20 -A TamaNest/84 -H 'Content-Type: text/plain' -d '00000000000000000000000000000000?' https://iimyaheqigbmwlrvdela.supabase.co/functions/v1/tn84-room)" = X
+      - run: node tests/r84/live.mjs
+        env:
+          R84_JOIN_MS: '9000'
+      - run: node tests/r83/live.mjs
+        env:
+          R83_JOIN_MS: '68000'

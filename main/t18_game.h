@@ -88,6 +88,8 @@ void t18g_set_time(int y, int mo, int d, int h, int mi, int s);
 bool t18g_clock_was_set(void);            /* the game set its own clock since the last call (e.g. a first start) */
 
 /* saves: snapshot (between run calls), then write it; load before running */
+bool t18g_checkpoint(void);
+void t18g_checkpoint_end(bool keep);
 bool t18g_snapshot(void);                 /* into memory (PSRAM) */
 bool t18g_write_snapshot(const char *path);
 bool t18g_load(const char *path);         /* false: no save / not for this ROM: keep the fresh start */
@@ -102,6 +104,7 @@ uint32_t t18g_flash_blocks(void);         /* 64 KB blocks the game has written s
 void t18g_ble_connect(int on);                          /* a phone connected / gone */
 int t18g_ble_from_phone(const uint8_t *d, int n);       /* 1 taken, 0 no room yet (try again later) */
 int t18g_ir_menu(void); /* native connection dispatcher: 1 active, 0 inactive, -1 unknown ROM */
+char t18g_ir_activity(void);
 int t18g_ir_rx_enabled(void); /* guest UART receiver enabled */
 int t18g_ble_discoverable(void);                        /* the game wants to be found (its app mode) */
 
