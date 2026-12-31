@@ -95,7 +95,8 @@ void app_main(void){
             assert(n && n<=ON_CAP);
             for(unsigned i=0;i<n;){
                 puts("TN NEXT");
-                for(unsigned j=0;j<192 && i<n;j++){
+                // One block plus newline fits in the 128-byte UART FIFO.
+                for(unsigned j=0;j<48 && i<n;j++){
                     unsigned hi=hex_digit();
                     w->in[i++]=(hi<<4)|hex_digit();
                 }
