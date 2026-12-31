@@ -46,14 +46,23 @@ static int s_hle_tries;               /* (2026-12-16) looks without a fill: the 
 /* ---- the guest's flash ---- */
 static uint32_t s_cow_fail;           /* (2026-12-18) flash writes lost: no PSRAM for the block copy */
 uint32_t t18g_cow_fails(void) { return s_cow_fail; }
+/* Wi-Fi checkpoint, owned by the parked T18 task. Keep the old bank
+ * alive until both guests have finished. SD snapshots are independent. */
+typedef struct {
+    uint8_t *bank[128];
+    bool written;
+    uint8_t bytes[];
+} T18Checkpoint;
+static T18Checkpoint *checkpoint;
 static uint8_t *copy_bank(uint32_t b)
 {
     if(b>=128u)return NULL;
     t18_search_banks[b]=0; /* Covers normal writes, erase, DLC and imported sectors. */
-    if (s_cow[b]) return s_cow[b];
+    if (s_cow[b] && (!checkpoint || checkpoint->bank[b]!=s_cow[b])) return s_cow[b];
     uint8_t *p = heap_caps_malloc(0x10000, MALLOC_CAP_SPIRAM);
     if (!p) return NULL;
-    if (s_orig[b]) memcpy(p, s_orig[b], 0x10000); else memset(p, 0xFF, 0x10000);
+    if (s_cow[b]) memcpy(p,s_cow[b],0x10000);
+    else if (s_orig[b]) memcpy(p, s_orig[b], 0x10000); else memset(p, 0xFF, 0x10000);
     s_cow[b] = p; t18_fblk[b] = p;
     return p;
 }
@@ -173,6 +182,27 @@ int t18g_ir_menu(void)
     for(uint32_t o=lo;o<0x17A00u;o+=4){
         uint32_t w;memcpy(&w,t18_sram+o,4);
         if(w==s_away_ret[2])return 1;
+    }
+    return 0;
+}
+/* Read the active connection descriptor through its live dispatcher
+ * frame. ON, Meets and translated editions relocate both the stack
+ * and the request pointer. Never guess from the cursor or translated text. */
+char t18g_ir_activity(void)
+{
+    if(t18g_ir_menu()!=1)return 0;
+    for(unsigned i=0x178a0;i<0x17a00;i+=4){
+        if(t18_sram_rd(i,4)!=s_away_ret[2])continue;
+        for(unsigned j=i-0x60;j>=i-0xa0;j-=4){
+            uint32_t a=t18_sram_rd(j,4)-0xf8000000u;
+            if(a<0x10000 || a>0x15ff8 || (a&3))continue;
+            const uint8_t *d=t18_sram+a;
+            if(d[0] || d[1] || d[2]!=1)continue;
+            if(d[3]==14 && d[4]==17)return 'I';
+            if(d[3]==15 && d[4]==18)return 'V';
+            if(!d[4] && d[3]>=13 && d[3]<=16)return "PGRM"[d[3]-13];
+            if(d[3]==19)return 'T';
+        }
     }
     return 0;
 }
@@ -1221,6 +1251,43 @@ static bool sec_changed(uint32_t b, uint32_t s)
     return false;
 }
 
+bool t18g_checkpoint(void)
+{
+    if(!T || checkpoint || s_cow_fail)return false;
+    uint32_t n=tg18_state_size(T);
+    T18Checkpoint *c=heap_caps_malloc(sizeof(*c)+T18_SRAM_SIZE+n,MALLOC_CAP_SPIRAM);
+    if(!c)return false;
+    if(tg18_save_state(T,c->bytes,n)!=(int)n){free(c);return false;}
+    memcpy(c->bytes+n,t18_sram,T18_SRAM_SIZE);
+    memcpy(c->bank,s_cow,sizeof s_cow);
+    c->written=s_written;
+    checkpoint=c;
+    return true;
+}
+void t18g_checkpoint_end(bool keep)
+{
+    T18Checkpoint *c=checkpoint;
+    if(!c)return;
+    checkpoint=NULL;
+    for(unsigned b=0;b<128;b++){
+        if(s_cow[b]==c->bank[b])continue;
+        free(keep?c->bank[b]:s_cow[b]);
+        if(!keep){
+            s_cow[b]=c->bank[b];
+            t18_fblk[b]=s_cow[b]?s_cow[b]:s_orig[b];
+            t18_search_banks[b]=0;
+        }
+    }
+    if(!keep){
+        uint32_t n=tg18_state_size(T);
+        tg18_load_state(T,c->bytes,n);
+        memcpy(t18_sram,c->bytes+n,T18_SRAM_SIZE);
+        r64_new_boot();
+        s_cow_fail=0;
+        s_written=c->written;
+    }
+    free(c);
+}
 bool t18g_snapshot(void)
 {
     if (!T || s_cow_fail) return false;

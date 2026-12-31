@@ -248,3 +248,5 @@ void t18link_stop_now(void)
     armed=0;last_arm=0;
     saved=overflow=0;
 }
+
+#include "t18_wifi.inc"

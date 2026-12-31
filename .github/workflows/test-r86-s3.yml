@@ -1,12 +1,30 @@
-name: R97 4U, 4U+ and earlier Color S3 cartridge and live rooms
+name: R98 Meets, ON and Color S3 cartridge and live rooms
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+    paths: ['tests/r98/**','main/t18_wifi*','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  meets:
+    if: github.repository == 'Rurounik/TamaNest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the cartridge runner with blank private storage
+        run: |
+          docker run --rm -e IDF_TARGET=esp32s3 -v "$PWD:/work" -w /work espressif/idf:v6.1 bash tests/r98/qemu/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tn-r98-on-offline-qemu
+          path: tests/r98/qemu/empty.img
+          if-no-files-found: error
+          retention-days: 1
   offline:
     if: github.repository == 'Rurounik/TamaNest'
     runs-on: ubuntu-24.04
@@ -45,3 +63,8 @@ jobs:
             sleep 5
           done
           "$RUNNER_TEMP/rooms/bin/python" tests/r96/rooms.py
+          for retry in {1..24}; do
+            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/meets/health | grep -Fx 'TamaNest R98 Meets and ON v1'; then break; fi
+            sleep 5
+          done
+          "$RUNNER_TEMP/rooms/bin/python" tests/r98/rooms.py

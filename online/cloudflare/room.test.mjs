@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker,{Tamagotchi4U,BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
+import worker,{TamagotchiMeets,Tamagotchi4U,BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
 
 class Socket {
   readyState=1; inbox=[];
@@ -596,4 +596,44 @@ test("4U return routes to the same room number, no credentials in URL or name",a
   for(const bad of ["UZs012345"+key,"VZr012345"+key,"VZs012345","VZs012345"+key+"f"])
     assert.equal(await ask(bad),400);
   assert.deepEqual(names,["u41-012345","u41-012345"]);
+});
+
+function meetsRoom(){
+  const r=room(TamagotchiMeets);
+  assert.equal(r.join("HX"),400);assert.equal(r.join("HZ"),101);
+  assert.equal(r.join("JZ"),101);assert.equal(r.join("JZ"),404);
+  assert.deepEqual(r.all[0].inbox.splice(0),["C000124","R"]);
+  assert.deepEqual(r.all[1].inbox.splice(0),["R"]);
+  return r;
+}
+for(const acts of ["PP","GR","RG","MM","IV","VI","TT"])test("Meets/ON "+acts,()=>{
+  const {msg,all}=meetsRoom();
+  msg(1,"B"+acts[1]);assert.equal(all[0].inbox.length,0);msg(0,"B"+acts[0]);
+  const a=acts==="VI"?1:0,b=1-a;
+  assert.equal(all[a].inbox.pop(),"S");assert.equal(all[b].inbox.pop(),"W");
+  function forward(seat,bytes){
+    const frame=Uint8Array.from(bytes).buffer;
+    msg(seat,frame);assert.equal(all[1-seat].inbox.pop(),frame);
+  }
+  for(let i=0;i<8;i++){
+    forward(a,[0,192,5,16,1,1,193]);
+    forward(b,[0,192,4,48,1,1,193]);
+  }
+  forward(a,[1,192,5,16,...Array(4091).fill(0),193]);
+  forward(a,[2,192,5,83,225,17,193]);forward(b,[3,192,4,115,1,1,193]);
+  msg(b,"A");assert.equal(all[a].inbox.length,0);msg(a,"A");
+  for(const w of all)assert.deepEqual(w.inbox,["K"]);
+});
+test("Meets rejects mismatches, packet faults and single-party completion",()=>{
+  for(const pair of ["PM","GG","RR","II","PT","VM"]){
+    const {all,msg}=meetsRoom();msg(0,"B"+pair[0]);msg(1,"B"+pair[1]);
+    assert(all.every(s=>s.inbox.at(-1)==="M" && s.readyState===3));
+  }
+  for(const [seat,p] of [[1,new Uint8Array([0,192,4,16,1,1,193]).buffer],
+      [0,new ArrayBuffer(4097)],[0,"A"],[1,"B"],[0,"BP"],[0,new Uint8Array([2,192,5,83,225,17,193]).buffer]]){
+    const {all,msg}=meetsRoom();msg(0,"BP");msg(1,"BP");msg(seat,p);
+    assert(all.every(s=>s.inbox.at(-1)==="E" && s.readyState===3));
+  }
+  const {all,msg}=meetsRoom();msg(0,"BP");msg(1,"X");
+  assert(all.every(s=>s.inbox.at(-1)==="X"));
 });

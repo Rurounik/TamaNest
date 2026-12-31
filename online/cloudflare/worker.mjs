@@ -28,26 +28,30 @@ export default {
     if (url.pathname === "/4u/health") {
       return new Response("TamaNest R97 4U and 4U+ v2\n", {headers:{"Cache-Control":"no-store"}});
     }
+    if (url.pathname === "/meets/health") {
+      return new Response("TamaNest R98 Meets and ON v1\n", {headers:{"Cache-Control":"no-store"}});
+    }
+    const meets = url.pathname === "/meets";
     const four = url.pathname === "/4u";
     const ps = url.pathname === "/ps";
     const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
-    if (!four && !ps && !plus && !id && url.pathname !== "/battle") return reject(404);
+    if (!meets && !four && !ps && !plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
     const raw = req.headers.get("X-TamaNest") || "";
     const follow = four && raw.startsWith("V");
     const resume = follow && /^VZ[sl][0-9]{6}[0-9a-f]{32}$/.test(raw);
     if((four && !follow && !raw.startsWith("U")) || (id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=four||id||ps?raw.slice(1):raw;
-    if (!resume && !(four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!resume && !(meets ? /^HZ$|^JZ[0-9]{6}$/ : four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
-    const limiter = four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
-    const rooms = four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
+    const limiter = meets ? env.MEETS_ATTEMPTS : four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
+    const rooms = meets ? env.MEETS_ROOMS : four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
     if (!(await limiter.limit({key})).success) return reject(429);
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
       const code = host ? pin() : cmd.slice(2,8);
-      const stub = rooms.get(rooms.idFromName((four?"u41-":ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
+      const stub = rooms.get(rooms.idFromName((meets?"tm1-":four?"u41-":ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
         headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code,
                   ...(follow?{"X-Follow":"1"}:{}),...(resume?{"X-Return":cmd.slice(8)}:{})}
@@ -610,6 +614,61 @@ export class Tamagotchi4U extends BattleRoom {
     if(msg.byteLength!==Math.min(2048,cur.left))return fail();
     cur.left-=msg.byteLength;
     if(!cur.left)cur.turn++;
+    save();other.send(msg);
+  }
+}
+
+// Native T18 UART. Both people must confirm the selected activities. A
+// travel invitation initiates discovery even when the visitor made the room.
+export class TamagotchiMeets extends BattleRoom {
+  validSeat(arg){return /^[HJ]Z[0-9]{6}$/.test(arg);}
+  webSocketMessage(ws,msg){
+    const cur=this.state(ws);
+    const list=this.seats().filter(w=>this.state(w).id===cur.id);
+    if(!list.includes(ws))return;
+    const other=list.find(w=>w!==ws);
+    const abort=()=>this.finish(list,"E");
+    if(!other || cur.until<=Date.now() || msg==="X")return this.finish(list,"X");
+    const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
+    if(cur.phase==="paired"){
+      if(typeof msg!=="string" || !/^B[PGRMIVT]$/.test(msg))return abort();
+      const key=cur.seat?"b":"a";
+      if(cur[key])return abort();
+      cur[key]=msg[1];
+      if(!cur.a || !cur.b){save();return;}
+      if(!["PP","GR","RG","MM","IV","VI","TT"].includes(cur.a+cur.b))return this.finish(list,"M");
+      cur.first=cur.next=cur.b==="I"?1:0;
+      cur.phase="data";cur.until=Date.now()+120000;cur.bytes=0;
+      save();this.schedule(cur);
+      for(const w of list)w.send(this.state(w).seat===cur.first?"S":"W");
+      return;
+    }
+    if(cur.phase==="ack"){
+      const bit=1<<cur.seat;
+      if(msg!=="A" || (cur.ack&bit))return abort();
+      cur.ack|=bit;
+      if(cur.ack===3)return this.finish(list,"K");
+      save();return;
+    }
+    if(cur.seat!==cur.next || !(msg instanceof ArrayBuffer) ||
+       msg.byteLength<7 || msg.byteLength>4096 || ++cur.turn>1024 ||
+       (cur.bytes+=msg.byteLength)>524288)return abort();
+    const p=new Uint8Array(msg),type=p[0],primary=cur.seat===cur.first;
+    if(type>3 || p[p.length-1]!==0xc1)return abort();
+    let i=1;
+    while(i<11 && p[i]===255)i++;
+    if(p[i]!==0xc0 || (p[i+1]!== (primary?5:4) && !(i===11 && p[i+1]===(primary?255:254))))return abort();
+    if(cur.phase==="disc"){
+      if(type!==3 || primary || i!==1 || p[3]!==0x73)return abort();
+      cur.phase="ack";cur.ack=0;
+    }else if(cur.phase==="data"){
+      if(type===3 || (type===1 && p.length<512))return abort();
+      if(type===2){
+        if(!primary || cur.turn<16 || p.length!==7 || p[3]!==0x53)return abort();
+        cur.phase="disc";
+      }
+    }else return abort();
+    if(type!==1)cur.next^=1;
     save();other.send(msg);
   }
 }
