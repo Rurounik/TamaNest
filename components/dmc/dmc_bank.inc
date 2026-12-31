@@ -105,7 +105,7 @@ const char *dmc_bank_name(unsigned edition) {
 bool dmc_bank_valid(const DbPet *p) {
     if(!p || p->words[0]>=dmc_bank_count(p->edition))return false;
     if(p->edition==DB_20TH)return p->count==20 && !(p->words[1]&1) &&
-        p->words[18]<=15 && p->words[19]<25;
+        p->words[18]<15 && p->words[19]<25;
     const auto &b=bank_layouts[p->edition-1];
     return p->count==b.backup-4 && !(p->words[(b.backup==25 || b.backup==27)?2:1]&1u);
 }

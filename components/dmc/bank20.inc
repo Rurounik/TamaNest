@@ -3,11 +3,11 @@
 // Its old page can be stale. Never treat the paired partner as a backup.
 namespace {
 unsigned bank20_id(const Dmc *d,unsigned egg,unsigned species) {
-    // A fresh normal start uses egg code 0 for Ver.1. The JP1 selector
-    // uses 1 for that same egg. Preserve the exact code in words[18].
-    if(!egg)egg=1;
-    if(egg>15 || species>=25)return DB_EMPTY;
-    unsigned id=d->rom.read16(0x23600+64*(egg-1)+2*species);
+    // Every native version field is zero-based (0=Ver.1, 14=Raguel).
+    // In particular, JP1 can advance to the next egg during the picker.
+    // Match the live album table, not the number of button presses.
+    if(egg>=15 || species>=25)return DB_EMPTY;
+    unsigned id=d->rom.read16(0x23600+64*egg+2*species);
     return id<DB_20_COUNT?id:unsigned(DB_EMPTY);
 }
 void bank20_observe(Dmc *d) {
@@ -25,7 +25,7 @@ void bank20_observe(Dmc *d) {
 bool bank20_art(Dmc *d,unsigned id,DbArt *art) {
     if(!art || id>=DB_20_COUNT || !d->good())return false;
     unsigned v=d->rom.read16(0x60680+2*id), egg=v>>8, local=v&255;
-    if(bank20_id(d,egg+1,local)!=id)return false;
+    if(bank20_id(d,egg,local)!=id)return false;
     unsigned table=d->rom.read16(0x23e02+4*egg);
     unsigned sprite=d->rom.read16(0x20000+2*table+34*local);
     if(sprite>=1023)return false;

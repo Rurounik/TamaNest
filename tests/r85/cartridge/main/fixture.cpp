@@ -66,14 +66,14 @@ extern "C" void app_main() {
             press("AAAAAABAAAAAAB");wait(800);press("C");wait(5500);
             assert(d->g.ram[0xc88]==4);
             auto origin=dmc_bank_info(d);
-            assert(origin.observed[0]==((1ull<<5)|(1ull<<23)));
+            assert(origin.observed[0]==((1ull<<23)|(1ull<<40)));
             press("C");wait(1000);press("C");wait(1000);
             dmc_bank_ack(d);
             assert(dmc_bank_info(d).observed[0]==origin.observed[0]);
             press("C");wait(1000);
             press("AAAAAABAAABB");wait(4900);
             auto info=dmc_bank_info(d);
-            assert(info.ready && info.backup.words[0]==5);
+            assert(info.ready && info.backup.words[0]==23 && info.backup.words[18]==1);
             uint16_t partner[29];
             memcpy(partner,d->g.ram+0xda4,sizeof partner);
             auto image=dmc_bank_prepare(d,&info.backup,false);
