@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd tests/r98/qemu
-grep -E '^(# )?CONFIG_(SPIRAM|FREERTOS_HZ=|ESP_DEFAULT_CPU_FREQ_MHZ_|COMPILER_OPTIMIZATION_SIZE=)' ../../../sdkconfig.defaults > selected
+grep -E '^(# )?CONFIG_(ESP_SYSTEM_MEMPROT|SPIRAM|FREERTOS_HZ=|ESP_DEFAULT_CPU_FREQ_MHZ_|COMPILER_OPTIMIZATION_SIZE=)' ../../../sdkconfig.defaults > selected
 cat >>selected <<'CFG'
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y

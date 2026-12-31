@@ -217,7 +217,9 @@ static int xj_init(void)
     if (xj_ioset) memset(xj_ioset, 0, XJ_IOSET * 4);
     xj_nlk = 0;
     xj_ext = 0; XJ_POOL = 2048;
-    if (xj_given) { xj_d = xj_given; XJ_CODE = xj_given_n; xj_ext = xj_given_ext; if (xj_ext) XJ_POOL = 4096; }
+    if (xj_given) { xj_d = xj_given; XJ_CODE = xj_given_n; xj_ext = xj_given_ext; if (xj_ext) XJ_POOL = 4096;
+        else if (XJ_CODE < 32768u) XJ_POOL = XJ_CODE / 32u; /* same ratio as small extra regions */
+    }
     else { XJ_CODE = 28 * 1024; xj_d = heap_caps_aligned_alloc(4, XJ_CODE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
     if (!xj_tab || !xj_d || !xj_ioset || !xj_ph || !(xj_ext ? ((uintptr_t)xj_d >= 0x3C000000u && (uintptr_t)xj_d < 0x3E000000u) : esp_ptr_in_diram_dram(xj_d))) {
         printf("T18 translator: no room (table %p, code %p, internal free %u, largest %u)\n", (void *)xj_tab, (void *)xj_d,

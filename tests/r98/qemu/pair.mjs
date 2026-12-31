@@ -32,6 +32,7 @@ function start(i){
     for(;;){
       const {done,value}=await stream.next();
       assert(!done,"guest exited");
+      if(value.startsWith("TN PERF ")){console.log(i,value);continue;}
       if(value.startsWith("TN "))return value.slice(3);
       if(/panic|Guru Meditation|failed|abort\(|^ABI |Backtrace|^E \(/i.test(value)){
         console.error(i,value);
@@ -74,7 +75,8 @@ try{
     const m=machines[i],self=sockets[i],peer=sockets[1-i];
     const seat=self.inbox.shift();
     assert(["S","W"].includes(seat));
-    m.send(seat==="S"?"1":"0");
+    const profile=process.env.TN_INTERPRETER ? 2 : process.env.TN_FRAGMENTED ? 4 : 0;
+    m.send(String(profile+(seat==="S"?1:0)));
     for(;;){
       const cmd=await m.read();
       if(cmd.startsWith("DONE ")){

@@ -14,10 +14,23 @@ bool t18ble_on(void){return false;}
 void t18ble_service(bool a,bool b){}
 void t18ble_stop_now(void){}
 bool t18_peer_dma_ready(void){return true;}
-bool t18_bt_shrink_memory(size_t n){return false;}
-void t18_bt_unshrink_memory(void){}
-bool t18_bt_lend_memory(void){return false;}
-void t18_bt_unlend_memory(void){}
+/* Use the production arena management. A deterministic failure of only
+ * the grow operation models a fragmented internal heap after teardown. */
+#include "esp_memory_utils.h"
+#include "esp_timer.h"
+typedef struct { uint8_t data[65536]; } Emu;
+static Emu *s_emu_buf;
+static bool s_emu_lent,fragmented;
+static void t18_peer_strip(bool loan){(void)loan;}
+static void *test_resize(void *ptr,size_t n,uint32_t caps)
+{
+    if(fragmented && n==sizeof(Emu))return NULL;
+    return heap_caps_realloc(ptr,n,caps);
+}
+#define heap_caps_realloc test_resize
+#include "t18_cache.inc"
+#undef heap_caps_realloc
+void t18_xjit_release(void),t18_memo_release(void);
 void mix_now_shutdown(void){}
 NestNowView nest_now_poll(bool open,bool ready,bool preempt,int64_t now){return (NestNowView){0};}
 static unsigned hex_digit(void)
@@ -71,10 +84,24 @@ void app_main(void){
     assert(w);
     printf("TN READY %c\n",activity);
     unsigned host=hex_digit();line_end();
-    assert(t18_wifi_begin(w,host!=0));
+    bool interpreter=host&2;
+    fragmented=host&4;
+    s_emu_buf=heap_caps_calloc(1,sizeof(Emu),T18_FAST);
+    assert(s_emu_buf);
+    if(!interpreter){
+        assert(t18_cache_start());
+        assert(t18_bt_lend_memory() && t18_pin && t18_xjit_on);
+        t18_wifi_hold=true;
+        t18_bt_unlend_memory();
+        assert(s_bt_lent && t18_pin && t18_xjit_on);
+    }else t18_xjit_on=0;
+    assert(t18_wifi_begin(w,(host&1)!=0));
+    int64_t exchange_us=0;
     static const char hex[]="0123456789abcdef";
     for(;;){
+        int64_t start_us=esp_timer_get_time();
         t18_wifi_step(w);
+        exchange_us+=esp_timer_get_time()-start_us;
         if(w->result==ON_MORE)continue;
         if(w->result==ON_WRITE){
             printf("TN WRITE %u\n",w->nout);
@@ -110,8 +137,34 @@ void app_main(void){
             unsigned keep=hex_digit();line_end();
             t18_wifi_end(w,keep==1);
             if(!keep)assert(activity==t18g_ir_activity());
-            for(int i=0;i<750;i++)t18g_run_us(1000,0);
+            t18_wifi_hold=false;
+            t18_bt_unlend_memory();
+            if(!interpreter)assert(t18_xjit_on && !!t18_pin==fragmented);
+            int64_t t0=esp_timer_get_time();
+            for(int i=0;i<3000;i++)t18g_run_us(1000,0);
+            int64_t elapsed=esp_timer_get_time()-t0;
+            printf("TN PERF %lld %lld %d %u\\n",(long long)exchange_us,
+                   (long long)elapsed,t18_xjit_on,(unsigned)s_xjx_bytes);
+            assert(interpreter || t18_xjit_on);
+            assert(t18g_snapshot());
             assert(!t18g_cow_fails());
+            if(!interpreter){
+                for(int i=0;i<3;i++){
+                    assert(t18_bt_lend_memory());
+                    t18g_run_us(2000,0);
+                    t18_bt_unlend_memory();
+                    assert(t18_xjit_on && !!t18_pin==fragmented && !s_bt_lent && !s_bt_shrunk);
+                    t18g_run_us(2000,0);
+                }
+            }
+            t18g_close();
+            t18_xjit_on=0;
+            t18_xjit_release();
+            t18_cache_finish();
+            t18_memo_release();
+            assert(s_emu_buf && heap_caps_get_allocated_size(s_emu_buf)>=sizeof(Emu));
+            assert(!t18_pin && !s_xjx_n && heap_caps_check_integrity_all(true));
+            heap_caps_free(s_emu_buf);
             puts("TN OK");
             return;
         }
