@@ -24,9 +24,9 @@ function room(Room=BattleRoom) {
   };
   return {all,ctx,make,join,msg:(who,m)=>make().webSocketMessage(all[who],m)};
 }
-function frame(mode,i) {
+function frame(mode,i,edition=i) {
   const f=Buffer.alloc(16);f.write(mode==="D"?"DGCL":mode==="W"?"DGXW":"DGpD");
-  f[4]=i+({D:0,P:16,W:32,J:20})[mode];f[6]=i;
+  f[4]=i+({D:0,P:16,W:32,J:20})[mode];f.writeUInt16LE(edition,6);
   let sum=0;for(let j=0;j<14;j+=2)sum+=f.readUInt16LE(j);
   f.writeUInt16LE(sum&65535,14);return "F"+f.toString("hex");
 }
@@ -733,6 +733,28 @@ test("Jogress rejects data before both approvals and a third payload",()=>{
     if(count){msg(1,"B");msg(0,frame("J",0));msg(1,frame("J",1));}
     msg(0,frame("J",count));
     for(const ws of all)assert.equal(ws.inbox.at(-1),"E");
+  }
+});
+test("Jogress editions negotiate both directions across room hibernation",()=>{
+  for(const a of [0,5,6,7,8,9,11])for(const b of [0,5,6,7,8,9,11])for(const first of [0,1]){
+    const {join,msg,all}=room();
+    join("HJ");join("JJ");msg(first,"B");msg(1-first,"B");
+    const n=a>=6 && b>=6?4:2;
+    for(let t=0;t<n;t++){
+      const f=frame("J",t,t%2?b:a);
+      const who=first^(t%2);msg(who,f);
+      assert.equal(all[1-who].inbox.at(-1),f);
+    }
+    msg(first,"A");
+    for(const w of all)assert.equal(w.inbox.at(-1),"K");
+  }
+});
+test("extended Jogress rejects early ack, duplicate, skipped and extra turns",()=>{
+  for(const bad of ["A",frame("J",0),frame("J",3),frame("P",2)]){
+    const {join,msg,all}=room();
+    join("HJ");join("JJ");msg(0,"B");msg(1,"B");
+    msg(0,frame("J",0,8));msg(1,frame("J",1,9));msg(0,bad);
+    for(const w of all)assert.equal(w.inbox.at(-1),"E");
   }
 });
 test("Jogress cancel while waiting for consent",()=>{

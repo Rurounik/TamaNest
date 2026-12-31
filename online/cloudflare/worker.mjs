@@ -67,13 +67,14 @@ export default {
 };
 
 // All four modes use 16-byte contacts. PenC battle and Jogress have
-// the same header but disjoint opcodes and different exchange lengths.
-function contactCount(mode) { return mode==="J" ? 2 : 4; }
-export function validRecord(s, mode, turn) {
+// the same header but disjoint opcodes. Jogress on two later editions
+// continues with 0x16/17. Keep a capability bit, never the pet data.
+function contactCount(mode, extended) { return mode==="J" && !extended ? 2 : 4; }
+export function validRecord(s, mode, turn, extended=false) {
   const op={D:0,P:16,W:32,J:20}[mode];
   const prefix=mode==="D"?"F4447434c":mode==="W"?"F44475857":"F44477044";
   if (typeof s !== "string" || s.length !== 33 || !/^F[0-9a-f]{32}$/.test(s) ||
-      !Number.isInteger(op) || !Number.isInteger(turn) || turn<0 || turn>=contactCount(mode) || !s.startsWith(prefix)) return false;
+      !Number.isInteger(op) || !Number.isInteger(turn) || turn<0 || turn>=contactCount(mode,extended) || !s.startsWith(prefix)) return false;
   const word = i => parseInt(s.slice(i+2,i+4)+s.slice(i,i+2),16);
   if (word(9) !== turn+op) return false;
   let sum=0;
@@ -148,9 +149,13 @@ export class BattleRoom {
     }
     if (cur.phase!=="battle") return this.finish(list,"E");
     if (msg==="B") return; // Crossed start buttons, including an in-flight B.
-    if (msg==="A" && cur.turn===contactCount(cur.mode) && cur.seat===cur.first) return this.finish(list,"K");
-    if (cur.seat!==(cur.first^(cur.turn&1)) || !validRecord(msg,cur.mode,cur.turn))
+    if (msg==="A" && cur.turn===contactCount(cur.mode,cur.extended) && cur.seat===cur.first) return this.finish(list,"K");
+    if (cur.seat!==(cur.first^(cur.turn&1)) || !validRecord(msg,cur.mode,cur.turn,cur.extended))
       return this.finish(list,"E");
+    if (cur.mode==="J" && cur.turn<2) {
+      const extra=msg.slice(15,17)==="00" && parseInt(msg.slice(13,15),16)>=6;
+      cur.extended=extra && (cur.turn===0 || cur.extended);
+    }
     cur.turn++; save(); other.send(msg);
   }
   webSocketClose(ws) {

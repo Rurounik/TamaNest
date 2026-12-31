@@ -78,12 +78,13 @@ try{
   for(let i=0;i<2;i++)machines[i].send(sockets[i].inbox.shift());
   assert.equal(await machines[1-first].read(),"WAIT");
   const digest=createHash("sha256");
-  const count=mode==="J"?2:4;
+  let count=4;
   for(let turn=0;turn<count;turn++){
     const sender=first^(turn&1),other=1-sender;
     const tx=await machines[sender].read();
     assert.match(tx,/^TX F[a-f0-9]{32}$/);
     const frame=tx.slice(3);
+    if(mode==="J" && turn<2 && Buffer.from(frame.slice(1),"hex").readUInt16LE(6)<6)count=2;
     message(sender,frame);
     const rx=sockets[other].inbox.shift();
     assert.equal(rx,frame);

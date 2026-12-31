@@ -8,11 +8,11 @@
 typedef struct {
     Dmc *guest;
     uint8_t mode,turn;
-    bool started,first,done;
+    bool started,first,done,extended;
 } DcBattle;
 
 // Wire opcodes in the cartridge's contact record, distinct from room codes.
-// PenC battle and Jogress share a signature. Jogress has just two turns.
+// PenC battle and Jogress share a signature. The pair negotiates two or four Jogress turns.
 static inline unsigned dc_opcode(uint8_t mode)
 {
     switch(mode){
@@ -26,6 +26,10 @@ static inline unsigned dc_opcode(uint8_t mode)
 static inline unsigned dc_records(uint8_t mode)
 {
     return mode==DMC_PORT_JOGRES?2:4;
+}
+static inline unsigned dc_net_count(const DcBattle *b)
+{
+    return b->extended?4:dc_records(b->mode);
 }
 static inline bool dc_net_port(DmcPins p)
 {
@@ -60,9 +64,16 @@ static inline bool dc_net_turn(DcBattle *b,uint8_t frame[DMC_PACKET])
     }
     return false;
 }
-static inline bool dc_net_record(const DcBattle *b,const uint8_t *p)
+static inline bool dc_net_record(DcBattle *b,const uint8_t *p)
 {
-    return p[4]==b->turn+dc_opcode(b->mode) && p[5]==0;
+    if(p[4]!=b->turn+dc_opcode(b->mode) || p[5])return false;
+    // 0x14/15 carry the native edition in word 3. Both partners must
+    // support 0x16/17. Check local and peer records in the same order.
+    if(b->mode==DMC_PORT_JOGRES && b->turn<2){
+        bool extra=p[6]>=6 && p[7]==0;
+        b->extended=extra && (!b->turn || b->extended);
+    }
+    return true;
 }
 /* Read a single whole text message. Return -1 on bad order/data, 0 when
  * waiting for the next message, or the number of bytes to send. */
@@ -76,7 +87,7 @@ static inline int dc_net_step(DcBattle *b,const char *msg,int n,char out[34])
         b->started=true;
         b->first=*msg=='S';
         if(!b->first)return 0;
-    } else if(b->turn==dc_records(b->mode)) {
+    } else if(b->turn==dc_net_count(b)) {
         if(n!=1 || *msg!='K')return -1;
         b->done=true;
         return 0;
@@ -89,12 +100,14 @@ static inline int dc_net_step(DcBattle *b,const char *msg,int n,char out[34])
         }
         if (!dc_net_record(b,data) || !dc_net_ready(b) ||
             !dmc_contact_write(b->guest,b->mode,data))return -1;
-        if (++b->turn==dc_records(b->mode)) {
+        if (++b->turn==dc_net_count(b)) {
             /* Finish the receive interrupt, then give the first animation
              * frame and all following timing back to the normal worker. */
             for(unsigned i=0;i<64;i++){
                 if(!dmc_step(b->guest,1000,0))return -1;
-                if(!dmc_pins(b->guest).service){out[0]='A';return 1;}
+                DmcPins state=dmc_pins(b->guest);
+                if(state.driving)return -1;
+                if(!state.service){out[0]='A';return 1;}
             }
             return -1;
         }

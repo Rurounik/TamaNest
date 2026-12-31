@@ -40,18 +40,19 @@ static void network(void){
     ESP_ERROR_CHECK(esp_eth_start(dev));
 }
 
+static unsigned scenario;
+static unsigned expected(uint8_t m){return m=='J' && scenario!=34?2:4;}
 struct Dmc {uint8_t mode,turn,ticks;bool done;};
 DmcPins dmc_pins(const Dmc *d){
-    if(d->done || (d->turn+1==dc_records(d->mode) && !d->ticks))return (DmcPins){0};
+    if(d->done || (d->turn+1==expected(d->mode) && !d->ticks))return (DmcPins){0};
     return (DmcPins){d->mode,d->ticks>0,d->ticks==0};
 }
 bool dmc_step(Dmc *d,uint32_t elapsed,uint8_t k){
-    if(d->turn==dc_records(d->mode))d->done=true;
+    if(d->turn==expected(d->mode))d->done=true;
     if(!d->ticks && (k||d->turn))d->ticks=2;
     else if(d->ticks)d->ticks--;
     return true;
 }
-static unsigned scenario;
 static bool screen_ready;
 static void sample(uint8_t mode,int turn,uint8_t *p){
     // Four payloads from each offline cartridge test. No IDs or save data.
@@ -90,7 +91,7 @@ static void sample(uint8_t mode,int turn,uint8_t *p){
     assert(turn>=0 && turn<4);
     memset(p,0,DMC_PACKET);memcpy(p,mode=='W'?"DGXW":mode=='D'?"DGCL":"DGpD",4);
     p[4]=dc_opcode(mode)+turn;
-    if(scenario>=32){p[6]=1;p[8]=2;p[10]=3;p[12]=4;}
+    if(scenario>=32){p[6]=scenario==34?8+(turn&1):1;p[8]=2;p[10]=3;p[12]=4;}
     else memcpy(p+6,records[scenario][turn],8);
     unsigned sum=0;
     for(int i=0;i<14;i+=2)sum+=p[i]+256*p[i+1];
@@ -203,7 +204,7 @@ void app_main(void){
         }
     }
     role=line[0];scenario=(unsigned)(line[1]-'0');
-    assert(scenario<=33);
+    assert(scenario<=34);
     if(scenario>=5 && scenario<=31){
         memcpy(pin,line+2,6);
         if(scenario>=25){
@@ -218,12 +219,12 @@ void app_main(void){
         fflush(stdout);
         return;
     }
-    mode=scenario==32?'W':scenario==33?'J':scenario==1?'P':'D';memcpy(pin,line+2,6);
+    mode=scenario==32?'W':scenario>=33?'J':scenario==1?'P':'D';memcpy(pin,line+2,6);
     Dmc pet={.mode=mode};dc_guest=&pet;
     assert(xTaskCreatePinnedToCore(parked,"dmc_parked",8192,NULL,7,&s_emu_task_h,1)==pdPASS);
     internal_before=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     dc_net_menu(&pet);
-    if(!rollback && got*2==dc_records(mode) && got==sent && step>1 && !dmc_pins(&pet).service){
+    if(!rollback && got*2==expected(mode) && got==sent && step>1 && !dmc_pins(&pet).service){
         printf("TN PASS %c %c\n",role,mode);
     }else puts("TN FAIL ROOM");
     fflush(stdout);
