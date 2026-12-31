@@ -1,4 +1,4 @@
-name: Digimon-Color R102 ON and Meets online menu
+name: Digimon-Color R103 Online, Xros Wars and Jogress
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R102
+            rev: R103
           - board: lcd
-            rev: R102
+            rev: R103
     env:
       BOARD: ${{ matrix.board }}
     steps:

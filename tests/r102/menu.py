@@ -62,7 +62,7 @@ static void vlcd_clear(uint8_t c){memset(s_vlcd,c,sizeof s_vlcd);}
 static const char *events;
 static int64_t now;
 static int64_t esp_timer_get_time(void){return now;}
-static void vTaskDelay(unsigned n){assert(n==(s_t18?4:10));now+=1000*n;}
+static void vTaskDelay(unsigned n){assert(n==4);now+=1000*n;}
 static int keys_poll(void){return *events=='A'?1:*events=='B'?2:*events=='C'?4:0;}
 static bool touch_panel(int *x,int *y){
     char c=*events;
@@ -110,7 +110,14 @@ int main(void){
     }
     last=partial;s_t18=false;
     check('K',".J.1.2.3.4.5.6.Y","123456");
-    assert(last==partial);
+    assert(last<partial);
+    for(const char *mode="DPWJCHTXYIVLGRFMUBSNAOQrgdsxaplm";*mode;mode++){
+        check(*mode,".J.0.1.2.3.X.4.5.6.Y","012456");
+        check(*mode,".H","");
+        check(*mode,".J.1.2.C.C",NULL);
+    }
+    check('?',".0.2.3.4.5.6.Y","023456");
+    check('?',".C",NULL);
     printf("PASS %u menu frames, %u partial refreshes\n",frames,partial);
 }
 '''

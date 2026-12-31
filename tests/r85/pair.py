@@ -82,6 +82,8 @@ cases += [(m,None) for m in ("xr","rx","gr","pp","am","xx","dd")]
 # Exercise number entry before the other families. These use the firmware's
 # own TLS stack, real keypad and both boards the user tried.
 pairs=[(25,A,A),(25,A,L),(26,L,A),(27,A,L),(28,A,A),(29,A,L),(30,A,L),(31,L,A)]+pairs
+cases += [('W',None),('J',None)]
+pairs=[(32,A,L),(33,L,A)]+pairs
 for index,hb,jb in pairs:
     label,digest=cases[index]
     mode="P" if index==1 else "D"
@@ -103,6 +105,15 @@ for index,hb,jb in pairs:
             j.wait('TN PAIRED')
             h.wait('TN PAIRED')
             paired=time.monotonic()
+            if index>=32:
+                for board,variant,role in [(h,hb,'H'),(j,jb,'J')]:
+                    board.wait('TN PASS '+role+' '+label)
+                    check_reserve(board,variant)
+                frames=sorted(int(t) for board in (h,j) for line in board.log
+                              for t in re.findall(r'TN RX ([0-3]) F[0-9a-f]{32}',line))
+                assert frames==list(range(2 if label=='J' else 4))
+                print('R103',label,hb,'to',jb,'paired, records and confirmation verified')
+                continue
             if index>=25:
                 for board,variant,role,symbol in [(h,hb,'H',label[0]),(j,jb,'J',label[1])]:
                     board.wait('TN PASS '+role+' '+symbol)

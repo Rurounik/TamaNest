@@ -87,7 +87,7 @@ static const char *on_exchange(esp_transport_handle_t ws,void *ctx,const char *p
         }else if(n!=1)return "SYNC ERROR";
         else if(*in=='R' && !paired && (code || *pin)){
             paired=true;
-            accept_b=w->mix_tick || !(s_keys&2);
+            accept_b=!(s_keys&2);
             dc_net_card(on_title(w->activity),"B START","B ON BOTH   C BACK");
             until=now+34000000;
         }else if((*in=='S' || *in=='W') && asked && !w->started){
@@ -104,19 +104,12 @@ static const char *on_exchange(esp_transport_handle_t ws,void *ctx,const char *p
 
 static const char *mix_connect_room(T18Wifi *w,const char *pin)
 {
-    wifi_creds_load();
-    wifi_txt_import();
-    if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
-    portal_prepare();
     if(!s_snap || s_snap_req || s_save_hold || !s_pg_on)return "SAVE BUFFER BUSY";
     IdPages *pages=heap_caps_malloc(sizeof(*pages),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!pages)return "LOW MEMORY";
     MixCheckpoint *save=(MixCheckpoint *)(void *)s_snap;
-    colour_reserve();
-    dc_release_keys();
-    const char *error="WI-FI FAILED";
-    dc_net_card("M!X ONLINE","WI-FI","CONNECTING");
-    if(colour_station(&error)==ESP_OK){
+    const char *error;
+    {
         tc_flash_hook=NULL;tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
         mix_checkpoint(s_emu,save,pages);
         error=colour_room('K',pin,w,on_exchange,&w->started);
@@ -125,57 +118,8 @@ static const char *mix_connect_room(T18Wifi *w,const char *pin)
         mix_finish(save,commit);
         tc_mix_tx=mix_now_tx;tc_mix_rx=mix_now_rx;
         tc_flash_hook=flash_hook;tc_lcd_row_hook=lcd_row_hook;tc_lcd_done_hook=lcd_done_hook;
-    }else if(!error)error="WI-FI FAILED";
-    wifi_off();
-    colour_restore();
-    heap_caps_free(pages);
-    return error;
-}
-
-// The existing T18 task is parked. Let it drain ESP-NOW and associate
-// while the UI handles HOST/JOIN. No socket is opened before confirmation.
-// TLS still uses its dedicated stack, never the 8 KiB ARM guest stack.
-typedef struct { bool cancel; const char *error; } OnSetup;
-static void on_prepare(void *arg)
-{
-    OnSetup *job=arg;
-    t18link_stop_now();
-    if(__atomic_load_n(&job->cancel,__ATOMIC_ACQUIRE))return;
-    wifi_creds_load();
-    wifi_txt_import();
-    if(!s_wifi_ssid[0]){job->error="SET WI-FI FIRST";return;}
-    portal_prepare();
-    if(__atomic_load_n(&job->cancel,__ATOMIC_ACQUIRE))return;
-    if(heap_caps_get_free_size(T18_FAST)<80*1024 || heap_caps_get_largest_free_block(T18_FAST)<16384)
-        t18_bt_lend_memory();
-    const char *why=NULL;
-    g_wifi_t18=&job->cancel;
-    esp_err_t status=colour_station(&why);
-    g_wifi_t18=NULL;
-    if(status!=ESP_OK)job->error=why?why:"WI-FI FAILED";
-}
-
-static const char *on_choose(T18Wifi *w,char pin[7])
-{
-    OnSetup job={0};
-    w->age_ms=t18link_wifi_age();
-    plus_dispatch(on_prepare,&job);
-    char mode=on_route_mode(w);
-    bool go=dc_net_choose(pin,mode);
-    if(go && __atomic_load_n(&plus_fn,__ATOMIC_ACQUIRE)){
-        dc_net_card("ONLINE",pin[0]?"JOIN":"HOST","WI-FI   C CANCEL");
-        while(__atomic_load_n(&plus_fn,__ATOMIC_ACQUIRE)){
-            if(dc_net_cancel()){go=false;break;}
-            vTaskDelay(pdMS_TO_TICKS(4));
-        }
     }
-    if(!go)__atomic_store_n(&job.cancel,true,__ATOMIC_RELEASE);
-    // Join the worker on every path, including C, timeout and power-off.
-    // Nothing may reclaim the arenas or use the setup result before this.
-    plus_sync();
-    const char *error=NULL;
-    if(go)error=job.error?job.error:colour_room(mode,pin,w,on_exchange,&w->started);
-    wifi_off();
+    heap_caps_free(pages);
     return error;
 }
 
@@ -195,17 +139,19 @@ static void on_menu(void *arg)
     s_vlcd_direct=true;
     pm_hold(s_pm_ui,true);
     tone_reset();
-    if(mix)mix_now_shutdown();
     char pin[7]={0};
     const char *error=NULL;
     T18Wifi *w=heap_caps_calloc(1,sizeof(*w),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!w){if(!mix)t18link_stop_now();error="LOW MEMORY";}
+    if(!w){if(mix)mix_now_shutdown();else t18link_stop_now();error="LOW MEMORY";}
     else{
         w->activity=activity;
-        if(mix){
-            w->mix_tick=mix_online_tick;
-            if(dc_net_choose(pin,'K'))error=mix_connect_room(w,pin);
-        }else error=on_choose(w,pin);
+        if(mix)w->mix_tick=mix_online_tick;
+        else w->age_ms=t18link_wifi_age();
+        NetJob job={.mode=on_route_mode(w)};
+        if(net_choose(&job,pin,false))
+            job.error=mix?mix_connect_room(w,pin):colour_room(job.mode,pin,w,on_exchange,&w->started);
+        net_finish(&job);
+        error=job.error;
         t18_wifi_end(w,!error && w->active && w->result==ON_DONE);
         heap_caps_free(w);
     }

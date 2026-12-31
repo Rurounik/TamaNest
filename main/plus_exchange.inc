@@ -5,7 +5,7 @@ static const char *plus_exchange(esp_transport_handle_t ws,void *context,const c
 {
     PcLink *p=context;
     char in[PC_WIRE+1],out[PC_WIRE+1];
-    bool paired=false,asked=false,code=false;
+    bool paired=false,asked=false,code=false,released=false;
     int64_t until=esp_timer_get_time()+12000000;
     for(;;){
         if(esp_timer_get_time()>=until)return "TIMEOUT";
@@ -19,7 +19,8 @@ static const char *plus_exchange(esp_transport_handle_t ws,void *context,const c
             if(!dc_net_send(ws,out,send))return "LINK FAILED";
             continue;
         }
-        if(paired && !asked && !p->started && (s_keys&2)){
+        if(!(s_keys&2))released=true;
+        if(paired && released && !asked && !p->started && (s_keys&2)){
             out[0]='B';
             if(!dc_net_send(ws,out,1))return "LINK FAILED";
             asked=true;
@@ -33,7 +34,7 @@ static const char *plus_exchange(esp_transport_handle_t ws,void *context,const c
             dc_net_card("ROOM CODE",in+1,"WAITING   C BACK");
             until=esp_timer_get_time()+93000000;
         }else if(n==1 && *in=='R' && !paired && (code||pin[0])){
-            paired=true;
+            paired=true;released=!(s_keys&2);
             dc_net_card("CONNECTED","B START","C  CANCEL");
             until=esp_timer_get_time()+34000000;
         }else{

@@ -17,7 +17,7 @@ static const char *ps_exchange(esp_transport_handle_t ws,void *context,const cha
     PsRoom *room=context;
     PsLink *p=&room->link;
     char code[7]={0};
-    bool guest=pin[0],asked=false;
+    bool guest=pin[0],asked=false,released=false;
     unsigned joined=0,total=0,seat=0,progress=0;
     int64_t until=esp_timer_get_time()+12000000;
     room->result=PS_WAIT;
@@ -54,7 +54,8 @@ static const char *ps_exchange(esp_transport_handle_t ws,void *context,const cha
             }
             continue;
         }
-        if(!guest && total && joined==total && !asked && !p->started && (s_keys&2)){
+        if(!(s_keys&2))released=true;
+        if(!guest && released && total && joined==total && !asked && !p->started && (s_keys&2)){
             char b='B';asked=true;
             if(!dc_net_send(ws,&b,1))return "LINK FAILED";
         }
@@ -82,6 +83,7 @@ static const char *ps_exchange(esp_transport_handle_t ws,void *context,const cha
             char label[20];
             snprintf(label,sizeof label,"P'S ONLINE  %c/%c",'0'+(int)count,'0'+(int)cap);
             if(count==cap){
+                released=!(s_keys&2);
                 dc_net_card(label,guest?"WAIT HOST":"B START","C  CANCEL");
                 until=esp_timer_get_time()+48000000;
             }else{

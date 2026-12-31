@@ -98,9 +98,8 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
                 if(!strchr("UBLM",room->mode))return "BAD ROOM";
                 pair=(room->mode=='U' || room->mode=='L')?'U':'B';
             }else if(pair=='U' || pair=='B')return "BAD ROOM";
-            paired=true;
+            paired=true;released=!(s_keys&2);
             if(pair){
-                released=!(s_keys&2);
                 const char *label=pair=='S'?"EXCHANGE - GIVE":pair=='N'?"EXCHANGE - RECEIVE":
                     pair=='U'?"P'S + iD L PLAY":pair=='B'?"P'S + iD L PROPOSE":
                     pair=='A'?"PROPOSE":pair=='Q'?"GOODBYE":pin[0]?"VISIT - GO":"VISIT - WELCOME";
@@ -140,11 +139,7 @@ static const char *id_exchange(esp_transport_handle_t ws,void *context,const cha
 #endif
 static const char *id_connect(char mode,const char *pin)
 {
-    wifi_creds_load();
-    wifi_txt_import();
-    if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     if(!s_snap || s_snap_req || s_save_hold || !s_pg_on)return "SAVE BUFFER BUSY";
-    portal_prepare();
     const bool plus=pc_carrier(mode);
     size_t bytes=sizeof(IdRoom);
 #ifdef TN_4U_TASK
@@ -157,7 +152,6 @@ static const char *id_connect(char mode,const char *pin)
 #endif
     void *room=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!room)return "LOW MEMORY";
-    colour_reserve();
     Emu *e=s_emu;
     PlusSnapshot *backup=(PlusSnapshot *)(void *)s_snap;
     memcpy(&backup->original,e,sizeof(*e));
@@ -199,10 +193,8 @@ static const char *id_connect(char mode,const char *pin)
             started=&id->link.started;exchange=id_exchange;
         }
     }
-    const char *error="WI-FI FAILED";
-    dc_release_keys();
-    dc_net_card("ONLINE","WI-FI","CONNECTING");
-    if(colour_station(&error)==ESP_OK){
+    const char *error;
+    {
         tc_io_write_hook=NULL;tc_flash_hook=NULL;
         tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
         id_pages_begin(pages,e);
@@ -238,14 +230,12 @@ static const char *id_connect(char mode,const char *pin)
         id_pages_end(!error);
         tc_io_write_hook=tone_hook;tc_flash_hook=flash_hook;
         tc_lcd_row_hook=lcd_row_hook;tc_lcd_done_hook=lcd_done_hook;
-    }else if(!error)error="WI-FI FAILED";
-    wifi_off();
+    }
     if(error){
         memcpy(e,&backup->original,sizeof(*e));
         memcpy(e->lcd.gram,backup->gram,sizeof backup->gram);
         for(int i=0;i<OVL_SLOTS;i++)memcpy(e->ovl.mem[i],backup->sectors[i],OVL_SIZE);
     }
     heap_caps_free(room);
-    colour_restore();
     return error;
 }

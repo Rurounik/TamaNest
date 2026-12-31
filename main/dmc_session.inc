@@ -213,7 +213,8 @@ static void dc_worker(void *unused)
             }
             continue;
         }
-        if (dc_state()==DC_NET_REQUEST) {
+        bool online_pause=dc_state()==DC_NET_REQUEST;
+        if (online_pause) {
             // Local B or an incoming ESP-NOW turn can win the race with a tap.
             if(!__atomic_load_n(&dc_net_offer,__ATOMIC_ACQUIRE)){
                 dc_set(DC_RUN);
@@ -223,17 +224,21 @@ static void dc_worker(void *unused)
         }
         if (dc_state() == DC_REQUEST) {
             __atomic_store_n(&dc_net_offer,0,__ATOMIC_RELEASE);
-            dc_radio_abort(&wire);
+            if(!online_pause)dc_radio_abort(&wire);
             dc_motion_off(&motion);
             // An autosave can land between BC and release. Keep the latch
             // so a held button never becomes a fresh press in settings.
             bool autosave=dc_periodic && !lit && s_time_warp==1;
             if(!autosave)debt=0;
             dc_set(DC_PAUSED);
+            // The UI can present HOST/JOIN now. Finish stopping ESP-NOW on
+            // this same worker before accepting a station setup request.
+            if(online_pause)dc_radio_abort(&wire);
             pm_hold(s_pm_emu, false);
             while (dc_state() == DC_PAUSED) {
-                /* Only the Bank can hand us a finished image while paused.
-                 * This path does not read the guest, the SD or the controls. */
+                /* Allow station preparation while the UI owns the keypad.
+                 * TLS still has its own stack. No guest cycles while parked. */
+                plus_service();
                 db_lcd_send();
                 vTaskDelay(1);
             }
@@ -1157,15 +1162,7 @@ static void dc_release_keys(void)
 #include "digi_bank.inc"
 #include "dmc_online.inc"
 
-static void dc_net_touch(bool *armed,bool enabled)
-{
-    if(*armed==enabled)return;
-    *armed=enabled;
-    if(enabled)s_touch_game=true; // LCD touch is opt-in, as for the Bank.
-    if(!dc_sb_on)touch_enable(enabled);
-    if(!enabled)s_touch_game=false;
-}
-
+static bool net_touch(PlusInput *input,bool offer,int64_t now,bool blocked);
 static bool dc_net_open(Dmc *d)
 {
     int old=DC_RUN;
@@ -1351,8 +1348,7 @@ static void dmc_session(const char *filename)
     int64_t display_at=esp_timer_get_time();
     bool quit = false, force = true;
     DcHostKeys host={0};
-    bool online_touch=false,net_down=false;
-    int64_t online_a=0;
+    PlusInput online_touch={0};
     int64_t low = 0, autosave = esp_timer_get_time() + 60000000;
     while (!quit && dc_state() != DC_FAULT) {
         keys_poll();
@@ -1404,14 +1400,10 @@ static void dmc_session(const char *filename)
         dc_sb_update(now);
         bool offer=__atomic_load_n(&dc_net_offer,__ATOMIC_ACQUIRE) &&
             !s_lcd_off_shown && !dc_sb_on && !s_low_exit && !s_power_req;
-        dc_net_touch(&online_touch,offer);
-        int net_x=0,net_y=0;
-        bool finger=online_touch && touch_panel(&net_x,&net_y);
-        bool tap=finger && !net_down && !s_keys && !s_btn_mask && !host.held;
-        net_down=finger;
-        bool shortcut=dc_net_hold(&online_a,offer && !host.held,s_keys,now);
+        bool tap=net_touch(&online_touch,offer,now,dc_sb_on) && !host.held;
+        bool shortcut=dc_net_hold(&online_touch.a,offer && !host.held,s_keys,now);
         if((tap || shortcut) && dc_net_open(d)){
-            online_a=0;
+            online_touch.a=0;
             force=true;
             host=(DcHostKeys){0};
             display_at=esp_timer_get_time();
@@ -1503,7 +1495,7 @@ static void dmc_session(const char *filename)
         }
     }
     key_irq(false);
-    dc_net_touch(&online_touch,false);
+    net_touch(&online_touch,false,0,dc_sb_on);
     if (dc_sb_on) { dc_sb_on = false; s_shotbar_state = 0; touch_enable(false); }
     shotbar_free();
     pm_hold(s_pm_ui,true);

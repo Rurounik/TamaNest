@@ -55,19 +55,19 @@ bool dmc_online_checkpoint(Dmc *d,bool undo){
 }
 bool dmc_step(Dmc *d,uint32_t elapsed,uint8_t k){
     assert(elapsed==1000);
-    if(d->turn==4)d->ack=true;
+    if(d->turn==dc_records(d->mode))d->ack=true;
     if(!d->ticks && (k||d->turn))d->ticks=207;
     else if(d->ticks)d->ticks--;
     return true;
 }
 bool dmc_contact_read(const Dmc *d,uint8_t mode,uint8_t p[DMC_PACKET]){
     memset(p,0,DMC_PACKET);
-    p[4]=d->turn+(mode=='P'?16:0);
+    p[4]=d->turn+dc_opcode(mode);
     return true;
 }
 bool dmc_contact_write(Dmc *d,uint8_t mode,const uint8_t p[DMC_PACKET]){
     if(mode!=d->mode || p[15])return false;
-    d->turn=p[4]-(mode=='P'?16:0)+1;
+    d->turn=p[4]-dc_opcode(mode)+1;
     return true;
 }
 
@@ -76,7 +76,7 @@ typedef void *esp_transport_handle_t;
 static char s_wifi_ssid[33],s_wifi_pass[65];
 static void wifi_creds_load(void){loads++;s_wifi_ssid[0]=configured?'x':0;}
 static void wifi_txt_import(void){}
-static void dc_release_keys(void){s_keys=0;}
+
 static int wifi_connect(const char *s,const char *p,int ms,const char **why){
     assert(s[0]=='x' && !p[0] && ms>0 && why && g_wifi_lean);
     return ESP_OK;
@@ -140,6 +140,26 @@ static int esp_transport_read(void *ws,char *p,int n,int ms){
     return n;
 }
 #include "dmc_online.inc"
+static void dc_net_memory(Dmc *d){assert(d);}
+static void dc_net_return(void){}
+static struct { struct { bool nfc_pn512; } dev; } *s_emu;
+static void irl_game_end(void){assert(false);}
+static bool irl_plus_stopped(void){return true;}
+static void irl_strip_release(bool on){(void)on;assert(false);}
+static void portal_prepare(void){assert(false);}
+static void colour_reserve(void){assert(false);}
+static void colour_restore(void){assert(false);}
+static const bool *g_wifi_online_cancel;
+static int colour_station(const char **err){
+    g_wifi_lean=true;
+    int status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,err);
+    g_wifi_lean=false;
+    return status;
+}
+static void (*plus_fn)(void *);
+static void plus_dispatch(void (*fn)(void *),void *arg){fn(arg);}
+static void plus_sync(void){}
+#include "online_setup.inc"
 static void run(int mode,const char *buttons,const char **messages,int fail){
     Dmc d={.mode=mode};
     int old=undos,off=offs,load=loads;
@@ -185,6 +205,14 @@ int main(void){
         run('P',".J.0.0.0.0.1.2.>",join,0);
         assert(nsent==2 && !strcmp(header,"X-TamaNest: JP000012\r\n") && !strncmp(sent[0],"F0000000011",11));
     }
+    const char *xros[]={"C123456","","R","S","F00000000210000000000000000000000","F00000000230000000000000000000000","K",NULL};
+    const char *evolve[]={"C123456","","R","S","F00000000150000000000000000000000","K",NULL};
+    run('W',".H...B",xros,0);
+    assert(nsent==4 && !strcmp(header,"X-TamaNest: HW\r\n"));
+    run('J',".H...B",evolve,0);
+    assert(nsent==3 && !strcmp(header,"X-TamaNest: HJ\r\n") && !strcmp(sent[2],"A"));
+    run('J',".H",evolve,1);
+    run('J',".HBBBBBBBBB",evolve,1);
     const char *early[]={"R",NULL}, *empty[]={NULL};
     const char *lost[]={"C333333","R","S","!",NULL};
     const char *wrong[]={"C333333","R","S","F00000000110000000000000000000000",NULL};

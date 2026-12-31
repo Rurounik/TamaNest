@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R102"
+#define TN_REVISION "R103"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -13691,7 +13691,7 @@ static bool emu_call_here(void (*fn)(void *), void *arg)
     if (!s_emu_task_alive) { fn(arg); return true; }
     s_emu_parked = false; s_emu_unpark = false;
     s_emu_job_done = false; s_emu_job_arg = NULL; s_emu_job = emu_park_job;
-    for (int i = 0; i < 400 && !s_emu_parked && !s_emu_job_done; i++) { if (s_emu_task_h) xTaskNotifyGive(s_emu_task_h); vTaskDelay(s_t18 && i<16 ? 1 : pdMS_TO_TICKS(10)); }
+    for (int i = 0; i < 400 && !s_emu_parked && !s_emu_job_done; i++) { if (s_emu_task_h) xTaskNotifyGive(s_emu_task_h); vTaskDelay(i<16 ? 1 : pdMS_TO_TICKS(10)); }
     if (!s_emu_parked) { s_emu_unpark = true; s_emu_job = NULL; ESP_LOGW(TAG, "The emulator did not pause"); return false; }
     fn(arg);
     s_emu_unpark = true;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // One bit per button, plus the PIN field. Owned only by the UI task while
-// the game presenter is parked. The initial page always uses a full blit.
+// the guest is parked for any online keypad. The initial page always uses a full blit.
 static unsigned on_pad_mask;
 static unsigned on_pad_delta(int old_focus,int old_count,int focus,int count)
 {

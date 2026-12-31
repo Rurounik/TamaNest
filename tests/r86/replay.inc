@@ -135,11 +135,10 @@ static bool s_snap_req,s_save_hold;
 static uint8_t *s_date;
 _Static_assert(PSA_ERROR_INSUFFICIENT_MEMORY==-141,"PSA memory status");
 #include "../r99/live.inc"
-// This harness models colour games. The shared input loop must never
-// drive the ON/Meets touch reset pin or warm-up timer in these sessions.
+// Verify nonblocking controller reset. A held finger must not open HOST.
 #define BSP_LCD_TOUCH_RST 0
-#define gpio_set_level(pin,level) assert(!"unexpected T18 touch reset")
-#define touch_ready(on) assert(!"unexpected T18 touch startup")
+#define gpio_set_level(pin,level) assert((level)==1)
+#define touch_ready(on) assert(on)
 #include "plus_online.inc"
 #undef touch_ready
 #undef gpio_set_level
@@ -220,7 +219,10 @@ static void test_room_ui(void){
         assert(four_complete && !s_btn_mask && s_ready_new && !id_pages);
     }else if(scenario>=21){
         s_keys=0;
-        assert(plus_poll(&input,1000000,true));
+        assert(!plus_poll(&input,1000000,true));
+        assert(!plus_poll(&input,1121000,true));
+        screen_ready=true;
+        assert(plus_poll(&input,1200000,true));
         assert(input.touch && input.down);
     }else{
         s_keys=1;
