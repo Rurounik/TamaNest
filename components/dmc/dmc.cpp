@@ -99,6 +99,8 @@ struct Saved {
     }
 };
 static_assert(std::is_trivially_copyable_v<Saved>);
+struct Saved20 : Saved { uint8_t extra[SparseRom::extra_size]; };
+static_assert(sizeof(Saved20)==sizeof(Saved)+SparseRom::extra_size);
 constexpr uint32_t magic=0x434d4454, version=1;
 }
 
@@ -107,8 +109,8 @@ struct Dmc {
     unsp_20_device c;
     SparseRom rom;
     const Edition *ed;
-    uint8_t bank_edition;
-    uint64_t bank_seen; // UI progress since the last checkpoint. Never serialized into Saved.
+    uint8_t bank_edition, bank_slot;
+    uint64_t bank_seen[3]; // UI progress since the last checkpoint. Never serialized into Saved.
     void (*release)(void *);
     uint8_t *bios;
     Saved *save;
@@ -126,7 +128,11 @@ struct Dmc {
     bool color20() const { return ed->prefix==DMC_FP_20TH; }
     // Retail snapshots keep their exact ABI and checksum. The additional
     // pages follow the same snapshot for disk saves and network rollback.
-    size_t save_size() const { return sizeof(Saved)+(color20()?SparseRom::extra_size:0u); }
+    size_t save_size() const { return color20()?sizeof(Saved20):sizeof(Saved); }
+    void init_save(void *buffer){
+        if(color20()) save=new(buffer) Saved20{};
+        else save=new(buffer) Saved{};
+    }
     DmcResult load(const char *image, const char *mask, void *(*alloc)(size_t)) {
         bios=static_cast<uint8_t*>(alloc(block_size));
         if(!bios) return DMC_NOMEM;
@@ -135,9 +141,9 @@ struct Dmc {
         bool ok=exact(f,bios,block_size);
         std::fclose(f);
         if(!ok || hash(bios,block_size)!=(ed->pendulum ? penc_bios_hash : bios_hash)) return DMC_BIOS;
-        save=static_cast<Saved*>(alloc(save_size()));
-        if(!save) return DMC_NOMEM;
-        new(save) Saved{};
+        void *buffer=alloc(save_size());
+        if(!buffer) return DMC_NOMEM;
+        init_save(buffer);
         if(color20()){
             rom.extra=static_cast<uint8_t*>(alloc(SparseRom::extra_size));
             if(!rom.extra) return DMC_NOMEM;
@@ -153,7 +159,14 @@ struct Dmc {
         for(unsigned i=0;i<128;i++) {
             if(std::fread(buf,1,block_size,f)!=block_size) {r=DMC_IO; break;}
             if(rom.extra){
-                if(i==126) std::memcpy(rom.extra,buf+0x3000,0x8000);
+                if(i==126){
+                    // Validate code and artwork up to the first writable
+                    // sector. The high-level UART entry points are versioned.
+                    const auto content=hash(buf,0x3000,digest);
+                    if(content!=0x8852d898u && content!=0x1f334286u &&
+                       content!=0xee71c2bdu && content!=0x300b4943u){r=DMC_IMAGE;break;}
+                    std::memcpy(rom.extra,buf+0x3000,0x8000);
+                }
                 if(i==127) std::memcpy(rom.extra+0x8000,buf+0x3000,0x9000);
             }
             uint8_t used=0;
@@ -180,8 +193,7 @@ struct Dmc {
          * neither hash matches; the version is known from the start of the file, so it runs as a modified cartridge.
          * A short or longer file is still refused. */
         modified=digest!=ed->image && (!ed->clean || digest!=ed->clean) && !same_body;
-        if(color20()) modified=digest!=ed->image && digest!=0x164e1e80u &&
-                               digest!=0xb6c104cfu && digest!=0x9718f271u;
+        if(color20()) modified=false; // validated above, including played cartridges
         if(r==DMC_OK && (std::fgetc(f)!=EOF || std::ferror(f))) r=DMC_IMAGE;
         if(streaming) rom.file=f;
         else {std::fclose(f);release(rom.scratch);rom.scratch=nullptr;}
@@ -215,6 +227,9 @@ struct Dmc {
         c.m_lcd_fill=[](void *p,uint16_t v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_fill_pixels(v,n);};
         c.m_lcd_push=[](void *p,const uint16_t *v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_push_pixels(v,n);};
         c.m_lcd_fill_opaque=c.m_lcd_push_opaque=&g;
+        // IOB0/1 are unbridged on a normal 20th. JP1-On is selected
+        // by the cartridge itself. Leave IOB3 (contact) and USB alone.
+        if(color20()) g.m_port_in[1]&=~3u;
         c.color20=color20();
         c.wait_pc=ed->wait; c.blit_pc=ed->blit; c.band_pc=ed->blit && !color20()?ed->blit-0x26e:0;
         c.random_pc=0x200000u | c.read16(c.wait_pc+1);
@@ -322,6 +337,7 @@ bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
         if(words[0]!=0x4744 || words[1]!=0x3032 || words[2]!=0x30+w.seq || words[3]!=service ||
            words[5]!=(d->g.ram[0xf25]^(service==DMC_PORT_COPY)) || words[6] ||
            words[7]!=digi_contact::checksum(words)) return false;
+        if(w.seq>=(service==DMC_PORT_OTHER?4:20)) return false;
         if(!w.seq) d->g.m_port_in[1]&=~8u;
         w.incoming=true; w.rx=words[4]; ++w.seq;
         return true;
@@ -337,7 +353,7 @@ bool dmc_header(uint32_t v0,size_t size) {
 }
 bool dmc_color20(const Dmc *d) { return d->color20(); }
 // L/R on JP1 uses a real two-second C to keep the saved partners.
-bool dmc_native_c(const Dmc *d) { return d->color20() && d->g.ram[0xc88]==0x27; }
+bool dmc_native_c(const Dmc *d) { return d->color20() && d->g.ram[0xc88]==0x27 && !d->g.ram[0xc8a]; }
 bool dmc_modified(const Dmc *d) { return d && d->modified; }
 const char *dmc_title(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp && a.title) return a.title;
@@ -354,7 +370,7 @@ DmcResult dmc_open(Dmc **out,const char *image,const char *mask,uint32_t fp,
     auto d=new(mem) Dmc{};
     d->release=release; d->ed=ed;
     const unsigned number=1+(ed-editions);
-    d->bank_edition=d->color20() ? 0 : fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
+    d->bank_edition=d->color20() ? uint8_t(DB_20TH) : fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
     auto r=d->load(image,mask,alloc);
     if(r!=DMC_OK){dmc_close(d);return r;}
     d->boot(); *out=d;
@@ -466,12 +482,14 @@ PetLayout layout(const Edition &e) {
 // Slot 9 follows the background and the eight icons on the home screen.
 // Keep the address, not a crop of the LCD. A menu or an opponent cannot
 // replace this pose. Never hold a pointer to an evictable ROM page.
+void bank20_observe(Dmc *d);
 void remember_pet(Dmc *d) {
     const auto m=layout(*d->ed);
     auto r=d->g.ram, p=r+0x608+9*12;
-    if(r[m.home]==4 && r[m.home+1]==4 && r[m.pet]==0x9876 && !r[m.pet+m.flag] &&
+    if(d->color20())bank20_observe(d);
+    else if(r[m.home]==4 && r[m.home+1]==4 && r[m.pet]==0x9876 && !r[m.pet+m.flag] &&
        r[m.pet+4]<dmc_bank_count(d->bank_edition))
-        d->bank_seen |= uint64_t(1)<<r[m.pet+4];
+        d->bank_seen[0] |= uint64_t(1)<<r[m.pet+4];
     if(r[m.home]!=4 || r[m.home+1]!=4 || r[m.home+2] || r[m.pet]!=0x9876 ||
        r[m.pet+m.flag] || r[0x7b8]<10 || r[0x7b8]>36 ||
        p[8]!=1 || p[4]!=48 || p[5]!=48 || p[11]>1 || p[0]>=0xfffe ||
@@ -654,14 +672,14 @@ void Dmc::capture(Saved &s) const {
     s.lcd=g.lcd; s.lcd.dirty_clear(); // UI invalidation flags are not guest state.
     s.checksum=s.digest();
     if(rom.extra){
-        auto ext=reinterpret_cast<uint8_t*>(&s)+sizeof s;
+        auto ext=static_cast<Saved20&>(s).extra;
         std::memcpy(ext,rom.extra,SparseRom::extra_size);
         s.checksum=hash(ext,SparseRom::extra_size,s.checksum);
     }
 }
 bool Dmc::restore(const Saved &s) {
     if(s.magic!=magic || s.version!=version || s.length!=save_size() || s.image!=ed->image) return false;
-    auto ext=reinterpret_cast<const uint8_t*>(&s)+sizeof s;
+    auto ext=rom.extra ? static_cast<const Saved20&>(s).extra : nullptr;
     uint32_t digest=s.digest();
     if(rom.extra) digest=hash(ext,SparseRom::extra_size,digest);
     if(digest!=s.checksum || s.deadline>s.now ||
@@ -674,7 +692,7 @@ bool Dmc::restore(const Saved &s) {
     for(auto t:s.next) if(t>s.now+96000000) return false;
     if(!g.restore_state(s.regs)) return false;
     c.cable={};
-    if(color20()) g.m_port_in[1]|=8;
+    if(color20()) g.m_port_in[1]=(g.m_port_in[1]&~3u)|8;
     g.m_now=s.now; deadline=s.deadline; g.m_spi_tx_next=s.spi_next;
     for(int i=0;i<Gpce4::SRC_COUNT;i++) g.m_timers[i].next=s.next[i];
     *c.m_core=s.cpu;

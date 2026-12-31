@@ -993,9 +993,6 @@ static void paint(Gpce4 &soc,unsigned kind,unsigned y,unsigned height){
         lcd.m_dirty[tile]|=0x3f;
 }
 
-// The clock animation repeatedly rebuilds glyph records and shifts
-// existing records (including disabled ones). Use the cartridge's own
-// dimensions and offset table. Slot 35 is the last slot before the count.
 bool unsp_device::cable_call(uint16_t target){
     // The 20th and 1997 routines bit-bang *one* word. Keep the native
     // record builder, opponent validation, rolls, checksums and results.
@@ -1025,6 +1022,9 @@ bool unsp_device::cable_call(uint16_t target){
     return true;
 }
 
+// The clock animation repeatedly rebuilds glyph records and shifts
+// existing records (including disabled ones). Use the cartridge's own
+// dimensions and offset table. Slot 35 is the last slot before the count.
 bool unsp_device::sprite_numbered(unsigned delta){
     auto &soc=*static_cast<Gpce4*>(m_bus);
     auto sp=m_core->m_r[REG_SP]&65535;

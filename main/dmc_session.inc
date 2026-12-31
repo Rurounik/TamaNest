@@ -1160,6 +1160,8 @@ static void dc_release_keys(void)
 {
     while (s_keys) { keys_poll(); vTaskDelay(pdMS_TO_TICKS(5)); }
 }
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "digi_bank.inc"
 #include "dmc_online.inc"
 
@@ -1203,7 +1205,7 @@ static bool dc_menu(Dmc *d, const char *save)
         list_item(pic, sizeof pic, IC_SCREEN " PICTURE", ">");
         list_item(shell, sizeof shell, IC_SHELL " SHELL", dc_zoom == 5 ? "1X-4X >" : ">");   /* (no shell at 5X) */
         list_item(game, sizeof game, IC_EXTRAS " GAME", ">");
-        const char *items[] = { light, volume, pic, shell, game, dmc_color20(d) ? IC_EXPORT " 20TH BACKUP" : IC_CDIGI " DIGIMON BANK",
+        const char *items[] = { light, volume, pic, shell, game, IC_CDIGI " DIGIMON BANK",
             dc_sb_possible() ? IC_CAMERA " SCREENSHOT" : IC_CAMERA " SCREENSHOT IN 3S",
             IC_QUIT " SAVE & QUIT",
             off_armed ? IC_POWER " SAVE+OFF: B AGAIN" : IC_POWER " SAVE & POWER OFF",
@@ -1231,11 +1233,29 @@ static bool dc_menu(Dmc *d, const char *save)
             if (!dc_pause(false)) return false;
             tone_reset();
             if(dmc_color20(d)){
-                bool ok=dc_export(d,true);
-                dc_set(DC_RUN);
-                if(ok) tool_msg(IC_EXPORT " 20TH BACKUP","PATCHER SAVE IN EXPORTS.",NULL);
-                else show_error("NO 20TH BACKUP","CHECK SAVE AND SD");
-                return false;
+                char labels[8][32];
+                const char *slots[9];
+                for(unsigned i=0;i<8;i++){
+                    dmc_bank_select20(d,i);
+                    DbInfo info=dmc_bank_info(d);
+                    unsigned id=info.backup.words[0];
+                    const char *name=!info.readable?"UNAVAILABLE":id==DB_EMPTY?"EMPTY":
+                        db_tile_name(db_species(DB_20TH,id));
+                    snprintf(labels[i],sizeof labels[i],"%u  %.24s",i+1,name);
+                    slots[i]=labels[i];
+                }
+                slots[8]=IC_EXPORT " 20TH EXPORT";
+                dc_release_keys();
+                int selected=run_list("20TH BACKUP",slots,9,0);
+                if(!dmc_bank_select20(d,(unsigned)selected)){
+                    bool ok=selected==8 && dc_export(d,true);
+                    dc_set(DC_RUN);
+                    if(selected==8){
+                        if(ok) tool_msg(IC_EXPORT " 20TH BACKUP","PATCHER SAVE IN EXPORTS.",NULL);
+                        else show_error("NO 20TH BACKUP","CHECK SAVE AND SD");
+                    }
+                    return false;
+                }
             }
             if (db_run(d, save)) return true;
             dc_set(DC_RUN);
@@ -1286,10 +1306,11 @@ static void dc_error(DmcResult r, bool pen)
         default: show_error(pen ? "PENC READ ERROR" : "DMC READ ERROR", "CHECK SD CARD"); break;
     }
 }
+#pragma GCC pop_options
 static void dmc_session(const char *filename)
 {
     if (!db_recover()) { show_error("BANK RECOVERY", "CHECK SD CARD"); return; }
-    db_known=0;
+    memset(db_known,0,sizeof db_known);
     char path[RF_PATH_MAX], save[160];
     rom_path(path, sizeof path, filename);
     save_path(save, sizeof save, filename, ".sav");

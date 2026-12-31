@@ -8401,6 +8401,10 @@ static void t18_emu_task(void *arg)
     s_emu_task_alive = false;
     emu_task_end();
 }
+/* Compact loading, cartridge setup and file tools. Leave the emulators,
+ * their audio/display loops and the DMC worker on their original flags. */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "t18_cache.inc"
 static void game_stop(void);
 static void r02_t18_worker(void *arg)
@@ -9426,6 +9430,7 @@ static void game_stop(void)
 static bool s_low_exit, s_low_ack;
 
 #include "nest_sleep_board.h"
+#pragma GCC pop_options
 #include "mix_sleep_ui.inc"
 
 /* Low-battery screen (2026-11-20, owner's design choice): in the style of the colour games' own warning -

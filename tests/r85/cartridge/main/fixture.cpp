@@ -26,11 +26,11 @@ static Dmc *mount_fixture() {
     auto d=new(mem) Dmc{};
     d->ed=ed;
     const unsigned number=1+(ed-editions);
-    d->bank_edition=d->color20()?0:uint8_t(number+(number>=DB_MOD));
+    d->bank_edition=d->color20()?uint8_t(DB_20TH):uint8_t(number+(number>=DB_MOD));
     d->bios=const_cast<uint8_t*>(mask);
     auto buf=heap_caps_malloc(d->save_size(),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     assert(buf);
-    d->save=new(buf) Saved{};
+    d->init_save(buf);
     if(d->color20()){
         d->rom.extra=static_cast<uint8_t*>(heap_caps_malloc(SparseRom::extra_size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
         assert(d->rom.extra && part->size>=2*block_size+SparseRom::total+d->save_size());
@@ -39,7 +39,10 @@ static Dmc *mount_fixture() {
     for(unsigned i=0;i<128;i++)d->rom.blocks[i]=rom+i*block_size;
     memcpy(d->rom.nv,rom+SparseRom::first,sizeof d->rom.nv);
     d->boot();
-    if(!d->restore(*d->save))return nullptr;
+    if(d->color20() && d->save->magic==0xffffffffu){
+        memcpy(d->rom.extra,rom+0x7e3000,0x8000);
+        memcpy(d->rom.extra+0x8000,rom+0x7f3000,0x9000);
+    }else if(!d->restore(*d->save))return nullptr;
     return d;
 }
 
@@ -48,6 +51,42 @@ extern "C" void app_main() {
     printf("ABI %u\n",unsigned(sizeof(Saved)));
     Dmc *d=mount_fixture();
     if(!d){puts("TN EMPTY");return;}
+    if(d->color20() && d->save->magic==0xffffffffu){
+        auto wait=[&](int ms,unsigned keys=0){while(ms-->0)assert(dmc_step(d,1000,keys));};
+        auto press=[&](const char *keys){
+            while(*keys){
+                wait(110,1u<<(*keys++-'A'));
+                wait(145);
+            }
+        };
+        const bool jp=d->rom.read8(0x39da)==0x41;
+        wait(3000);press("AB");
+        assert(dmc_native_c(d)==jp);
+        if(jp){
+            press("AAAAAABAAAAAAB");wait(800);press("C");wait(5500);
+            assert(d->g.ram[0xc88]==4);
+            press("AAAAAABAAABB");wait(4900);
+            auto info=dmc_bank_info(d);
+            assert(info.ready && info.backup.words[0]==5);
+            uint16_t partner[29];
+            memcpy(partner,d->g.ram+0xda4,sizeof partner);
+            auto image=dmc_bank_prepare(d,&info.backup,false);
+            assert(image && dmc_bank_apply(d,image));
+            assert(dmc_bank_info(d).backup.words[0]==DB_EMPTY);
+            assert(dmc_bank_select20(d,7));
+            image=dmc_bank_prepare(d,&info.backup,true);
+            assert(image && dmc_bank_apply(d,image));
+            auto back=dmc_bank_info(d);
+            assert(!memcmp(&info.backup,&back.backup,sizeof(DbPet)));
+            assert(!memcmp(partner,d->g.ram+0xda4,sizeof partner));
+        }else{
+            press("BBBBB");wait(800);press("C");wait(2000);press("B");wait(6800);
+            assert(d->g.ram[0xc88]==3);
+        }
+        printf("TN BOOT %s\n",jp?"JP1 BANK":"NORMAL EGG");
+        fflush(stdout);
+        return;
+    }
     auto port=dmc_pins(d);
     assert(dc_net_port(port) && dmc_online_checkpoint(d,false));
     const auto m=layout(*d->ed);
@@ -55,7 +94,7 @@ extern "C" void app_main() {
     const bool jog=port.service==DMC_PORT_JOGRES;
     const bool xros=port.service==DMC_PORT_XROS;
     assert(d->color20() || d->bank_edition==1 || d->ed->prefix==0x9d67ab38u || xros || (jog && d->ed->pendulum));
-    const unsigned original=pet[4],role=d->g.ram[0xf25];
+    const unsigned original=pet[4],role=d->g.ram[0xf25],copy=d->g.ram[0xed9];
     unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum || xros?11:12;
     int before=pet[count],score=pet[wins];
     printf("TN READY %c\n",port.service);
@@ -87,7 +126,10 @@ extern "C" void app_main() {
             if(d->g.ram[m.home]!=4 || d->g.ram[m.home+1]!=4)continue;
             if(port.service==DMC_PORT_COPY){
                 assert(pet[count]==before && pet[wins]==score && pet[4]==original);
-                printf("TN COPY %u %u %d\n",role,frames,ms);
+                // Test setup uses an empty first Copymon slot on GET.
+                unsigned value=role==2?copy:d->g.ram[0xed0];
+                assert(value && (role==2 || d->rom.read16(0x7fd16e)==value));
+                printf("TN COPY %u %u %u %d\n",role,value,frames,ms);
                 fflush(stdout);return;
             }
             if(jog && pet[4]!=original){

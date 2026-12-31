@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // node run.mjs empty.img BIOS ROM WAIT [BIOS2 ROM2 WAIT2]
+// Use --boot in place of WAIT for a single unplayed Color20TH cartridge.
 // Supply disposable copies, entirely offline. The original inputs are read-only.
 import {spawn} from "node:child_process";
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
@@ -11,17 +12,19 @@ import {createHash} from "node:crypto";
 import {BattleRoom} from "../../../online/cloudflare/worker.mjs";
 
 const [blank,...args]=process.argv.slice(2);
+const cold=args.length===3 && args[2]==="--boot";
 assert(args.length===3 || args.length===6);
 const dir=mkdtempSync(join(tmpdir(),"tn-private-"));
 const machines=[];
 const watchdog=setTimeout(()=>{for(const m of machines)m.child.kill("SIGKILL");},300000);
 function start(i){
-  const [mask,rom,save]=args.slice(args.length===6?i*3:0).map(p=>readFileSync(p));
+  const [mask,rom,save]=args.slice(args.length===6?i*3:0).map((p,k)=>cold && k===2?null:readFileSync(p));
   const buf=readFileSync(blank);
   assert.equal(buf.length,0x1000000);
   assert.equal(mask.length,65536);assert.equal(rom.length,0x800000);
-  assert.equal(save.length,save.readUInt32LE(12));assert(save.length<=0x30000);
-  mask.copy(buf,0x400000);save.copy(buf,save.length>65536?0xc20000:0x410000);rom.copy(buf,0x420000);
+  if(cold)buf.fill(255,0xc20000);
+  else {assert.equal(save.length,save.readUInt32LE(12));assert(save.length<=0x30000);}
+  mask.copy(buf,0x400000);save?.copy(buf,save.length>65536?0xc20000:0x410000);rom.copy(buf,0x420000);
   const file=join(dir,i+".img");
   writeFileSync(file,buf,{mode:0o600});
   const child=spawn("qemu-system-xtensa",["-machine","esp32s3","-nographic","-no-reboot",
@@ -58,6 +61,12 @@ const ctx={acceptWebSocket:s=>sockets.push(s),getWebSockets:()=>sockets,
 const room=new BattleRoom(ctx);
 const message=(i,s)=>room.webSocketMessage(sockets[i],s);
 try{
+  if(cold){
+    machines.push(start(0));
+    const result=await machines[0].read();
+    assert.match(result,/^BOOT (NORMAL EGG|JP1 BANK)$/);
+    console.log("PASS S3",result);
+  }else{
   for(let i=0;i<2;i++)machines.push(start(i));
   const readBoth=()=>Promise.all(machines.map(m=>m.read()));
   const ready=await readBoth();
@@ -108,7 +117,7 @@ try{
   let wins=0;
   for (const result of results){
     if(mode==="8"){
-      assert.match(result,/^COPY [23] [0-9]+ [0-9]+$/);
+      assert.match(result,/^COPY [23] [0-9]+ [0-9]+ [0-9]+$/);
       continue;
     }
     if(mode==="J"){
@@ -120,9 +129,13 @@ try{
     assert(match && match[1]===mode && Number(match[3])>10);
     wins+=Number(match[2]);
   }
-  if(mode==="8")assert.deepEqual(results.map(x=>x[5]).sort(),["2","3"]);
+  if(mode==="8"){
+    assert.deepEqual(results.map(x=>x[5]).sort(),["2","3"]);
+    assert.equal(results[0].split(" ")[2],results[1].split(" ")[2]);
+  }
   else if(mode!=="J")assert.equal(wins,1);
   console.log("PASS",mode,"two S3s back home,",mode==="8"?"one sender and one receiver":mode==="J"?"both evolved":"exactly one winner");
+  }
 }finally{
   clearTimeout(watchdog);
   for(const m of machines)m.child.kill("SIGKILL");
