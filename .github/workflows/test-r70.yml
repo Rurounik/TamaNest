@@ -1,4 +1,4 @@
-name: Digimon-Color R103 Online, Xros Wars and Jogress
+name: Digimon-Color R104 Digimon Color 20th
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R103
+            rev: R104
           - board: lcd
-            rev: R103
+            rev: R104
     env:
       BOARD: ${{ matrix.board }}
     steps:

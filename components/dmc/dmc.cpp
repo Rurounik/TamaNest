@@ -43,6 +43,7 @@ constexpr Edition editions[] = {
     {0x271af257,0xc805e278,"PENC GODZILLA",    0x2303ab,0,0x8c6,4,0x7173,0x9687,true},
     {0xc7fe23e5,0x41e06d33,"8 CELESTIAL WALKER",0x230384,0,0x8bc,6,0x7813,0xab2a,true},
     {0x279c4af9,0x9e1d8ca0,"9 ASTRAL SENTINEL", 0x230384,0,0x8bc,6,0x7837,0xaae7,true},
+    {DMC_FP_20TH,0xea622cbe,"DIGIMON COLOR 20TH",0x230321,0x207ca3,0x850,0,0,0},
 };
 constexpr uint32_t penc_bios_hash=0xec200594u;
 constexpr uint32_t initial=2166136261u, bios_hash=0x49cacad7u;
@@ -67,7 +68,7 @@ uint32_t body_hash(uint32_t prefix) {
 /* The legacy fan mod is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
  * (main.c rom_identify) and passes DMC_FP_MOD; it runs with Ver.1's addresses under its own name. */
 struct Alias { uint32_t fp, edition; const char *title; };
-constexpr Alias aliases[] = { {0x685e8449,0x868e0002,nullptr}, {DMC_FP_MOD,0xc0f1c9a2,"DMC MOD"} };
+constexpr Alias aliases[] = { {DMC_FP_20TH_JP1,DMC_FP_20TH,nullptr}, {0x685e8449,0x868e0002,nullptr}, {DMC_FP_MOD,0xc0f1c9a2,"DMC MOD"} };
 const Edition *lookup(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp) fp=a.edition;
     for(const auto &e: editions) if(e.prefix==fp) return &e;
@@ -122,6 +123,10 @@ struct Dmc {
     uint16_t pet_species;
     bool pet_flip;
 
+    bool color20() const { return ed->prefix==DMC_FP_20TH; }
+    // Retail snapshots keep their exact ABI and checksum. The additional
+    // pages follow the same snapshot for disk saves and network rollback.
+    size_t save_size() const { return sizeof(Saved)+(color20()?SparseRom::extra_size:0u); }
     DmcResult load(const char *image, const char *mask, void *(*alloc)(size_t)) {
         bios=static_cast<uint8_t*>(alloc(block_size));
         if(!bios) return DMC_NOMEM;
@@ -130,9 +135,13 @@ struct Dmc {
         bool ok=exact(f,bios,block_size);
         std::fclose(f);
         if(!ok || hash(bios,block_size)!=(ed->pendulum ? penc_bios_hash : bios_hash)) return DMC_BIOS;
-        save=static_cast<Saved*>(alloc(sizeof(Saved)));
+        save=static_cast<Saved*>(alloc(save_size()));
         if(!save) return DMC_NOMEM;
         new(save) Saved{};
+        if(color20()){
+            rom.extra=static_cast<uint8_t*>(alloc(SparseRom::extra_size));
+            if(!rom.extra) return DMC_NOMEM;
+        }
         rom.scratch=static_cast<uint8_t*>(alloc(block_size));
         if(!rom.scratch) return DMC_NOMEM;
         f=std::fopen(image,"rb");
@@ -143,6 +152,10 @@ struct Dmc {
         DmcResult r=DMC_OK;
         for(unsigned i=0;i<128;i++) {
             if(std::fread(buf,1,block_size,f)!=block_size) {r=DMC_IO; break;}
+            if(rom.extra){
+                if(i==126) std::memcpy(rom.extra,buf+0x3000,0x8000);
+                if(i==127) std::memcpy(rom.extra+0x8000,buf+0x3000,0x9000);
+            }
             uint8_t used=0;
             for(size_t j=0;j<block_size;++j) {
                 if(i==127 && j==SparseRom::first-127u*block_size) body=digest;   // (TamaNest) hash so far = before the save area
@@ -167,6 +180,8 @@ struct Dmc {
          * neither hash matches; the version is known from the start of the file, so it runs as a modified cartridge.
          * A short or longer file is still refused. */
         modified=digest!=ed->image && (!ed->clean || digest!=ed->clean) && !same_body;
+        if(color20()) modified=digest!=ed->image && digest!=0x164e1e80u &&
+                               digest!=0xb6c104cfu && digest!=0x9718f271u;
         if(r==DMC_OK && (std::fgetc(f)!=EOF || std::ferror(f))) r=DMC_IMAGE;
         if(streaming) rom.file=f;
         else {std::fclose(f);release(rom.scratch);rom.scratch=nullptr;}
@@ -200,7 +215,7 @@ struct Dmc {
         c.m_lcd_fill=[](void *p,uint16_t v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_fill_pixels(v,n);};
         c.m_lcd_push=[](void *p,const uint16_t *v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_push_pixels(v,n);};
         c.m_lcd_fill_opaque=c.m_lcd_push_opaque=&g;
-        c.wait_pc=ed->wait; c.blit_pc=ed->blit; c.band_pc=ed->blit?ed->blit-0x26e:0;
+        c.wait_pc=ed->wait; c.blit_pc=ed->blit; c.band_pc=ed->blit && !color20()?ed->blit-0x26e:0;
         c.random_pc=0x200000u | c.read16(c.wait_pc+1);
         c.tick_addr=ed->tick; c.callset=ed->calls; c.pendulum=ed->pendulum;
         c.debug_idle=0x200000u+ed->debug_idle;
@@ -286,6 +301,9 @@ bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
 bool dmc_header(uint32_t v0,size_t size) {
     return size==SparseRom::total && (v0==0x0b08da88u || v0==0x2042da88u || v0==0xda889a90u);
 }
+bool dmc_color20(const Dmc *d) { return d->color20(); }
+// L/R on JP1 uses a real two-second C to keep the saved partners.
+bool dmc_native_c(const Dmc *d) { return d->color20() && d->g.ram[0xc88]==0x27; }
 bool dmc_modified(const Dmc *d) { return d && d->modified; }
 const char *dmc_title(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp && a.title) return a.title;
@@ -302,7 +320,7 @@ DmcResult dmc_open(Dmc **out,const char *image,const char *mask,uint32_t fp,
     auto d=new(mem) Dmc{};
     d->release=release; d->ed=ed;
     const unsigned number=1+(ed-editions);
-    d->bank_edition=fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
+    d->bank_edition=d->color20() ? 0 : fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
     auto r=d->load(image,mask,alloc);
     if(r!=DMC_OK){dmc_close(d);return r;}
     d->boot(); *out=d;
@@ -313,6 +331,7 @@ void dmc_close(Dmc *d) {
     auto release=d->release;
     for(auto p:d->rom.blocks) if(p) release(const_cast<uint8_t*>(p));
     if(d->rom.file) std::fclose(d->rom.file);
+    if(d->rom.extra) release(d->rom.extra);
     if(d->rom.scratch) release(d->rom.scratch);
     if(d->bios) release(d->bios);
     if(d->save) {d->save->~Saved(); release(d->save);}
@@ -416,6 +435,8 @@ void remember_pet(Dmc *d) {
        p[8]!=1 || p[4]!=48 || p[5]!=48 || p[11]>1 || p[0]>=0xfffe ||
        int16_t(p[3])<12 || p[3]>36)return;
     uint32_t addr=p[6]|(uint32_t(p[7])<<16);
+    const bool small=d->color20() && (addr&0x40000000u);
+    if(small) addr&=~0x40000000u;
     if(d->ed->blit){
         if(addr<0x200000u || addr>=0x400000u)return;
         addr-=0x200000u;
@@ -424,8 +445,8 @@ void remember_pet(Dmc *d) {
         if(addr>=SparseRom::total/2)return;
         addr*=2;
     }
-    if(addr<0x80000u || addr>SparseRom::first-48*48*2 || (addr&1))return;
-    d->pet_addr=addr;
+    if(addr<(d->color20()?0x40000u:0x80000u) || addr>SparseRom::first-48*48*2 || (addr&1))return;
+    d->pet_addr=addr|unsigned(small);
     d->pet_species=r[m.pet+4];
     d->pet_flip=p[11]!=0;
 }
@@ -438,7 +459,9 @@ bool dmc_pet(Dmc *d,uint16_t *pixels,uint16_t key,uint8_t *w,uint8_t *h) {
     if(!d->pet_addr || p[0]!=0x9876 || p[4]!=d->pet_species || p[m.flag])return false;
     int l=48,t=48,r=0,b=0;
     for(int y=0;y<48;y++)for(int x=0;x<48;x++){
-        const uint16_t c=d->rom.read16(d->pet_addr+2*(48*y+(d->pet_flip?47-x:x)));
+        int sx=d->pet_flip?47-x:x;
+        unsigned at=d->pet_addr&1 ? 16*(y/3)+sx/3 : 48*y+sx;
+        const uint16_t c=d->rom.read16((d->pet_addr&~1u)+2*at);
         uint16_t out=key;
         if(c!=0x07e0){ // transparent green used by the native compositor
             l=std::min(l,x); t=std::min(t,y);
@@ -576,7 +599,7 @@ uint32_t dmc_pages(const Dmc *d) {return d->pages;}
 const uint8_t *dmc_rom_block(const Dmc *d, unsigned i) {return d && i<128 ? d->rom.blocks[i] : nullptr;}
 
 void Dmc::capture(Saved &s) const {
-    s.magic=magic; s.version=version; s.length=sizeof s; s.image=ed->image;
+    s.magic=magic; s.version=version; s.length=save_size(); s.image=ed->image;
     s.deadline=deadline; s.now=g.now(); s.spi_next=g.m_spi_tx_next;
     for(int i=0;i<Gpce4::SRC_COUNT;i++) s.next[i]=g.m_timers[i].next;
     s.cpu=*c.m_core;
@@ -588,10 +611,18 @@ void Dmc::capture(Saved &s) const {
     std::memcpy(s.nv,rom.nv,sizeof s.nv);
     s.lcd=g.lcd; s.lcd.dirty_clear(); // UI invalidation flags are not guest state.
     s.checksum=s.digest();
+    if(rom.extra){
+        auto ext=reinterpret_cast<uint8_t*>(&s)+sizeof s;
+        std::memcpy(ext,rom.extra,SparseRom::extra_size);
+        s.checksum=hash(ext,SparseRom::extra_size,s.checksum);
+    }
 }
 bool Dmc::restore(const Saved &s) {
-    if(s.magic!=magic || s.version!=version || s.length!=sizeof s ||
-       s.image!=ed->image || s.digest()!=s.checksum || s.deadline>s.now ||
+    if(s.magic!=magic || s.version!=version || s.length!=save_size() || s.image!=ed->image) return false;
+    auto ext=reinterpret_cast<const uint8_t*>(&s)+sizeof s;
+    uint32_t digest=s.digest();
+    if(rom.extra) digest=hash(ext,SparseRom::extra_size,digest);
+    if(digest!=s.checksum || s.deadline>s.now ||
        s.now-s.deadline>96000000 || s.now>UINT64_MAX/2 ||
        s.state<0 || s.state>Gpce4SpiFlash::COMMAND_FF_CRMR || s.step<0 ||
        s.regs.tx_fifo_entries<0 || s.regs.tx_fifo_entries>8 ||
@@ -609,6 +640,7 @@ bool Dmc::restore(const Saved &s) {
     spi.m_latch=s.latch; spi.m_statusreg=s.status; spi.m_configreg=s.config;
     std::memcpy(g.ram,s.ram,sizeof s.ram);
     egg_tables();
+    if(rom.extra) std::memcpy(rom.extra,ext,SparseRom::extra_size);
     std::memcpy(rom.nv,s.nv,sizeof s.nv);
     g.lcd=s.lcd; writes=g.lcd.m_px_writes; draw_at=g.now();
     g.lcd.dirty_all();
@@ -639,7 +671,7 @@ DmcResult dmc_resume(Dmc *d,const char *path) {
         recovery=true;
     }
     if(!f) return errno==ENOENT ? DMC_OK : DMC_IO;
-    bool ok=exact(f,d->save,sizeof(Saved));
+    bool ok=exact(f,d->save,d->save_size());
     std::fclose(f);
     if(!ok || !d->restore(*d->save)) return DMC_BAD_SAVE;
     d->settings_us=0;
@@ -655,7 +687,7 @@ DmcResult dmc_save(Dmc *d,const char *path) {
     d->capture(*d->save);
     FILE *f=std::fopen(tmp,"wb");
     if(!f) return DMC_IO;
-    bool ok=std::fwrite(d->save,1,sizeof(Saved),f)==sizeof(Saved);
+    bool ok=std::fwrite(d->save,1,d->save_size(),f)==d->save_size();
     if(std::fclose(f)!=0) ok=false;
     if(!ok) {std::remove(tmp);return DMC_IO;}
     // POSIX replaces atomically. FatFs returns EEXIST if the target exists.
@@ -665,6 +697,34 @@ DmcResult dmc_save(Dmc *d,const char *path) {
 }
 
 #include "dmc_bank.inc"
+
+// The patcher's portable save is a pair of non-contiguous regions, not
+// the CPU snapshot. Export only committed flash, never edit the source BIN.
+bool dmc_export20(const Dmc *d,const char *path) {
+    if(!d->color20() || !d->good() || d->g.m_spi_tx_armed || d->g.m_tx_fifo_entries) return false;
+    bool valid=false;
+    for(unsigned off:{0x1000u,0x2000u}){
+        uint16_t record[45];
+        std::memcpy(record,d->rom.nv+off,sizeof record);
+        if(record[0]==0x9876 && bank_sum(record,44)==record[44]) valid=true;
+    }
+    if(!valid) return false;
+    uint8_t header[16]="C20THSAVE1";
+    uint32_t crc=~0u;
+    for(unsigned i=0;i<0x14000;i++){
+        crc^=i<SparseRom::extra_size ? d->rom.extra[i] : d->rom.nv[i-SparseRom::extra_size];
+        for(int k=0;k<8;k++) crc=(crc>>1)^((crc&1) ? 0xedb88320u : 0u);
+    }
+    for(unsigned i=0;i<4;i++) header[12+i]=uint8_t(~crc>>(8*i));
+    FILE *f=std::fopen(path,"wb");
+    if(!f) return false;
+    bool ok=std::fwrite(header,1,sizeof header,f)==sizeof header &&
+            std::fwrite(d->rom.extra,1,SparseRom::extra_size,f)==SparseRom::extra_size &&
+            std::fwrite(d->rom.nv,1,0x3000,f)==0x3000;
+    if(std::fclose(f)!=0) ok=false;
+    if(!ok) std::remove(path);
+    return ok;
+}
 
 #ifdef DMC_TEST
 extern "C" unsigned dmc_test_xros_frame(const Dmc *d) {

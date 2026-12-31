@@ -22,15 +22,20 @@ static Dmc *mount_fixture() {
     const auto *ed=lookup(hash(rom,block_size));
     if(!ed || hash(mask,block_size)!=(ed->pendulum?penc_bios_hash:bios_hash))return nullptr;
     auto mem=heap_caps_calloc(1,sizeof(Dmc),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    auto buf=heap_caps_malloc(sizeof(Saved),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    assert(mem && buf);
+    assert(mem);
     auto d=new(mem) Dmc{};
     d->ed=ed;
     const unsigned number=1+(ed-editions);
-    d->bank_edition=uint8_t(number+(number>=DB_MOD));
+    d->bank_edition=d->color20()?0:uint8_t(number+(number>=DB_MOD));
     d->bios=const_cast<uint8_t*>(mask);
+    auto buf=heap_caps_malloc(d->save_size(),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    assert(buf);
     d->save=new(buf) Saved{};
-    memcpy(d->save,mask+block_size,sizeof(Saved));
+    if(d->color20()){
+        d->rom.extra=static_cast<uint8_t*>(heap_caps_malloc(SparseRom::extra_size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+        assert(d->rom.extra && part->size>=2*block_size+SparseRom::total+d->save_size());
+    }
+    memcpy(buf,d->color20()?rom+SparseRom::total:mask+block_size,d->save_size());
     for(unsigned i=0;i<128;i++)d->rom.blocks[i]=rom+i*block_size;
     memcpy(d->rom.nv,rom+SparseRom::first,sizeof d->rom.nv);
     d->boot();
@@ -49,7 +54,7 @@ extern "C" void app_main() {
     auto *pet=d->g.ram+m.pet;
     const bool jog=port.service==DMC_PORT_JOGRES;
     const bool xros=port.service==DMC_PORT_XROS;
-    assert(d->bank_edition==1 || d->ed->prefix==0x9d67ab38u || xros || (jog && d->ed->pendulum));
+    assert(d->color20() || d->bank_edition==1 || d->ed->prefix==0x9d67ab38u || xros || (jog && d->ed->pendulum));
     const unsigned original=pet[4];
     unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum || xros?11:12;
     int before=pet[count],score=pet[wins];

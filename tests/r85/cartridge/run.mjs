@@ -20,8 +20,8 @@ function start(i){
   const buf=readFileSync(blank);
   assert.equal(buf.length,0x1000000);
   assert.equal(mask.length,65536);assert.equal(rom.length,0x800000);
-  assert.equal(save.length,save.readUInt32LE(12));assert(save.length<=65536);
-  mask.copy(buf,0x400000);save.copy(buf,0x410000);rom.copy(buf,0x420000);
+  assert.equal(save.length,save.readUInt32LE(12));assert(save.length<=0x30000);
+  mask.copy(buf,0x400000);save.copy(buf,save.length>65536?0xc20000:0x410000);rom.copy(buf,0x420000);
   const file=join(dir,i+".img");
   writeFileSync(file,buf,{mode:0o600});
   const child=spawn("qemu-system-xtensa",["-machine","esp32s3","-nographic","-no-reboot",

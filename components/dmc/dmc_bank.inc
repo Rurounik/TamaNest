@@ -21,7 +21,8 @@ constexpr DbLayout bank_layouts[] = {
     {0x10e12,21,33,21,56,43,13,47}, // Astral Sentinel
 };
 static_assert(sizeof(bank_layouts)/sizeof(DbLayout)==DB_EDITIONS);
-static_assert(sizeof(editions)/sizeof(Edition)+1==DB_EDITIONS);
+// The legacy MOD shares an engine. Color 20th uses native storage.
+static_assert(sizeof(editions)/sizeof(Edition)==DB_EDITIONS);
 static constexpr bool bank_sane() {
     for(auto b:bank_layouts) {
         if(b.species>64 || b.backup<5 || b.backup-4>DB_WORDS || b.sum>=72) return false;
@@ -107,6 +108,7 @@ uint64_t dmc_bank_seen(const Dmc *d){return d->bank_seen;}
 void dmc_bank_ack(Dmc *d){d->bank_seen=0;}
 DbInfo dmc_bank_info(Dmc *d) {
     DbInfo info{};
+    if(!d->bank_edition) return info; // paired 20th saves use their own eight-slot store
     const auto &b=bank_layout(d);
     info.backup.edition=d->bank_edition;
     info.backup.count=uint8_t(b.backup-4);
@@ -138,6 +140,7 @@ DbInfo dmc_bank_info(Dmc *d) {
     return info;
 }
 bool dmc_bank_art(Dmc *d,unsigned id,DbArt *art) {
+    if(!d->bank_edition) return false;
     const auto &b=bank_layout(d);
     if(!art || id>=b.species || !d->good())return false;
     const unsigned sprite=d->rom.read16(2*(b.table+id*b.stride));
@@ -194,7 +197,7 @@ const void *dmc_bank_prepare_swap(Dmc *d,const DbPet *outgoing,const DbPet *inco
 }
 bool dmc_bank_apply(Dmc *d,const void *prepared) {
     const auto &s=*d->save;
-    if(prepared!=&s || s.checksum!=s.digest() || d->deadline!=s.deadline)return false;
+    if(!d->bank_edition || prepared!=&s || s.checksum!=s.digest() || d->deadline!=s.deadline)return false;
     const auto &b=bank_layout(d);
     const unsigned pos=layout(*d->ed).pet;
     // Only transfer the mutable suffix. Never write the live partner or replace the CPU.
