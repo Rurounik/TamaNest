@@ -1,8 +1,8 @@
-name: R99 4U pairing, Meets and Color S3 cartridges
+name: R100 Meets, 4U pairing and Color S3 cartridges
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r99/**','tests/r98/**','main/t18_wifi*','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+    paths: ['tests/r99/**','tests/r98/**','main/t18_wifi*','main/t18_cache.inc','components/t18_core/t18xjit.c','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
   workflow_dispatch:
 permissions:
   contents: read

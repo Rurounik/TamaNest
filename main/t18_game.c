@@ -170,7 +170,7 @@ int t18g_away(void)
 
 /* Detect the ROM's own connection dispatcher, before its short IR handshake.
  * Unlike away(), ignore old return addresses below the currently live stack. */
-int t18g_ir_menu(void)
+static int ir_dispatch(void)
 {
     if (!T || !s_away_ret[2] || !t18_sram) return -1;
     arm7_t *c=tg18_cpu(T);
@@ -181,17 +181,23 @@ int t18g_ir_menu(void)
     if(lo<0x17800u)lo=0x17800u;
     for(uint32_t o=lo;o<0x17A00u;o+=4){
         uint32_t w;memcpy(&w,t18_sram+o,4);
-        if(w==s_away_ret[2])return 1;
+        if(w==s_away_ret[2])return (int)o;
     }
     return 0;
+}
+int t18g_ir_menu(void)
+{
+    int offset=ir_dispatch();
+    return offset>0 ? 1 : offset;
 }
 /* Read the active connection descriptor through its live dispatcher
  * frame. ON, Meets and translated editions relocate both the stack
  * and the request pointer. Never guess from the cursor or translated text. */
 char t18g_ir_activity(void)
 {
-    if(t18g_ir_menu()!=1)return 0;
-    for(unsigned i=0x178a0;i<0x17a00;i+=4){
+    int first=ir_dispatch();
+    if(first<=0)return 0;
+    for(unsigned i=first<0x178a0 ? 0x178a0u : (unsigned)first;i<0x17a00;i+=4){
         if(t18_sram_rd(i,4)!=s_away_ret[2])continue;
         for(unsigned j=i-0x60;j>=i-0xa0;j-=4){
             uint32_t a=t18_sram_rd(j,4)-0xf8000000u;
@@ -457,6 +463,10 @@ static void present(void *u, uint32_t src, uint32_t len)
     (void)u;
     if (!s_pic) return;
     if(r64_boot!=tg18_boot_count(T))return;
+    /* During a Wi-Fi checkpoint only the room card can be presented.
+     * The guest LCD keeps running. Keep its source for the first
+     * visible frame and leave any unfinished native window pending. */
+    if(checkpoint){s_lcd_src=src;s_lcd_len=len;return;}
     if(t18_r64.fill){
         s_lcd_src=src;s_lcd_len=len;
         r64_present(src,len);
@@ -608,7 +618,7 @@ static void wg_window_step(void)
 static uint64_t s_fill_cyc;
 static void fill_done_cb(void)
 {
-    if(t18_r64.fill)return;
+    if(checkpoint || t18_r64.fill)return;
     int t18_hle_en(void);
     if (t18_wg_cart && s_draw_mode>=2 && !t18_hle_en()) {
         if (t18_wg_area>wg_area) wg_area=t18_wg_area;
@@ -1173,6 +1183,7 @@ void t18g_run_us(uint32_t us, int mask)
         }
         return;
     }
+    if(checkpoint)return;
     if(t18g_seamless()){r69_detach_frame();r64_set_active(false);} /* code signature changed */
     if(t18_hle_pc==1u && tg18_cycles(T)-r64_boot_time<T18G_HZ/2)return;
     /* (2026-12-26 battery) the game's screen is off: no picture work. The stable-frame probe still compared the 32 KB
@@ -1269,6 +1280,7 @@ void t18g_checkpoint_end(bool keep)
     T18Checkpoint *c=checkpoint;
     if(!c)return;
     checkpoint=NULL;
+    frame_probe_reset();
     for(unsigned b=0;b<128;b++){
         if(s_cow[b]==c->bank[b])continue;
         free(keep?c->bank[b]:s_cow[b]);
@@ -1282,6 +1294,13 @@ void t18g_checkpoint_end(bool keep)
         uint32_t n=tg18_state_size(T);
         tg18_load_state(T,c->bytes,n);
         memcpy(t18_sram,c->bytes+n,T18_SRAM_SIZE);
+        /* A cancelled transfer may have run translated code against
+         * temporary RAM and COW banks. Drop all dependent state. */
+        { void t18_idle_reset(void),t18_memo_reset(void);
+          t18_idle_reset();t18_memo_reset(); }
+#ifdef ESP_PLATFORM
+        { void t18_xjit_reset(void);t18_xjit_reset(); }
+#endif
         r64_new_boot();
         s_cow_fail=0;
         s_written=c->written;

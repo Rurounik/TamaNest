@@ -140,11 +140,14 @@ void app_main(void){
             t18_wifi_hold=false;
             t18_bt_unlend_memory();
             if(!interpreter)assert(t18_xjit_on && !!t18_pin==fragmented);
+            extern uint32_t t18_xj_runs,t18_xj_flushes;
+            uint32_t runs=t18_xj_runs,flushes=t18_xj_flushes;
             int64_t t0=esp_timer_get_time();
             for(int i=0;i<3000;i++)t18g_run_us(1000,0);
             int64_t elapsed=esp_timer_get_time()-t0;
-            printf("TN PERF %lld %lld %d %u\\n",(long long)exchange_us,
-                   (long long)elapsed,t18_xjit_on,(unsigned)s_xjx_bytes);
+            printf("TN PERF %lld %lld %d %u %u %u\\n",(long long)exchange_us,
+                   (long long)elapsed,t18_xjit_on,(unsigned)s_xjx_bytes,
+                   (unsigned)(t18_xj_runs-runs),(unsigned)(t18_xj_flushes-flushes));
             assert(interpreter || t18_xjit_on);
             assert(t18g_snapshot());
             assert(!t18g_cow_fails());

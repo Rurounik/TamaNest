@@ -197,6 +197,17 @@ static void xj_sync(const uint8_t *d, uint32_t n)
         esp_cache_msync((void *)a0, a1 - a0, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
         esp_cache_msync((void *)(a0 + 0x06000000u), a1 - a0, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
     }
+#ifdef TN_QEMU_SPLIT_SRAM
+    /* In the ESP32-S3 QEMU model the instruction and data windows use
+     * separate backing. Mirror only the words just emitted by this JIT.
+     * The physical chip already aliases these two views of SRAM. */
+    if(n && esp_ptr_in_diram_dram(d)){
+        uintptr_t first=(uintptr_t)d & ~(uintptr_t)3;
+        const uint32_t *from=(const uint32_t *)first;
+        volatile uint32_t *to=(volatile uint32_t *)(first+xj_ioff);
+        for(;first<(uintptr_t)d+n;first+=4)*to++=*from++;
+    }
+#endif
     __asm__ volatile("isync");
 }
 static uint32_t xj_pmin, xj_pmax;   /* pool words written since the last sync */
