@@ -1,8 +1,8 @@
-name: R98 Meets, ON and Color S3 cartridge and live rooms
+name: R99 4U pairing, Meets and Color S3 cartridges
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r98/**','main/t18_wifi*','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+    paths: ['tests/r99/**','tests/r98/**','main/t18_wifi*','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,10 +59,13 @@ jobs:
           curl -4fsS --retry 6 --retry-all-errors --max-time 12 https://tamanest-link.tamanest.workers.dev/plus-color/health | grep -Fx 'TamaNest R86 Plus Color v1'
           "$RUNNER_TEMP/rooms/bin/python" tests/r86/rooms.py
           for retry in {1..18}; do
-            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/4u/health | grep -Fx 'TamaNest R97 4U and 4U+ v2'; then break; fi
+            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/4u/health | grep -Fx 'TamaNest R99 4U and 4U+ v3'; then break; fi
             sleep 5
           done
           "$RUNNER_TEMP/rooms/bin/python" tests/r96/rooms.py
+          # Keep the two suites within the shared 4U per-minute quota.
+          sleep 62
+          "$RUNNER_TEMP/rooms/bin/python" tests/r99/rooms.py
           for retry in {1..24}; do
             if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/meets/health | grep -Fx 'TamaNest R98 Meets and ON v1'; then break; fi
             sleep 5

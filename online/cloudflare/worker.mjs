@@ -26,7 +26,7 @@ export default {
       return new Response("TamaNest R93 P's PLAY 2-4, EXCHANGE, PROPOSE, VISIT v1\n", {headers:{"Cache-Control":"no-store"}});
     }
     if (url.pathname === "/4u/health") {
-      return new Response("TamaNest R97 4U and 4U+ v2\n", {headers:{"Cache-Control":"no-store"}});
+      return new Response("TamaNest R99 4U and 4U+ v3\n", {headers:{"Cache-Control":"no-store"}});
     }
     if (url.pathname === "/meets/health") {
       return new Response("TamaNest R98 Meets and ON v1\n", {headers:{"Cache-Control":"no-store"}});
@@ -43,7 +43,7 @@ export default {
     const resume = follow && /^VZ[sl][0-9]{6}[0-9a-f]{32}$/.test(raw);
     if((four && !follow && !raw.startsWith("U")) || (id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=four||id||ps?raw.slice(1):raw;
-    if (!resume && !(meets ? /^HZ$|^JZ[0-9]{6}$/ : four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!resume && !(meets ? /^HZ$|^JZ[0-9]{6}$/ : four && follow ? /^H[rgdsxaplmn]$|^J[rgdsxaplmn][0-9]{6}$/ : four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
     const limiter = meets ? env.MEETS_ATTEMPTS : four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
     const rooms = meets ? env.MEETS_ROOMS : four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
@@ -493,11 +493,11 @@ export class TamagotchiPs extends BattleRoom {
 // Only two V clients can reserve their room for Dress Up. No toy records
 // survive the first contact. The two temporary tickets are role-specific.
 export class Tamagotchi4U extends BattleRoom {
-  validSeat(arg){return /^[HJ][rgdsxaplm][0-9]{6}$/.test(arg);}
+  validSeat(arg){return /^[HJ][rgdsxaplmn][0-9]{6}$/.test(arg);}
   matches(a,b){
-    return ["gr","dr","sl","xr","am","pr"].some(pair=>pair===a+b || pair===b+a);
+    return (a==="n" && b==="n") || ["gr","dr","sl","xr","am","pr"].some(pair=>pair===a+b || pair===b+a);
   }
-  ready(state){return "R"+state.mode+state.guest;}
+  ready(state){return state.mode==="n" ? "P" : "R"+state.mode+state.guest;}
   async fetch(req){
     const arg=req.headers.get("X-Seat")||"";
     const returning=/^Z[sl][0-9]{6}$/.test(arg);
@@ -508,11 +508,28 @@ export class Tamagotchi4U extends BattleRoom {
     const now=Date.now();
     if(hold && hold.until<=now){await db.delete("dress");hold=null;}
     if(!returning){
+      // R99 binds the two sockets by room number only. Keep the old
+      // handshake for existing firmware. Never convert a live old room.
+      const neutral=arg[1]==="n";
+      if(neutral && !follow)return reject(400);
+      if(neutral && arg[0]==="J"){
+        const host=this.stateOfHost();
+        if(this.seats().length>1)return reject(409);
+        if(hold)return reject(409);
+        if(!host)return reject(404);
+        if(host.until<=now)return reject(410);
+        if(host.phase!=="wait")return reject(409);
+        if(host.mode!=="n")return reject(412);
+      }
       if(hold)return reject(arg[0]==="H"?409:404);
       const both=follow && (arg[0]==="H" || this.stateOfHost()?.follow===true);
       const response=super.fetch(req);
       if(response.status===101 && both){
-        for(const w of this.seats())w.serializeAttachment({...this.state(w),follow:true});
+        for(const w of this.seats()){
+          const st={...this.state(w),follow:true};
+          if(neutral && st.phase==="wait"){st.until=now+180000;this.schedule(st);}
+          w.serializeAttachment(st);
+        }
       }
       return response;
     }
@@ -574,6 +591,27 @@ export class Tamagotchi4U extends BattleRoom {
     if(!other || cur.until<=Date.now() || msg==="X")return this.finish(list,"X");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
     const fail=()=>this.finish(list,"E");
+    if(cur.phase==="paired" && cur.mode==="n"){
+      if(typeof msg!=="string" || !/^P[rgdsxaplm]$/.test(msg))return fail();
+      const key=cur.seat?"guestOffer":"hostOffer";
+      if(cur[key])return fail();
+      cur[key]=msg[1];
+      if(!cur.hostOffer || !cur.guestOffer){save();return;}
+      const a=cur.hostOffer,b=cur.guestOffer;
+      // Both games can be at their own TOUCH prompt. Only a matching
+      // action may change the joining toy's role, before dual consent.
+      cur.mode=a;
+      cur.guest=a===b && "gdxp".includes(a)?"r":b;
+      if(!this.matches(cur.mode,cur.guest)){
+        const why=a==="r" && b==="r"?"N":a===b && "am".includes(a)?"Y":"M";
+        return this.finish(list,why);
+      }
+      delete cur.hostOffer;delete cur.guestOffer;
+      cur.until=Date.now()+60000;
+      save();this.schedule(cur);
+      for(const w of list)w.send(this.ready(cur));
+      return;
+    }
     if(cur.phase==="paired" && msg==="B"){
       cur.confirm=(cur.confirm||0)|(1<<cur.seat);
       if(cur.confirm!==3)return save();

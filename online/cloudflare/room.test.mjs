@@ -637,3 +637,50 @@ test("Meets rejects mismatches, packet faults and single-party completion",()=>{
   const {all,msg}=meetsRoom();msg(0,"BP");msg(1,"X");
   assert(all.every(s=>s.inbox.at(-1)==="X"));
 });
+
+// R99 accepts the room code before learning either guest's activity.
+for (const [offers,expected] of Object.entries({
+  gg:"gr",dd:"dr",xx:"xr",pp:"pr",gr:"gr",rg:"rg",dr:"dr",rd:"rd",
+  xr:"xr",rx:"rx",pr:"pr",rp:"rp",ma:"ma",am:"am",sl:"sl",ls:"ls",
+  rr:"N",aa:"Y",mm:"Y",ga:"M",pd:"M",mx:"M",ar:"M",ss:"M",xl:"M"
+}))test("4U number first, offers "+offers,async()=>{
+  const {make,msg,all}=room(Tamagotchi4U);
+  const open=async arm=>(await make().fetch(new Request("https://room/4u",{
+    headers:{"X-Seat":arm+"012345","X-Follow":"1"}}))).status;
+  assert.equal(await open("Jn"),404);
+  assert.equal(await open("Hn"),101);
+  assert.deepEqual(all[0].inbox.splice(0),["C012345"]);
+  assert.equal(await open("Jn"),101);
+  for(const w of all)assert.deepEqual(w.inbox.splice(0),["P"]);
+  msg(1,"P"+offers[1]);assert.ok(all.every(w=>!w.inbox.length));
+  msg(0,"P"+offers[0]);
+  for(const w of all)assert.deepEqual(w.inbox.splice(0),[expected.length===2?"R"+expected:expected]);
+  if(expected.length===1){assert.ok(all.every(w=>w.readyState===3));return;}
+  msg(1,"B");assert.ok(all.every(w=>!w.inbox.length));
+  msg(0,"B");
+  const first="gdsxap".includes(expected[0])?0:1;
+  assert.deepEqual(all[first].inbox,["S"]);assert.deepEqual(all[1-first].inbox,["W"]);
+});
+test("4U neutral room cannot accept early start, duplicate offers, or a third participant",async()=>{
+  for(const bad of ["B","Px","Pg1",new ArrayBuffer(262)]){
+    const {make,all,msg}=room(Tamagotchi4U);
+    const open=async arm=>(await make().fetch(new Request("https://room/4u",{
+       headers:{"X-Seat":arm+"012345","X-Follow":"1"}}))).status;
+    assert.equal(await open("Hn"),101);
+    assert.equal(await open("Jn"),101);
+    assert.equal(await open("Jn"),409);
+    msg(0,"Pg");msg(0,bad);
+    assert.ok(all.every(w=>w.readyState===3 && w.inbox.at(-1)==="E"));
+  }
+});
+test("4U separates missing, expired and incompatible rooms",async()=>{
+  for(const m of ["g","n"]){
+    const {make,all}=room(Tamagotchi4U);
+    const open=async arm=>(await make().fetch(new Request("https://room/4u",{
+       headers:{"X-Seat":arm+"012345","X-Follow":"1"}}))).status;
+    assert.equal(await open("H"+m),101);
+    if(m==="g")assert.equal(await open("Jn"),412);
+    all[0].saved.until=Date.now()-1;
+    assert.equal(await open("Jn"),410);
+  }
+});

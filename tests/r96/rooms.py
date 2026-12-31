@@ -38,29 +38,30 @@ def exchange(x, y, number, sizes):
     return result
 
 
-for number, (pair, sizes) in enumerate([
-    ('gr', [364, 364]), ('rd', [262, 7306]), ('sl', [3982, 11026]),
-    ('rx', [5474, 11026]), ('am', [7306, 7430]), ('rp', [20322, 11026])
-], 2):
-    with seat('H'+pair[0]) as host:
-        code = host.recv(5)
-        assert re.fullmatch('C[0-9]{6}', code)
-        with seat('J'+pair[1]+code[1:]) as guest:
-            assert host.recv(5) == guest.recv(5) == 'R'+pair
-            x, y = (host, guest) if pair[0] in 'gdsxap' else (guest, host)
-            y.send('B')
-            x.send('B')
-            result = exchange(x, y, number, sizes)
-            if number != 3:
-                assert result == ('K', 'K')
-                continue
-            assert all(re.fullmatch('K[0-9a-f]{32}', k) for k in result)
-            assert result[0] != result[1]
-    # Both sockets were released. Use the original code, listener first.
-    # No second room, no second pair of start messages.
-    time.sleep(2)
-    with seat('Zl'+code[1:]+result[1][1:]) as listener:
-        time.sleep(1)
-        with seat('Zs'+code[1:]+result[0][1:]) as sender:
-            assert exchange(sender, listener, 4, [3982, 11026]) == ('K', 'K')
-    print('PASS Dress Up return, same room, no second confirmation')
+if __name__ == "__main__":
+    for number, (pair, sizes) in enumerate([
+        ('gr', [364, 364]), ('rd', [262, 7306]), ('sl', [3982, 11026]),
+        ('rx', [5474, 11026]), ('am', [7306, 7430]), ('rp', [20322, 11026])
+    ], 2):
+        with seat('H'+pair[0]) as host:
+            code = host.recv(5)
+            assert re.fullmatch('C[0-9]{6}', code)
+            with seat('J'+pair[1]+code[1:]) as guest:
+                assert host.recv(5) == guest.recv(5) == 'R'+pair
+                x, y = (host, guest) if pair[0] in 'gdsxap' else (guest, host)
+                y.send('B')
+                x.send('B')
+                result = exchange(x, y, number, sizes)
+                if number != 3:
+                    assert result == ('K', 'K')
+                    continue
+                assert all(re.fullmatch('K[0-9a-f]{32}', k) for k in result)
+                assert result[0] != result[1]
+        # Both sockets were released. Use the original code, listener first.
+        # No second room, no second pair of start messages.
+        time.sleep(2)
+        with seat('Zl'+code[1:]+result[1][1:]) as listener:
+            time.sleep(1)
+            with seat('Zs'+code[1:]+result[0][1:]) as sender:
+                assert exchange(sender, listener, 4, [3982, 11026]) == ('K', 'K')
+        print('PASS Dress Up return, same room, no second confirmation')
