@@ -4,22 +4,43 @@
 #include "t18_wifi.h"
 #include <string.h>
 
+// Guest time only. Time spent typing the PIN cannot arm a paused ROM.
+unsigned t18link_wifi_age(void)
+{
+    if(!wait_cycle)return 0;
+    uint64_t age=t18g_cycles()-wait_cycle;
+    return age>=2ULL*T18G_HZ?2000u:(unsigned)age/(T18G_HZ/1000u);
+}
+
+static bool on_offer(void)
+{
+    // Wonder Garden enters the native wait screen and enables RX well
+    // before the second UART setup. Expose the gesture on the first one.
+    // Never wake ESP-NOW or accept a stale request outside the dispatcher.
+    if(state==CLOSING || phone || completed || (state==IDLE && pending) || overflow || read_bytes ||
+       (air.rx && nest_ir_count(air.rx)) || t18ble_on())return false;
+    if(state==IDLE && !t18g_ir_rx_enabled())return false;
+    char activity=t18g_ir_activity();
+    if(!activity || t18g_ble_discoverable())return false;
+    if(state==IDLE)return !sent_bytes && !saved;
+    // Invite and Meets-to-M!X briefly disable RX for each discovery burst. Keep the offer
+    // continuous while sending XIDs so an 800 ms A hold can finish.
+    if((activity=='I' || activity=='L' || activity=='D') && (saved || sent_bytes))return true;
+    return !sent_bytes && !saved && t18g_ir_rx_enabled();
+}
+
 bool t18link_wifi_ready(void)
 {
-    if((state!=ACTIVE && state!=OPENING) || phone || t18ble_on() ||
-       overflow || read_bytes || completed || (air.rx && nest_ir_count(air.rx)) ||
-       t18g_ble_discoverable())return false;
-    char activity=t18g_ir_activity();
-    // Invite briefly disables RX for each discovery burst. Keep the offer
-    // continuous while sending XIDs so an 800 ms A hold can finish.
-    if(activity=='I' && (saved || sent_bytes))return true;
-    return activity && !sent_bytes && !saved && t18g_ir_rx_enabled();
+    bool ready=on_offer();
+    if(!ready)wait_cycle=0;
+    else if(!wait_cycle)wait_cycle=t18g_cycles();
+    return ready;
 }
 
 bool t18_wifi_begin(T18Wifi *w,bool host)
 {
-    if(state!=IDLE || w->active || !t18g_checkpoint())return false;
-    w->activity=t18g_ir_activity();
+    if(state!=IDLE || w->active || (!w->mix_tick && !t18g_checkpoint()))return false;
+    if(!w->mix_tick)w->activity=t18g_ir_activity();
     w->address=4;
     w->active=true;
     w->host=host;
@@ -30,6 +51,16 @@ bool t18_wifi_begin(T18Wifi *w,bool host)
     w->tx.capacity=w->rx.capacity=ON_CAP;
     air=(NestNowView){.tx=&w->tx,.rx=&w->rx,.paired=true};
     fast=true;
+    w->press_ms=950;
+    if(w->mix_tick)return true;
+    // RX comes up before the ON/Meets wait handler. Prime the listener
+    // alongside the initiator, never blocking the UI or delaying an
+    // already-ready listener. Automatic discovery retains native timing.
+    if(w->age_ms<1200 && w->activity!='I' && w->activity!='L' && w->activity!='D'){
+        unsigned lead=1200-w->age_ms;
+        if(!host)w->delay=lead;
+        else if(lead>w->press_ms)w->press_ms=lead;
+    }
     t18g_set_cpu_k(4);
     t18g_radio_busy(true);
     return true;
@@ -39,6 +70,7 @@ void t18_wifi_end(T18Wifi *w,bool keep)
     if(w->active){
         w->active=false;
         detach();
+        if(w->mix_tick){pending=io=false;saved=overflow=sent_bytes=read_bytes=0;return;}
         t18g_checkpoint_end(keep);
         t18g_radio_busy(false);
         pending=io=false;
@@ -47,7 +79,7 @@ void t18_wifi_end(T18Wifi *w,bool keep)
         saved=overflow=sent_bytes=read_bytes=0;
     }
     // Let the local worker rediscover from WAITING after cancel or rollback.
-    if(!keep)armed=3;
+    if(!w->mix_tick && !keep)armed=3;
 }
 
 // IrLAP frame check sequence, over unescaped bytes.
@@ -201,6 +233,13 @@ static bool on_receive(T18Wifi *w)
     return true;
 }
 
+static bool on_tick(T18Wifi *w,uint8_t keys)
+{
+    w->ms++;
+    if(w->mix_tick)return w->mix_tick(keys) && !overflow;
+    t18g_run_us(1000,keys);
+    return !overflow && !t18g_cow_fails() && !t18g_ble_discoverable();
+}
 static int on_advance(T18Wifi *w)
 {
     for(unsigned slice=0;slice<48;slice++){
@@ -211,10 +250,9 @@ static int on_advance(T18Wifi *w)
         if(++w->idle>15500 || w->ms>48000)return ON_ERROR;
         rx_budget=nest_ir_count(&w->rx);
         tx_budget=ON_CAP-nest_ir_count(&w->tx);
-        // Only the creator presses native B. Each side confirmed in the UI.
-        t18g_run_us(1000,w->host && w->activity!='I' && w->ms>=950 && w->ms<1070?2:0);
-        w->ms++;
-        if(overflow || t18g_cow_fails() || t18g_ble_discoverable())return ON_ERROR;
+        // Meets-to-M!X, Invite and the Gift surprise start discovery themselves.
+        bool automatic=w->activity=='I' || w->activity=='s' || w->activity=='L' || w->activity=='D';
+        if(!on_tick(w,w->host && !automatic && w->ms>=w->press_ms && w->ms<w->press_ms+120?2:0))return ON_ERROR;
         if(w->delay){w->delay--;continue;}
         unsigned n=nest_ir_count(&w->tx);
         if(w->final && w->idle>=32 && !n && !nest_ir_count(&w->rx))
@@ -222,9 +260,9 @@ static int on_advance(T18Wifi *w)
         if(n==ON_CAP)return ON_ERROR;
         if(!n || w->txbuf[n-1]!=0xc1)continue;
         uint8_t *p=w->txbuf;
-        if(!w->frames && w->host && w->activity=='I' &&
+        if(!w->frames && w->host && automatic &&
            on_xid_slot(p,n)!=0){
-            // The native Invite starts discovery without a second B.
+            // Automatic modes start discovery without a second B.
             // Resume at the next full inquiry if the tap split a burst.
             w->tx.tail=w->tx.head=0;
             continue;
@@ -238,9 +276,7 @@ static int on_advance(T18Wifi *w)
         // Give the TX interrupt time to re-arm RX before feeding even a
         // locally resolved response. No network waits count as guest time.
         rx_budget=0;
-        t18g_run_us(1000,0);
-        w->ms++;
-        if(nest_ir_count(&w->tx) || t18g_cow_fails())return ON_ERROR;
+        if(!on_tick(w,0) || nest_ir_count(&w->tx))return ON_ERROR;
         if(!(n=on_route(w,&p,n,false,w->shift)))return ON_ERROR;
         if(w->check){
             if(!w->shift && w->host && n==10 && p[1]==5 && p[2]==w->expected[2] &&

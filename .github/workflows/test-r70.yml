@@ -1,4 +1,4 @@
-name: Digimon-Color R100 ON and Meets performance
+name: Digimon-Color R103 Online, Xros Wars and Jogress
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R100
+            rev: R103
           - board: lcd
-            rev: R100
+            rev: R103
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -37,6 +37,7 @@ jobs:
           test -f components/t18_core/r64_window.inc
           grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
           python3 -B tests/r70/config.py
+          python3 -B tests/r102/menu.py
           python3 -B tests/r70/library.py
           python3 -B tests/digivice_r74_usb.py
           bash tests/r78/check.sh
@@ -117,7 +118,9 @@ jobs:
               assert 'CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y' in config
               assert b'WI-FI START %04X' in app
               for marker in (b'tamanest-link.tamanest.workers.dev', b'/battle', b'/plus-color', b'/id', b'PACKETS %u', b'SYNC %.6s %u/%u', b'iD L PLAY ONLINE', b'iD L PHOTO ONLINE', b'iD ONLINE', b'PLUS COLOR ONLINE', b'HEXAGONTCHI ONLINE', b'X-TamaNest: ',
-                             b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'ROOM CODE', b'B START'):
+                             b'DIGIMON ONLINE', b'PENDULUM ONLINE', b'/meets', b'/mix', b'M!X ONLINE',
+                             b'M!X PLAY', b'M!X FORTUNE', b'M!X ITEM GIVE', b'M!X ITEM RECEIVE',
+                             b'M!X PROPOSE', b'M!X GIFT', b'ROOM CODE', b'B START'):
                   assert marker in app, marker
               for retired in (b'tn83-wire', b'tn84-room', b'VAULT   WSS'):
                   assert retired not in app, retired

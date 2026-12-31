@@ -74,6 +74,7 @@ static esp_err_t colour_station(const char **why)
     g_wifi_lean=false;
     return status;
 }
+#include "online_setup.inc"
 // Retry once only for a pre-upgrade PSA allocation failure, after the
 // previous transport and its TLS job have both finished. Never replay data.
 static const char *colour_room(char mode,const char *pin,void *ctx,
@@ -94,27 +95,19 @@ static const char *colour_room(char mode,const char *pin,void *ctx,
 
 static const char *plus_connect(char mode,const char *pin)
 {
-    wifi_creds_load();
-    wifi_txt_import();
-    if(!s_wifi_ssid[0])return "SET WI-FI FIRST";
     // Reuse the reserved snapshot only while its producer and writer are
     // blocked in this menu. No SD write or second full PSRAM checkpoint.
     if(!s_snap || s_snap_req || s_save_hold)return "SAVE BUFFER BUSY";
     PlusSnapshot *backup=(PlusSnapshot *)(void *)s_snap;
     PcLink *link=heap_caps_malloc(sizeof(*link),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!link)return "LOW MEMORY";
-    portal_prepare();
-    colour_reserve();
     Emu *e=s_emu;
     memcpy(&backup->original,e,sizeof(*e));
     memcpy(backup->gram,e->lcd.gram,sizeof backup->gram);
     for(int i=0;i<OVL_SLOTS;i++)memcpy(backup->sectors[i],e->ovl.mem[i],OVL_SIZE);
     pc_reset(link,e,mode);
-    const char *error="WI-FI FAILED";
-    dc_release_keys();
-    dc_net_card("ONLINE","WI-FI","CONNECTING");
-    esp_err_t status=colour_station(&error);
-    if(status==ESP_OK){
+    const char *error;
+    {
         // No host LCD, sound or save side effects until both guests finish.
         tc_io_write_hook=NULL;tc_flash_hook=NULL;
         tc_lcd_row_hook=NULL;tc_lcd_done_hook=NULL;
@@ -125,15 +118,13 @@ static const char *plus_connect(char mode,const char *pin)
         tc_ir_off();
         tc_io_write_hook=tone_hook;tc_flash_hook=flash_hook;
         tc_lcd_row_hook=lcd_row_hook;tc_lcd_done_hook=lcd_done_hook;
-    }else if(!error)error="WI-FI FAILED";
-    wifi_off();
+    }
     if(error){
         memcpy(e,&backup->original,sizeof(*e));
         memcpy(e->lcd.gram,backup->gram,sizeof backup->gram);
         for(int i=0;i<OVL_SLOTS;i++)memcpy(e->ovl.mem[i],backup->sectors[i],OVL_SIZE);
     }
     heap_caps_free(link);
-    colour_restore();
     return error;
 }
 
@@ -179,29 +170,26 @@ static void plus_menu(void *arg)
     s_vlcd_direct=true;
     pm_hold(s_pm_ui,true);
     tone_reset();
-    // Stop the local radio before asking for a room. Never run two drivers.
-    if(!four)irl_game_end();
-    const char *error=NULL;
     char pin[7]={0};
     bool resume=false;
 #ifdef TN_4U_TASK
     if(four)resume=u4_rejoin(mode,pin,esp_timer_get_time());
 #endif
-    if(!four && !irl_plus_stopped())error="RADIO BUSY";
-    else if(resume || (!arg && dc_net_choose(pin,mode))){
-        irl_strip_release(true);
+    NetJob job={.mode=mode};
+    if(!arg || resume){
+        if(net_choose(&job,pin,resume)){
 #ifdef TN_ID_TASK
-        if(!s_date_plus)error=id_connect(mode,pin);
-        else
+            if(!s_date_plus)job.error=id_connect(mode,pin);
+            else
 #endif
-            error=plus_connect(mode,pin);
-        irl_strip_release(false);
-#ifdef TN_4U_TASK
-        // Single use, including cancellation or a failed return. The TLS
-        // memory retry within id_connect still uses the same ticket.
-        if(resume)u4_forget();
-#endif
+                job.error=plus_connect(mode,pin);
+        }
+        net_finish(&job);
     }
+#ifdef TN_4U_TASK
+    if(resume)u4_forget();
+#endif
+    const char *error=job.error;
     if(error){
         dc_net_card("ONLINE   C BACK","ERROR",error);
         int64_t until=esp_timer_get_time()+20000000;
@@ -209,14 +197,14 @@ static void plus_menu(void *arg)
     }
     dc_release_keys();
     if(!four){
-    tc_ir_touched=0;
+        tc_ir_touched=0;
 #ifdef TN_ID_TASK
 #ifdef TN_PS_TASK
-    if(id_kind==M_PS)irl_game_start(0xdb3,0,M_PS,s_emu_task_h);
-    else
+        if(id_kind==M_PS)irl_game_start(0xdb3,0,M_PS,s_emu_task_h);
+        else
 #endif
-    if(!s_date_plus)irl_game_start(0,id_ctx,id_kind,s_emu_task_h);
-    else
+        if(!s_date_plus)irl_game_start(0,id_ctx,id_kind,s_emu_task_h);
+        else
 #endif
         irl_game_start(0,0,M_PLUS,s_emu_task_h);
     }
@@ -238,42 +226,54 @@ static void plus_menu(void *arg)
     xSemaphoreGive(s_present_req);
     pm_hold(s_pm_ui,false);
 }
+// A new touch is required after enabling the controller. The 120 ms
+// sensor startup never sleeps the UI task or delays physical buttons.
+static bool net_touch(PlusInput *input,bool offer,int64_t now,bool blocked)
+{
+    if(input->touch!=offer){
+        input->touch=offer;
+        input->warm=0;
+        if(offer)s_touch_game=true;
+        if(!blocked){
+            if(offer){
+                gpio_set_level(BSP_LCD_TOUCH_RST,1);
+                input->warm=now+120000;
+            }else touch_enable(false);
+        }
+        if(!offer)s_touch_game=false;
+    }
+    if(input->warm){
+        if(now<input->warm)return false;
+        touch_ready(true);
+        input->down=true;
+        input->warm=0;
+    }
+    int x=0,y=0;
+    bool finger=offer && touch_panel(&x,&y);
+    bool tap=finger && !input->down && !s_keys && !s_btn_mask;
+    input->down=finger;
+    return tap;
+}
 static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
 {
     bool offer=allowed && __atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE) &&
         !s_shotbar_on && !s_low_exit && !s_power_req && !s_lcd_off_shown;
 #ifdef TN_4U_TASK
     bool four=!s_t18 && s_emu && s_emu->dev.nfc_pn512;
-    static int64_t touch_after;
 #endif
-    if(input->touch!=offer){
-        input->touch=offer;
-        if(offer)s_touch_game=true;
-        if(!s_shotbar_on)touch_enable(offer);
-#ifdef TN_4U_TASK
-        if(four && offer){
-            input->down=true;
-            touch_after=esp_timer_get_time()+60000;
-        }
-#endif
-        if(!offer)s_touch_game=false;
-    }
-    int x=0,y=0;
-    bool finger=offer && touch_panel(&x,&y);
-    bool tap=finger && !input->down && !s_keys && !s_btn_mask;
-    input->down=finger;
+    bool tap=net_touch(input,offer,now,s_shotbar_on);
     bool hold=dc_net_hold(&input->a,offer,s_keys,now);
 #ifdef TN_4U_TASK
     if(four){
         char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
         bool request=u4_request;
+        if(request && input->warm && offer && mode=='r')return false;
         u4_request=false;
         if(!offer || !mode || (s_keys&4))return false;
         if(u4_returning(mode) && now<u4_dress.until){
             s_btn_mask=0;
             return emu_call_here(plus_menu,&u4_dress);
         }
-        if(now<touch_after){input->down=true;tap=false;}
         // The only shortcut is the explicit 4U WI-FI quick menu item.
         hold=mode=='r' && request;
     }
@@ -282,7 +282,7 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     input->a=0;
     s_btn_mask=0;
 #ifdef TN_MEETS_TASK
-    if(s_t18)return emu_call_here(on_menu,NULL);
+    if(s_t18 || mix_pet)return emu_call_here(on_menu,NULL);
 #endif
     return emu_call_here(plus_menu,NULL);
 }

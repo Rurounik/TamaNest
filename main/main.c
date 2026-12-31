@@ -36,6 +36,7 @@
 #include "t18_nest_link.h"
 #include "t18_wifi.h"
 #include "mix_now.h"
+#include "mix_wifi.h"
 #include "tn4u_ble.h"                       /* (Rurounik: 4U/4U+ NFC over Bluetooth, BUMP) */
 #include "irlink.h"                         /* (2026-12-20: infrared between boards over ESP-NOW) */
 #include <strings.h>
@@ -74,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R100"
+#define TN_REVISION "R103"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -82,7 +83,7 @@ static uint32_t id_rv,id_ctx;
 static uint8_t id_kind;
 static char id_offer;
 extern bool irl_id_idle(void);
-typedef struct { bool touch,down; int64_t a; } PlusInput;
+typedef struct { bool touch,down; int64_t a,warm; } PlusInput;
 static void on_menu(void *arg);
 static bool plus_poll(PlusInput *input,int64_t now,bool allowed);
 static void plus_service(void);
@@ -1468,8 +1469,10 @@ static uint16_t (*s_gram)[GRAM_W];
 static bool s_show_all;
 
 /* The menu's virtual LCD sent straight to the panel (while a game owns the screen), 8 panel rows at a time. */
+#include "t18_pad.h"
 static void vlcd_panel_present(const uint16_t *pal, const uint16_t *grid)
 {
+    if(on_pad_mask && on_pad_blit(pal,grid))return;
     for (int Y = 0; Y < SCR_H; Y += 12) {
         uint16_t *o = s_strip;
         for (int yy = Y; yy < Y + 12; yy++) {
@@ -6988,6 +6991,13 @@ static void ezgrow_stop(void);
 #include "mix_minute.h"
 #include "mix_sleep_session.inc"
 
+static char mix_online_offer(void)
+{
+    if(!mix_pet || s_time_warp!=1 || !s_emu)return 0;
+    char a=mix_wifi_activity(s_emu);
+    return a && mix_now_can_switch(a=='s')?a:0;
+}
+
 static void emu_task(void *arg)
 {
     while (s_emu_hold && s_emu_running) vTaskDelay(1);   /* (game_start: until the screen is ready) */
@@ -7058,6 +7068,7 @@ static void emu_task(void *arg)
             }
             mix_now_service(uart,!mix_loan_pending,now);
             tc_mix_reply_pending=uart && mix_now_reply_pending();
+            __atomic_store_n(&plus_offer,uart && mix_online_offer()!=0,__ATOMIC_RELEASE);
             mix_poll=now+1500;
             if (!uart && !mix_now_busy() && mix_guard) {
                 mix_now_shutdown();
@@ -7378,6 +7389,11 @@ static void emu_task(void *arg)
                 // The online exchange already serviced RTC ticks during the link.
                 // Do not replay time spent waiting for Wi-Fi or the other user.
                 last=esp_timer_get_time();owed=0;irl_defer=0;plus_reanchor=false;
+                if(mix){
+                    mix_keys=0;mix_key_until=mix_boost_end=0;
+                    mix_note=(StableNote){0};
+                    mix_poll=last;
+                }
                 memset(&r02_gate,0,sizeof r02_gate);r02_colour_area=0;
             }
             s_emu_job=NULL;s_emu_job_done=true;
@@ -7994,14 +8010,15 @@ static void t18_emu_task(void *arg)
                 if (dg_last && s0_ - dg_last > dg_gap) dg_gap = s0_ - dg_last;   /* (2026-12-03 diagnostics) */
                 t18link_service();                          /* phone BLE or automatic native UART bridge */
                 /* Only the touch hint is sampled. Recheck the live ROM at entry. */
-                if(!t18link_on()){
-                    if(offer_due)__atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
-                    offer_due=0;
-                }else if(s0_>=offer_due){
-                    __atomic_store_n(&plus_offer,t18link_wifi_ready(),__ATOMIC_RELEASE);
+                if(s0_>=offer_due){
+                    bool offer=t18link_wifi_ready();
+                    // Ask while the game presenter is running, as for M!X.
+                    if(offer)(void)t18_peer_dma_ready();
+                    __atomic_store_n(&plus_offer,offer,__ATOMIC_RELEASE);
                     offer_due=s0_+16000;
                 }
-                if (peer_strip_request && !t18link_on()) t18_peer_strip(false);
+                if (peer_strip_request && !t18link_on() &&
+                    !__atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE)) t18_peer_strip(false);
                 if (peer_lock != t18link_peer_active()) {
                     peer_lock=t18link_peer_active();
                     s_t18_link_audio=peer_lock;
@@ -8212,7 +8229,7 @@ static void t18_emu_task(void *arg)
 #if TL_DEVLOG
                 if (!s_t18_scr_on) s_ob_step += esp_timer_get_time() - s0_;
 #endif
-                if (esp_timer_get_time() - now > 20000) break;  /* yield at least every 20 ms */
+                if (s_emu_job || esp_timer_get_time() - now > 20000) break;  /* yield at least every 20 ms */
             }
             st_busy += esp_timer_get_time() - now;
             ad_busy += esp_timer_get_time() - now;
@@ -8262,7 +8279,7 @@ static void t18_emu_task(void *arg)
             if (s_btn_mask) key_t = tn;                /* (not while keys are used: up to 28 ms per look) */
             /* (2026-12-15) only when the board has room (game under ~80% of its time lately), so the look's time is caught
              * up without falling behind - busy On scenes dipped to x0.85-0.94 */
-            if (tn - pet_t > (pet_look_often(tn) ? 1000000 : 30000000) && owed < 2000000 && tn - key_t > 2000000 && s_t18_busy < 205) {
+            if (tn - pet_t > (pet_look_often(tn) ? 1000000 : 30000000) && owed < 2000000 && tn - key_t > 2000000 && s_t18_busy < 205 && !s_emu_job && !peer_lock) {
                 pet_t = tn; pet_grab_t18(false); pet_why_log(tn);
             }   }
             /* pet picture (2026-12-14): a look every second until there is a good picture, then every 30 s (the newest one is
@@ -9862,7 +9879,7 @@ static void game_loop_run(void)
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
         }
-        if((s_t18 || (s_emu && !s_cls && (s_emu->dev.nfc_pn512 || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))))) &&
+        if((s_t18 || (s_emu && !s_cls && (s_emu->dev.nfc_pn512 || mix_pet || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))))) &&
            plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
             qm_hold=s_keys;
             continue;
@@ -13674,7 +13691,7 @@ static bool emu_call_here(void (*fn)(void *), void *arg)
     if (!s_emu_task_alive) { fn(arg); return true; }
     s_emu_parked = false; s_emu_unpark = false;
     s_emu_job_done = false; s_emu_job_arg = NULL; s_emu_job = emu_park_job;
-    for (int i = 0; i < 400 && !s_emu_parked && !s_emu_job_done; i++) { if (s_emu_task_h) xTaskNotifyGive(s_emu_task_h); vTaskDelay(pdMS_TO_TICKS(10)); }
+    for (int i = 0; i < 400 && !s_emu_parked && !s_emu_job_done; i++) { if (s_emu_task_h) xTaskNotifyGive(s_emu_task_h); vTaskDelay(i<16 ? 1 : pdMS_TO_TICKS(10)); }
     if (!s_emu_parked) { s_emu_unpark = true; s_emu_job = NULL; ESP_LOGW(TAG, "The emulator did not pause"); return false; }
     fn(arg);
     s_emu_unpark = true;
@@ -16685,18 +16702,25 @@ static lv_indev_t *s_touch;
 #if CONFIG_TAMANEST_BOARD_LCD154
 static bool s_touch_keyboard;
 #endif
-static void touch_enable(bool on)
+static void touch_ready(bool on)
 {
 #if CONFIG_TAMANEST_BOARD_LCD154
     if (!s_touch_game && !s_touch_keyboard) return;
 #endif
-    if (on) { gpio_set_level(BSP_LCD_TOUCH_RST, 1); vTaskDelay(pdMS_TO_TICKS(120)); }   /* chip starts up */
     bsp_display_lock(-1);
     s_touch = bsp_display_get_input_dev();
     if (s_touch) lv_indev_enable(s_touch, on);
     bsp_display_unlock();
     if (!on) gpio_set_level(BSP_LCD_TOUCH_RST, 0);
     ESP_LOGI(TAG, "Touch %s%s", on ? "on" : "off", s_touch ? "" : " (no input device)");
+}
+static void touch_enable(bool on)
+{
+#if CONFIG_TAMANEST_BOARD_LCD154
+    if (!s_touch_game && !s_touch_keyboard) return;
+#endif
+    if (on) { gpio_set_level(BSP_LCD_TOUCH_RST, 1); vTaskDelay(pdMS_TO_TICKS(120)); }
+    touch_ready(on);
 }
 static bool touch_panel(int *px, int *py)          /* pressed? and where, in panel pixels (as the picture is turned) */
 {
@@ -18204,8 +18228,12 @@ static void settings_menu(void)
 
 #pragma GCC pop_options
 #include "dmc_session.inc"
+// Keep cold connection menus compact. The UART and CPU run in their own units.
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "plus_online.inc"
 #include "t18_online.inc"
+#pragma GCC pop_options
 #include "tamagezi_session.inc"
 #include "digivice_session.inc"
 #include "nano_session.inc"

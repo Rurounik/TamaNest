@@ -11,7 +11,8 @@ esp_err_t wifi_peer_prepare(void);
 
 typedef struct { char ssid[33]; int8_t rssi; bool secure; } wifi_ap_t;
 
-extern bool g_wifi_t18;  /* limited internal DMA budget while ON/Meets is live */
+// Non-null only while joining Wi-Fi for an online room. Points at the menu's cancel flag.
+extern const bool *g_wifi_online_cancel;
 extern bool g_wifi_lean;                                    /* (2026-12-20) next wifi_on: 6 send buffers (radio inside a game) */
 esp_err_t wifi_on(void);                                   /* start the Wi-Fi station (no connection yet) */
 int wifi_scan(wifi_ap_t *out, int max);                    /* networks nearby, strongest first; -1 = error */

@@ -10,33 +10,37 @@
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [Rurounik R100](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r100)
+## Latest · [Rurounik R103](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r103)
 
-**Wi-Fi & ON / Meets · AMOLED 2.16″ and LCD 1.54″** &nbsp; · &nbsp; 30 December 2026
+**Online play · Xros Wars and Jogress** &nbsp; · &nbsp; 31 December 2026
 
-This modified edition is based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7). R100 includes Digivice and Tamagezi, online rooms and ON / Meets improvements. For earlier Pix and Digimon Bank builds, see [Changes](docs/RELEASE_NOTES.md#earlier-editions).
+Play **Tamagotchi M!X** over Wi-Fi, battle another **Digimon Color Xros Wars** or connect two **Pendulum Color** devices for **Jogress**. Across supported games, the room menu opens while Wi-Fi connects. The keypad redraws only the parts that change.
 
-<a name="r100-downloads"></a>
+This edition builds on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7) and includes Digivice, Tamagezi, Digimon Bank and Digidex. See [Changes](docs/RELEASE_NOTES.md) for the release history.
+
+<a name="r103-downloads"></a>
 
 ## Choose your board
 
 | Waveshare ESP32-S3 | Full USB image for ESPConnect | Incremental build | App-only update |
 | --- | --- | --- | --- |
-| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r100/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
-| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r100/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
+| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
+| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-[R100 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r100/TamaNest_R100_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r100/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r100)
+[R103 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/TamaNest_R103_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r103/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r103)
 
 > [!IMPORTANT]
-> Back up your microSD saves and Bank data before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset Wi-Fi settings. Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R100.
+> Back up your microSD saves and Bank data before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset Wi-Fi settings. To keep Wi-Fi on a compatible installation, use the [app-only commands](docs/GUIDE.md#update-from-source). Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R103.
 
-### ON / Meets changes
+### Online play
 
-- R100 keeps the emulator accelerated during Wi-Fi visits, prioritizes the AMOLED display buffer and fixes a restart that could occur when returning to the menu.
-- Smooth mode presents complete frames. With Fast Menus enabled, the first home navigation frame can finish earlier. The normal walking pace and the ROM's skip controls remain in place.
-- The emulator handles repeated checks of inactive timers and unchanged input flags in fewer steps. This reduces CPU work during gameplay, including the dress minigame.
-- The two boards share the T18 core, fast item writes, Moon Terrace lookup improvements and the M!X-style audio path. ESP-NOW and Bluetooth remain available.
-- Host tests covered ON Wonder Garden and translated Fantasy Meets, including rapid button presses and save compatibility. Physical board testing is still pending.
+Update both devices to R103. Players can use different Wi-Fi networks. At the game's connection prompt, tap the screen or hold **A** for 0.8 seconds. On **4U and 4U+**, use a fresh tap. Choose **HOST** on one device and **JOIN** on the other, then enter the six-digit code. P’s **PLAY** supports up to four players in one room.
+
+- **Xros Wars** — Choose **CONNECT** and the first option above **DIGIMON** on both devices. Complete the power gauge and open the room at **BATTLE**.
+- **Jogress** — Choose **JOGRES → CONNECT** on both devices. At **B FUSE?**, each player must press **B**. The games decide whether the partners can evolve.
+- **M!X** — Choose a compatible activity on both toys. For an item transfer, select **GIVE** on one and **RECEIVE** on the other.
+
+For local ESP-NOW play in supported games, follow the original connection prompts without opening a room.
 
 [Wi-Fi pairing guide](docs/GUIDE.md#online-play) · [Game and device guide](docs/R70_DEVICES.md) · [Classic controls](docs/R82_CLASSICS.md)
 
@@ -44,7 +48,7 @@ This modified edition is based on [TamaNest 1.18.0 by WavieGotchi](https://githu
 
 1. Faça uma cópia dos saves no microSD. Baixe apenas o BIN correspondente à sua tela.
 2. Grave por USB no ESPConnect em **`0x0`**. A instalação completa pode redefinir configurações. Os BINs completos não servem para atualização pelo cartão SD.
-3. Confira **RUROUNIK R100** no menu inicial. Em **Settings → Update**, a versão da base continua 1.18.0. Para o ON/Meets, use **Smooth** com **Fast Menus** ligado.
+3. Confira **RUROUNIK R103** no menu inicial. Em **Settings → Update**, a versão da base continua 1.18.0. Para o ON/Meets, use **Smooth** com **Fast Menus** ligado.
 
 Para compilar no Windows com ESP-IDF 6.1, extraia o ZIP de fontes. Execute `00_PREPARAR.cmd` uma vez e escolha um dos comandos da tabela ou `01_BUILD_INCREMENTAL.cmd` para as duas placas. Os BINs completos ficam em `build/ESPConnect/`. Os comandos FAST_UPDATE gravam apenas o aplicativo em uma instalação compatível.
 
@@ -147,7 +151,7 @@ Not affiliated with or endorsed by Bandai. Tamagotchi is a trademark of Bandai. 
 
 ## Original project documentation
 
-The reference below describes the upstream version. Use the [R100 board downloads](#choose-your-board) for this fork.
+The reference below describes the upstream version. Use the [R103 board downloads](#choose-your-board) for this fork.
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 

@@ -1,8 +1,28 @@
 # Changes
 
-[Current downloads](../README.md#r100-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
+[Current downloads](../README.md#r103-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
 
-The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R100 guide](GUIDE.md).
+The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R103 guide](GUIDE.md).
+
+## R103 · Online menus, Xros Wars and Jogress
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r103) · [Source](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r103) · [Firmware builds](https://github.com/Rurounik/TamaNest/actions/runs/52987052442) · [Online tests](https://github.com/Rurounik/TamaNest/actions/runs/52987052476)
+
+- Opens the room menu while Wi-Fi connects on Plus Color, Hexagontchi, iD, iD L, P’s, 4U, 4U+, M!X, ON, Meets, Digimon Color and Pendulum Color. The keypad updates the code and the highlighted keys independently. In a six-digit test it sent 82% fewer pixels to the display.
+- Tries the last known Wi-Fi channel first and can search all channels if the router has moved. Cancelling a connection lets the network task finish before returning control to the game.
+- Adds online battles between two Xros Wars games. The separate **DIGIMON** option still supports standard battles.
+- Adds online Jogress for Pendulum Color. Both players confirm before the exchange. The firmware and relay handle two or four records according to the pairing. The original games determine the evolution.
+- Tests with emulated ESP32-S3 devices covered 121 pairings across 11 Pendulum Color editions using compatible partners. Separate tests exercised the public relay, including P’s rooms with four players and both display configurations.
+
+## R102 · ON and Meets room controls
+
+- Opens the online menu at the first connection prompt and starts Wi-Fi in the background. The player can choose **HOST** or enter a room code while the network connects.
+- Redraws only the changed parts of the keypad and moves focus to **OK** after six digits. A held button must be released before it can confirm the next step.
+
+## R101 · M!X online
+
+- Adds Wi-Fi rooms for **PLAY**, **FORTUNE**, **ITEM**, **PROPOSE** and the special **GIFT** on Anniversary Gift. Availability depends on the game.
+- Supports playdates and item transfers between compatible M!X and Meets games. The players choose a matching activity before the transfer starts.
 
 ## R100 · ON and Meets
 
@@ -11,6 +31,9 @@ The Rurounik entries below describe each revision at the time it was built. For 
 - Keeps a small translation cache available during Wi-Fi sessions and restores extra memory in separate blocks when necessary. Leaving the game no longer depends on allocating one large block again.
 - Gives the AMOLED display buffer priority on return from a room. Reduces background polling and skips copies of frames hidden by the connection panel.
 - Handles a new infrared address on repeat visits. A targeted fix lets Sanrio Meets EN R37 RC1 read its diary message after a visit without changing the ROM file.
+- Smooth mode presents complete frames. Fast Menus can complete the first home navigation frame earlier while preserving the normal walking pace and the ROM's skip controls.
+- Fewer checks of inactive timers and unchanged input flags reduce CPU work, including during the dress minigame. Both boards share the T18 core, fast item writes, Moon Terrace lookup improvements and the M!X-style audio path. ESP-NOW and Bluetooth remain available.
+- Tests covered ON Wonder Garden and translated Fantasy Meets, including rapid button presses and save compatibility. Physical board testing was still pending at release.
 
 ## R99 · 4U and 4U+ pairing
 

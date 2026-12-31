@@ -47,13 +47,14 @@ extern "C" void app_main() {
     assert(dc_net_port(port) && dmc_online_checkpoint(d,false));
     const auto m=layout(*d->ed);
     auto *pet=d->g.ram+m.pet;
-    // DMC Ver.1 and PenC Nature Spirits only. Do not assume this layout
-    // for other editions or for the common Digimon mode on a PenC.
-    assert(d->bank_edition==1 || d->ed->prefix==0x9d67ab38u);
-    unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum?11:12;
+    const bool jog=port.service==DMC_PORT_JOGRES;
+    const bool xros=port.service==DMC_PORT_XROS;
+    assert(d->bank_edition==1 || d->ed->prefix==0x9d67ab38u || xros || (jog && d->ed->pendulum));
+    const unsigned original=pet[4];
+    unsigned count=d->ed->pendulum?9:10, wins=d->ed->pendulum || xros?11:12;
     int before=pet[count],score=pet[wins];
     printf("TN READY %c\n",port.service);
-    DcBattle b={d,port.service,0,false,false,false};
+    DcBattle b={d,port.service,0,false,false,false,0};
     while(!b.done){
         char in[34]={},out[34]={};
         int n=0;
@@ -69,7 +70,7 @@ extern "C" void app_main() {
         else if(!b.done)puts("TN WAIT");
         fflush(stdout);
     }
-    assert(b.turn==4 && !dmc_pins(d).service);
+    assert(b.turn==dc_net_count(&b) && !dmc_pins(d).service && !dmc_pins(d).driving);
     puts("TN CONFIRMED");
     unsigned frames=0,prev=0;
     for(int ms=0;ms<40000;ms+=2){
@@ -78,7 +79,13 @@ extern "C" void app_main() {
             auto f=hash(reinterpret_cast<const uint8_t*>(dmc_screen(d)),DMC_PITCH*DMC_HEIGHT*2);
             if(f!=prev)frames++;
             prev=f;
-            if(d->g.ram[m.home]==4 && d->g.ram[m.home+1]==4 && pet[count]==before+1){
+            if(d->g.ram[m.home]!=4 || d->g.ram[m.home+1]!=4)continue;
+            if(jog && pet[4]!=original){
+                assert(frames>10 && !pet[m.flag]);
+                printf("TN EVOLVED %u %u %u %d\n",original,pet[4],frames,ms);
+                fflush(stdout);return;
+            }
+            if(!jog && pet[count]==before+1){
                 assert(frames>10 && (pet[wins]==score || pet[wins]==score+1));
                 printf("TN RESULT %c %d %d %u %d\n",port.service,pet[count]-before,pet[wins]-score,frames,ms);
                 fflush(stdout);return;

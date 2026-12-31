@@ -69,7 +69,12 @@ static esp_err_t base_init(void)                     /* network stack + event lo
     return ESP_OK;
 }
 
-bool g_wifi_lean,g_wifi_t18;
+bool g_wifi_lean;
+const bool *g_wifi_online_cancel;
+static bool join_cancelled(void)
+{
+    return g_wifi_online_cancel && __atomic_load_n(g_wifi_online_cancel,__ATOMIC_ACQUIRE);
+}
 esp_err_t wifi_on(void)
 {
     if (s_on) return ESP_OK;
@@ -90,9 +95,9 @@ esp_err_t wifi_on(void)
      * 100 KB/s once seen with 6 buffers turned out to be the router's distance. */
     const bool lean = g_wifi_lean || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 70000;
     if (lean) cfg.static_tx_buf_num = 6;
-    if (g_wifi_t18) {
+    if (g_wifi_online_cancel) {
         /* One request/response stream. Leave internal memory for the
-         * TLS task, display DMA and a small live ON/Meets translator. */
+         * TLS task, display DMA and the paused emulator. */
         cfg.static_tx_buf_num=4;
         if (cfg.cache_tx_buf_num>4) cfg.cache_tx_buf_num=4;
         if (cfg.mgmt_sbuf_num>8) cfg.mgmt_sbuf_num=8;
@@ -179,20 +184,45 @@ esp_err_t wifi_connect(const char *ssid, const char *pass, int timeout_ms, const
     if (pl) memcpy(wc.sta.password,pass,pl);
     wc.sta.threshold.authmode = (pass && pass[0]) ? WIFI_AUTH_WEP : WIFI_AUTH_OPEN;
     wc.sta.pmf_cfg.capable = true;
-    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    // First try the last successful channel (RAM only). Retry with
+    // the original all-channel policy if the access point moved.
+    static uint8_t recent;
+    wc.sta.scan_method = g_wifi_online_cancel ? WIFI_FAST_SCAN : WIFI_ALL_CHANNEL_SCAN;
+    if(g_wifi_online_cancel)wc.sta.channel=recent;
     wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     esp_err_t e=esp_wifi_set_config(WIFI_IF_STA,&wc);
     memset(&wc,0,sizeof wc);
     if (e!=ESP_OK) { ESP_LOGE(TAG,"[R03] Wi-Fi config: %s",esp_err_to_name(e)); if (why) *why="WI-FI CONFIG FAILED"; return e; }
     for (int attempt = 0; attempt < 3; attempt++) {   /* the first try sometimes fails with a busy router */
+        if(join_cancelled())return ESP_FAIL;
+        if(g_wifi_online_cancel && attempt==1){
+            wifi_config_t retry={0};
+            e=esp_wifi_get_config(WIFI_IF_STA,&retry);
+            if(e==ESP_OK){
+                retry.sta.channel=0;
+                retry.sta.scan_method=WIFI_ALL_CHANNEL_SCAN;
+                e=esp_wifi_set_config(WIFI_IF_STA,&retry);
+            }
+            memset(&retry,0,sizeof retry);
+            if(e!=ESP_OK)return e;
+        }
         xEventGroupClearBits(s_ev, BIT_UP | BIT_FAIL);
         s_reason = 0;
         e=esp_wifi_connect();
         if (e!=ESP_OK) { ESP_LOGE(TAG,"[R03] esp_wifi_connect: %s",esp_err_to_name(e)); if (why) *why="WI-FI CONNECT FAILED"; return e; }
-        EventBits_t b = xEventGroupWaitBits(s_ev, BIT_UP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
+        TickType_t remaining=pdMS_TO_TICKS(timeout_ms);
+        EventBits_t b;
+        do {
+            if(join_cancelled()){esp_wifi_disconnect();return ESP_FAIL;}
+            TickType_t part=g_wifi_online_cancel && remaining>pdMS_TO_TICKS(25) ? pdMS_TO_TICKS(25):remaining;
+            b=xEventGroupWaitBits(s_ev,BIT_UP|BIT_FAIL,pdFALSE,pdFALSE,part);
+            remaining-=part;
+        }while(!(b&(BIT_UP|BIT_FAIL)) && remaining);
         if (b & BIT_UP) {                             /* no network names in the log */
             wifi_ap_record_t ap;
-            s_rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+            if(esp_wifi_sta_get_ap_info(&ap)==ESP_OK){
+                s_rssi=ap.rssi;recent=ap.primary;
+            }else s_rssi=0;
             ESP_LOGI(TAG, "Connected (signal %d dBm)", s_rssi);
             return ESP_OK;
         }
@@ -210,7 +240,9 @@ esp_err_t wifi_connect(const char *ssid, const char *pass, int timeout_ms, const
             else *why = unknown;
         }
         if (r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT) break;   /* retrying won't help */
-        vTaskDelay(pdMS_TO_TICKS(500));
+        if(g_wifi_online_cancel){
+            if(attempt<2)for(int i=0;i<20 && !join_cancelled();i++)vTaskDelay(pdMS_TO_TICKS(25));
+        }else vTaskDelay(pdMS_TO_TICKS(500));
     }
     return ESP_FAIL;
 }

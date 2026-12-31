@@ -23,6 +23,7 @@ static bool pending,phone,home,shrunk,lent,retried,completed;
 static unsigned armed;
 static int64_t last_arm;
 static int64_t next_poll,last_io,loan_until,started;
+static uint64_t wait_cycle;
 static NestNowView air;
 /* R70: keep the R63 discovery budget in PSRAM until the peer is bound.
  * 30 s of 28-byte HELLOs every 180 ms already exceeds 4 KiB. */
@@ -250,7 +251,7 @@ void t18link_stop_now(void)
     t18ble_stop_now();
     next_poll=last_io=loan_until=started=0;
     pending=phone=home=io=retried=completed=false;
-    armed=0;last_arm=0;
+    armed=0;last_arm=0;wait_cycle=0;
     saved=overflow=0;
 }
 

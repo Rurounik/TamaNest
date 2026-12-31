@@ -2,7 +2,7 @@
 // No device IDs, external database, secrets or access to the Vault.
 // Route the upgrade itself. Never put the room code in a URL or an event log.
 const reject = status => new Response(null, {status, headers:{"Cache-Control":"no-store"}});
-const route = /^H[DP]$|^J[DP][0-9]{6}$/;
+const route = /^H[DPWJ]$|^J[DPWJ][0-9]{6}$/;
 const pin = () => {
   const r = new Uint32Array(1);
   do { crypto.getRandomValues(r); } while (r[0] >= 4294000000);
@@ -31,27 +31,31 @@ export default {
     if (url.pathname === "/meets/health") {
       return new Response("TamaNest R98 Meets and ON v1\n", {headers:{"Cache-Control":"no-store"}});
     }
+    if (url.pathname === "/mix/health") {
+      return new Response("TamaNest R101 Mix v1\n", {headers:{"Cache-Control":"no-store"}});
+    }
+    const mix = url.pathname === "/mix";
     const meets = url.pathname === "/meets";
     const four = url.pathname === "/4u";
     const ps = url.pathname === "/ps";
     const id = url.pathname === "/id";
     const plus = url.pathname === "/plus-color";
-    if (!meets && !four && !ps && !plus && !id && url.pathname !== "/battle") return reject(404);
+    if (!mix && !meets && !four && !ps && !plus && !id && url.pathname !== "/battle") return reject(404);
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return reject(426);
     const raw = req.headers.get("X-TamaNest") || "";
     const follow = four && raw.startsWith("V");
     const resume = follow && /^VZ[sl][0-9]{6}[0-9a-f]{32}$/.test(raw);
     if((four && !follow && !raw.startsWith("U")) || (id && !raw.startsWith("9")) || (ps && !raw.startsWith("P")))return reject(400);
     const cmd=four||id||ps?raw.slice(1):raw;
-    if (!resume && !(meets ? /^HZ$|^JZ[0-9]{6}$/ : four && follow ? /^H[rgdsxaplmn]$|^J[rgdsxaplmn][0-9]{6}$/ : four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
+    if (!resume && !(mix ? /^HK$|^JK[0-9]{6}$/ : meets ? /^HZ$|^JZ[0-9]{6}$/ : four && follow ? /^H[rgdsxaplmn]$|^J[rgdsxaplmn][0-9]{6}$/ : four ? /^H[rgdsxaplm]$|^J[rgdsxaplm][0-9]{6}$/ : ps ? /^H[234SNAOQ]$|^J[WSNAOQ][0-9]{6}$/ : id ? /^H[IVLGRFMUB]$|^J[IVLGRFMUB][0-9]{6}$/ : plus ? /^H[CTHXY]$|^J[CTHXY][0-9]{6}$/ : route).test(cmd)) return reject(400);
     const key = req.headers.get("CF-Connecting-IP") || "unknown";
-    const limiter = meets ? env.MEETS_ATTEMPTS : four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
-    const rooms = meets ? env.MEETS_ROOMS : four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
+    const limiter = mix ? env.MIX_ATTEMPTS : meets ? env.MEETS_ATTEMPTS : four ? env.FOUR_ATTEMPTS : ps ? env.PS_ATTEMPTS : id ? env.ID_ATTEMPTS : plus ? env.PLUS_ATTEMPTS : env.ATTEMPTS;
+    const rooms = mix ? env.MIX_ROOMS : meets ? env.MEETS_ROOMS : four ? env.FOUR_ROOMS : ps ? env.PS_ROOMS : id ? env.ID_ROOMS : plus ? env.PLUS_COLOR : env.ROOMS;
     if (!(await limiter.limit({key})).success) return reject(429);
     const host = cmd[0] === "H";
     for (let attempt=0; attempt<3; attempt++) {
       const code = host ? pin() : cmd.slice(2,8);
-      const stub = rooms.get(rooms.idFromName((meets?"tm1-":four?"u41-":ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
+      const stub = rooms.get(rooms.idFromName((mix?"mx1-":meets?"tm1-":four?"u41-":ps?"ps1-":id?"id2-":plus?"pc1-":"dp1-")+code));
       const res = await stub.fetch("https://room"+url.pathname, {
         headers: {Upgrade:"websocket", "X-Seat":cmd.slice(0,2)+code,
                   ...(follow?{"X-Follow":"1"}:{}),...(resume?{"X-Return":cmd.slice(8)}:{})}
@@ -62,11 +66,17 @@ export default {
   }
 };
 
-export function validRecord(s, mode, turn) {
+// All four modes use 16-byte contacts. PenC battle and Jogress have
+// the same header but disjoint opcodes. Matching extended Jogress groups
+// continue with 0x16/17. Keep the group number only, never the pet data.
+function contactCount(mode, extended) { return mode==="J" && !extended ? 2 : 4; }
+export function validRecord(s, mode, turn, extended=false) {
+  const op={D:0,P:16,W:32,J:20}[mode];
+  const prefix=mode==="D"?"F4447434c":mode==="W"?"F44475857":"F44477044";
   if (typeof s !== "string" || s.length !== 33 || !/^F[0-9a-f]{32}$/.test(s) ||
-      turn<0 || turn>=4 || !s.startsWith(mode==="D"?"F4447434c":"F44477044")) return false;
+      !Number.isInteger(op) || !Number.isInteger(turn) || turn<0 || turn>=contactCount(mode,extended) || !s.startsWith(prefix)) return false;
   const word = i => parseInt(s.slice(i+2,i+4)+s.slice(i,i+2),16);
-  if (word(9) !== turn+(mode==="D"?0:16)) return false;
+  if (word(9) !== turn+op) return false;
   let sum=0;
   for (let i=1;i<29;i+=4) sum+=word(i);
   return (sum&65535) === word(29);
@@ -87,7 +97,7 @@ export class BattleRoom {
       try { w.close(1000); } catch {}
     }
   }
-  validSeat(arg) { return /^[HJ][DP][0-9]{6}$/.test(arg); }
+  validSeat(arg) { return /^[HJ][DPWJ][0-9]{6}$/.test(arg); }
   matches(a,b) { return a===b; }
   fetch(req) {
     const arg=req.headers.get("X-Seat")||"";
@@ -124,15 +134,30 @@ export class BattleRoom {
     if (typeof msg!=="string" || msg.length>33) return this.finish(list,"E");
     const save=()=>{for (const w of list) w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if (msg==="B" && cur.phase==="paired") {
-      cur.phase="battle"; cur.first=cur.seat; cur.until=Date.now()+17500;
+      let first=cur.seat;
+      if (cur.mode==="J") {
+        // Evolution changes the pet. Require separate confirmations.
+        // The first confirmation cannot count twice, even after hibernation.
+        if (cur.first===-1) { cur.first=cur.seat; save(); return; }
+        if (cur.first===cur.seat) return;
+        first=cur.first;
+      }
+      cur.phase="battle"; cur.first=first; cur.until=Date.now()+17500;
       save(); this.schedule(cur);
-      other.send("W"); ws.send("S"); return;
+      for (const peer of list) peer.send(this.state(peer).seat===first?"S":"W");
+      return;
     }
     if (cur.phase!=="battle") return this.finish(list,"E");
     if (msg==="B") return; // Crossed start buttons, including an in-flight B.
-    if (msg==="A" && cur.turn===4 && cur.seat===cur.first) return this.finish(list,"K");
-    if (cur.seat!==(cur.first^(cur.turn&1)) || !validRecord(msg,cur.mode,cur.turn))
+    if (msg==="A" && cur.turn===contactCount(cur.mode,cur.jogressGroup) && cur.seat===cur.first) return this.finish(list,"K");
+    if (cur.seat!==(cur.first^(cur.turn&1)) || !validRecord(msg,cur.mode,cur.turn,cur.jogressGroup))
       return this.finish(list,"E");
+    if (cur.mode==="J" && cur.turn<2) {
+      const edition=parseInt(msg.slice(13,15),16);
+      const group=msg.slice(15,17)!=="00" || edition<3 ? 0 : edition<6 ? 1 : 2;
+      if (!cur.turn) cur.jogressGroup=group;
+      else if (group!==cur.jogressGroup) cur.jogressGroup=0;
+    }
     cur.turn++; save(); other.send(msg);
   }
   webSocketClose(ws) {
@@ -660,6 +685,11 @@ export class Tamagotchi4U extends BattleRoom {
 // travel invitation initiates discovery even when the visitor made the room.
 export class TamagotchiMeets extends BattleRoom {
   validSeat(arg){return /^[HJ]Z[0-9]{6}$/.test(arg);}
+  validStart(msg){return /^B[PGRMIVT]$/.test(msg);}
+  firstSeat(a,b){
+    if(!["PP","GR","RG","MM","IV","VI","TT"].includes(a+b))return -1;
+    return b==="I"?1:0;
+  }
   webSocketMessage(ws,msg){
     const cur=this.state(ws);
     const list=this.seats().filter(w=>this.state(w).id===cur.id);
@@ -669,13 +699,13 @@ export class TamagotchiMeets extends BattleRoom {
     if(!other || cur.until<=Date.now() || msg==="X")return this.finish(list,"X");
     const save=()=>{for(const w of list)w.serializeAttachment({...cur,seat:this.state(w).seat});};
     if(cur.phase==="paired"){
-      if(typeof msg!=="string" || !/^B[PGRMIVT]$/.test(msg))return abort();
+      if(typeof msg!=="string" || !this.validStart(msg))return abort();
       const key=cur.seat?"b":"a";
       if(cur[key])return abort();
       cur[key]=msg[1];
       if(!cur.a || !cur.b){save();return;}
-      if(!["PP","GR","RG","MM","IV","VI","TT"].includes(cur.a+cur.b))return this.finish(list,"M");
-      cur.first=cur.next=cur.b==="I"?1:0;
+      cur.first=cur.next=this.firstSeat(cur.a,cur.b);
+      if(cur.first<0)return this.finish(list,"M");
       cur.phase="data";cur.until=Date.now()+120000;cur.bytes=0;
       save();this.schedule(cur);
       for(const w of list)w.send(this.state(w).seat===cur.first?"S":"W");
@@ -708,5 +738,17 @@ export class TamagotchiMeets extends BattleRoom {
     }else return abort();
     if(type!==1)cur.next^=1;
     save();other.send(msg);
+  }
+}
+
+// Separate PIN space. The room creator need not be the IrLAP primary.
+// L/D are the native Meets M!X menu. Anniversary Gift's special present
+// starts discovery too, and explicitly requires a peer M!X item receiver.
+export class TamagotchiMix extends TamagotchiMeets {
+  validSeat(arg){return /^[HJ]K[0-9]{6}$/.test(arg);}
+  validStart(msg){return /^B[pgrmfsLD]$/.test(msg);}
+  firstSeat(a,b){
+    if(!["pp","ff","mm","gr","rg","sr","rs","Lp","pL","Dg","gD"].includes(a+b))return -1;
+    return "LDs".includes(b)?1:0;
   }
 }

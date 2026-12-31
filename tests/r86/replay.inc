@@ -70,7 +70,7 @@ void (*tc_io_write_hook)(Emu *);
 #define flash_hook NULL
 #define lcd_row_hook NULL
 #define lcd_done_hook NULL
-typedef struct {bool touch,down;int64_t a;} PlusInput;
+typedef struct {bool touch,down;int64_t a,warm;} PlusInput;
 static bool emu_call_here(void (*fn)(void *),void *arg){fn(arg);return true;}
 PcLink *irl_plus;
 static unsigned record;
@@ -135,7 +135,14 @@ static bool s_snap_req,s_save_hold;
 static uint8_t *s_date;
 _Static_assert(PSA_ERROR_INSUFFICIENT_MEMORY==-141,"PSA memory status");
 #include "../r99/live.inc"
+// Verify nonblocking controller reset. A held finger must not open HOST.
+#define BSP_LCD_TOUCH_RST 0
+#define gpio_set_level(pin,level) assert((level)==1)
+#define touch_ready(on) assert(on)
 #include "plus_online.inc"
+#undef touch_ready
+#undef gpio_set_level
+#undef BSP_LCD_TOUCH_RST
 static void parked(void *arg){
     for(;;){plus_service();vTaskDelay(1);}
 }
@@ -212,7 +219,10 @@ static void test_room_ui(void){
         assert(four_complete && !s_btn_mask && s_ready_new && !id_pages);
     }else if(scenario>=21){
         s_keys=0;
-        assert(plus_poll(&input,1000000,true));
+        assert(!plus_poll(&input,1000000,true));
+        assert(!plus_poll(&input,1121000,true));
+        screen_ready=true;
+        assert(plus_poll(&input,1200000,true));
         assert(input.touch && input.down);
     }else{
         s_keys=1;

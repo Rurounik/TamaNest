@@ -1,8 +1,8 @@
-name: R100 Meets, 4U pairing and Color S3 cartridges
+name: R101 M!X, Meets and Color S3 cartridges
 on:
   push:
     branches: [Digimon-Color]
-    paths: ['tests/r99/**','tests/r98/**','main/t18_wifi*','main/t18_cache.inc','components/t18_core/t18xjit.c','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
+    paths: ['tests/r101/**','main/mix_wifi.h','main/mix_session.h','tests/r99/**','tests/r98/**','main/t18_wifi*','main/t18_cache.inc','components/t18_core/t18xjit.c','main/t18_game*','main/t18_nest_link.c','tests/r86/cartridge/**','.github/workflows/test-r86-s3.yml','main/u4_link.h','tests/r96/**','main/plus_wire.h','main/id_wire.h','main/plus_lcd_memory.inc','components/tama_core/**','tests/r86/rooms.py','online/cloudflare/worker.mjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -71,3 +71,8 @@ jobs:
             sleep 5
           done
           "$RUNNER_TEMP/rooms/bin/python" tests/r98/rooms.py
+          for retry in {1..24}; do
+            if curl -4fsS --max-time 8 https://tamanest-link.tamanest.workers.dev/mix/health | grep -Fx 'TamaNest R101 Mix v1'; then break; fi
+            sleep 5
+          done
+          "$RUNNER_TEMP/rooms/bin/python" tests/r101/rooms.py
