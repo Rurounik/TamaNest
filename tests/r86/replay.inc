@@ -70,7 +70,7 @@ void (*tc_io_write_hook)(Emu *);
 #define flash_hook NULL
 #define lcd_row_hook NULL
 #define lcd_done_hook NULL
-typedef struct {bool touch,down;int64_t a;} PlusInput;
+typedef struct {bool touch,down;int64_t a,warm;} PlusInput;
 static bool emu_call_here(void (*fn)(void *),void *arg){fn(arg);return true;}
 PcLink *irl_plus;
 static unsigned record;
@@ -135,7 +135,15 @@ static bool s_snap_req,s_save_hold;
 static uint8_t *s_date;
 _Static_assert(PSA_ERROR_INSUFFICIENT_MEMORY==-141,"PSA memory status");
 #include "../r99/live.inc"
+// This harness models colour games. The shared input loop must never
+// drive the ON/Meets touch reset pin or warm-up timer in these sessions.
+#define BSP_LCD_TOUCH_RST 0
+#define gpio_set_level(pin,level) assert(!"unexpected T18 touch reset")
+#define touch_ready(on) assert(!"unexpected T18 touch startup")
 #include "plus_online.inc"
+#undef touch_ready
+#undef gpio_set_level
+#undef BSP_LCD_TOUCH_RST
 static void parked(void *arg){
     for(;;){plus_service();vTaskDelay(1);}
 }
