@@ -6,7 +6,8 @@
   "preview_urls": false,
   "observability": { "enabled": false },
   "durable_objects": {
-    "bindings": [{ "name": "MEETS_ROOMS", "class_name": "TamagotchiMeets" },
+    "bindings": [{ "name": "MIX_ROOMS", "class_name": "TamagotchiMix" },
+                 { "name": "MEETS_ROOMS", "class_name": "TamagotchiMeets" },
                  { "name": "FOUR_ROOMS", "class_name": "Tamagotchi4U" },
                  { "name": "ROOMS", "class_name": "BattleRoom" },
                  { "name": "PS_ROOMS", "class_name": "TamagotchiPs" },
@@ -18,8 +19,10 @@
                  { "tag": "v3", "new_sqlite_classes": ["TamagotchiId"] },
                  { "tag": "v4", "new_sqlite_classes": ["TamagotchiPs"] },
                  { "tag": "v5", "new_sqlite_classes": ["Tamagotchi4U"] },
-                 { "tag": "v6", "new_sqlite_classes": ["TamagotchiMeets"] }],
+                 { "tag": "v6", "new_sqlite_classes": ["TamagotchiMeets"] },
+                 { "tag": "v7", "new_sqlite_classes": ["TamagotchiMix"] }],
   "ratelimits": [
+    { "name": "MIX_ATTEMPTS", "namespace_id": "10101", "simple": { "limit": 30, "period": 60 } },
     { "name": "MEETS_ATTEMPTS", "namespace_id": "9801", "simple": { "limit": 24, "period": 60 } },
     { "name": "FOUR_ATTEMPTS", "namespace_id": "9601", "simple": { "limit": 24, "period": 60 } },
     { "name": "PS_ATTEMPTS", "namespace_id": "9201", "simple": { "limit": 24, "period": 60 } },

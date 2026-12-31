@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker,{TamagotchiMeets,Tamagotchi4U,BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
+import worker,{TamagotchiMix,TamagotchiMeets,Tamagotchi4U,BattleRoom,TamagotchiPlusColor,TamagotchiPs,TamagotchiId,idRecord} from "./worker.mjs";
 
 class Socket {
   readyState=1; inbox=[];
@@ -682,5 +682,26 @@ test("4U separates missing, expired and incompatible rooms",async()=>{
     if(m==="g")assert.equal(await open("Jn"),412);
     all[0].saved.until=Date.now()-1;
     assert.equal(await open("Jn"),410);
+  }
+});
+
+test("M!X roles, both confirmations and incompatible activities",()=>{
+  const order={pp:0,ff:0,mm:0,gr:0,rg:0,sr:0,rs:1,Lp:0,pL:1,Dg:0,gD:1};
+  for(const a of "pgrmfsLD")for(const b of "pgrmfsLD"){
+    const {join,msg,all}=room(TamagotchiMix);
+    assert.equal(join("HZ"),400);
+    assert.equal(join("HK"),101);
+    assert.equal(join("JK"),101);
+    msg(1,"B"+b);
+    assert(all.every(w=>w.inbox.at(-1)==="R"));
+    msg(0,"B"+a);
+    const first=order[a+b];
+    if(first===undefined)assert(all.every(w=>w.inbox.at(-1)==="M" && w.readyState===3));
+    else{
+      assert.equal(all[first].inbox.at(-1),"S");
+      assert.equal(all[1-first].inbox.at(-1),"W");
+      msg(1-first,"X");
+      assert(all.every(w=>w.inbox.at(-1)==="X"));
+    }
   }
 });
