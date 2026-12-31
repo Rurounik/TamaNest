@@ -6,11 +6,14 @@
 
 bool t18link_wifi_ready(void)
 {
-    return (state==ACTIVE || state==OPENING) && !phone && !t18ble_on() &&
-        !overflow && !read_bytes && !completed &&
-        (!air.rx || !nest_ir_count(air.rx)) && t18g_ir_rx_enabled() &&
-        !t18g_ble_discoverable() && t18g_ir_activity() &&
-        ((!sent_bytes && !saved) || t18g_ir_activity()=='I');
+    if((state!=ACTIVE && state!=OPENING) || phone || t18ble_on() ||
+       overflow || read_bytes || completed || (air.rx && nest_ir_count(air.rx)) ||
+       t18g_ble_discoverable())return false;
+    char activity=t18g_ir_activity();
+    // Invite briefly disables RX for each discovery burst. Keep the offer
+    // continuous while sending XIDs so an 800 ms A hold can finish.
+    if(activity=='I' && (saved || sent_bytes))return true;
+    return activity && !sent_bytes && !saved && t18g_ir_rx_enabled();
 }
 
 bool t18_wifi_begin(T18Wifi *w,bool host)
