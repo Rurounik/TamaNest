@@ -250,7 +250,7 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     bool offer=allowed && __atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE) &&
         !s_shotbar_on && !s_low_exit && !s_power_req && !s_lcd_off_shown;
 #ifdef TN_4U_TASK
-    if(offer && !input->touch && s_emu->dev.nfc_pn512 && !(s_keys&4)){
+    if(offer && !s_t18 && !input->touch && s_emu->dev.nfc_pn512 && !(s_keys&4)){
         char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
         if(mode && mode!='r' && mode!=u4_dismiss){
             input->a=0;
@@ -271,7 +271,7 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     input->down=finger;
     bool hold=dc_net_hold(&input->a,offer,s_keys,now);
 #ifdef TN_4U_TASK
-    if(s_emu->dev.nfc_pn512){
+    if(!s_t18 && s_emu->dev.nfc_pn512){
         char mode=__atomic_load_n(&u4_offer,__ATOMIC_ACQUIRE);
         static int64_t last_offer;
         if(mode)last_offer=now;
@@ -287,5 +287,8 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     if(!hold && !tap)return false;
     input->a=0;
     s_btn_mask=0;
+#ifdef TN_MEETS_TASK
+    if(s_t18)return emu_call_here(on_menu,NULL);
+#endif
     return emu_call_here(plus_menu,NULL);
 }

@@ -6,7 +6,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
 from tamanest import migrate_log_default, migrate_r83, migrate_r85, migrate_room_sha
-assert 'Rurounik R97' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
+assert 'Rurounik R98' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
 with TemporaryDirectory() as temp:
     for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
         p=Path(temp)/'sdkconfig'

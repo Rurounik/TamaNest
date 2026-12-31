@@ -1,4 +1,4 @@
-name: R97 live ESP32-S3 rooms on both panels
+name: R98 live ESP32-S3 rooms on both panels
 on:
   push:
     branches: [Digimon-Color]

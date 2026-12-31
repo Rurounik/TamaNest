@@ -34,6 +34,7 @@
 #include "jpg_thumb.h"
 #include "t18_ble.h"
 #include "t18_nest_link.h"
+#include "t18_wifi.h"
 #include "mix_now.h"
 #include "tn4u_ble.h"                       /* (Rurounik: 4U/4U+ NFC over Bluetooth, BUMP) */
 #include "irlink.h"                         /* (2026-12-20: infrared between boards over ESP-NOW) */
@@ -67,11 +68,12 @@
 #include "tc.h"
 #include "plus_wire.h"
 #define TN_PLUS_TASK 1
+#define TN_MEETS_TASK 1
 #define TN_4U_TASK 1
 static char u4_offer,u4_dismiss;
 static bool u4_request;
 #include "u4_dress.h"
-#define TN_REVISION "R97"
+#define TN_REVISION "R98"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -80,6 +82,7 @@ static uint8_t id_kind;
 static char id_offer;
 extern bool irl_id_idle(void);
 typedef struct { bool touch,down; int64_t a; } PlusInput;
+static void on_menu(void *arg);
 static bool plus_poll(PlusInput *input,int64_t now,bool allowed);
 static void plus_service(void);
 static void plus_dispatch(void (*fn)(void *),void *arg);
@@ -7982,6 +7985,7 @@ static void t18_emu_task(void *arg)
                 int64_t s0_ = esp_timer_get_time();
                 if (dg_last && s0_ - dg_last > dg_gap) dg_gap = s0_ - dg_last;   /* (2026-12-03 diagnostics) */
                 t18link_service();                          /* phone BLE or automatic native UART bridge */
+                __atomic_store_n(&plus_offer,t18link_wifi_ready(),__ATOMIC_RELEASE);
                 if (peer_strip_request && !t18link_on()) t18_peer_strip(false);
                 if (peer_lock != t18link_peer_active()) {
                     peer_lock=t18link_peer_active();
@@ -8244,7 +8248,16 @@ static void t18_emu_task(void *arg)
             }   }
             /* pet picture (2026-12-14): a look every second until there is a good picture, then every 30 s (the newest one is
              * saved; growing up shows); none while the screen is off or the pet is out */
-        if (s_emu_job) { s_emu_job(s_emu_job_arg); s_emu_job = NULL; s_emu_job_done = true; }
+        if (s_emu_job) {
+            s_emu_job(s_emu_job_arg);
+            if(plus_reanchor){
+                last=adapt_t=esp_timer_get_time();owed=0;ad_busy=0;
+                key_hold=false;gmask=0;gm_until=0;
+                t18_note=(StableNote){0};
+                plus_reanchor=false;
+            }
+            s_emu_job=NULL;s_emu_job_done=true;
+        }
         now = esp_timer_get_time();
         if (now - st_t0 >= 3000000) {
             double wall = (double)(now - st_t0) / 1e6;
@@ -8510,6 +8523,7 @@ static bool t18_start(const char *filename)
     }
     s_wg_hybrid=t18g_wonder();
     if (s_wg_hybrid) ESP_LOGI(TAG,"WG R22 | ARM + M!X | prepared rows + internal DMA");
+    __atomic_store_n(&plus_offer,false,__ATOMIC_RELEASE);
     s_t18 = true;
     snprintf(s_game_file, sizeof s_game_file, "%s", filename);
     {   /* (2026-12-21) which model this really is, from the pet data address (the same in all versions of each model) */
@@ -9940,7 +9954,7 @@ static void game_loop_run(void)
             if ((s_keys & 4) && !(tn4u_last_keys & 4) && tn4u_ble_busy()) tn4u_ble_cancel();
             tn4u_last_keys = s_keys;
         }
-        if(s_emu && !s_t18 && !s_cls && (s_emu->dev.nfc_pn512 || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))) &&
+        if((s_t18 || (s_emu && !s_cls && (s_emu->dev.nfc_pn512 || s_date_plus || (id_kind && (s_bar_game==3 || s_bar_game==2))))) &&
            plus_poll(&online_plus,now,!scr_off && !qm_hold && !c_block)){
             qm_hold=s_keys;
             continue;
@@ -18283,6 +18297,7 @@ static void settings_menu(void)
 #pragma GCC pop_options
 #include "dmc_session.inc"
 #include "plus_online.inc"
+#include "t18_online.inc"
 #include "tamagezi_session.inc"
 #include "digivice_session.inc"
 #include "nano_session.inc"
