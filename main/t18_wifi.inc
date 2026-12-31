@@ -4,16 +4,37 @@
 #include "t18_wifi.h"
 #include <string.h>
 
-bool t18link_wifi_ready(void)
+// Guest time only. Time spent typing the PIN cannot arm a paused ROM.
+unsigned t18link_wifi_age(void)
 {
-    if((state!=ACTIVE && state!=OPENING) || phone || t18ble_on() ||
-       overflow || read_bytes || completed || (air.rx && nest_ir_count(air.rx)) ||
-       t18g_ble_discoverable())return false;
+    if(!wait_cycle)return 0;
+    uint64_t age=t18g_cycles()-wait_cycle;
+    return age>=2ULL*T18G_HZ?2000u:(unsigned)age/(T18G_HZ/1000u);
+}
+
+static bool on_offer(void)
+{
+    // Wonder Garden enters the native wait screen and enables RX well
+    // before the second UART setup. Expose the gesture on the first one.
+    // Never wake ESP-NOW or accept a stale request outside the dispatcher.
+    if(state==CLOSING || phone || completed || (state==IDLE && pending) || overflow || read_bytes ||
+       (air.rx && nest_ir_count(air.rx)) || t18ble_on())return false;
+    if(state==IDLE && !t18g_ir_rx_enabled())return false;
     char activity=t18g_ir_activity();
+    if(!activity || t18g_ble_discoverable())return false;
+    if(state==IDLE)return !sent_bytes && !saved;
     // Invite and Meets-to-M!X briefly disable RX for each discovery burst. Keep the offer
     // continuous while sending XIDs so an 800 ms A hold can finish.
     if((activity=='I' || activity=='L' || activity=='D') && (saved || sent_bytes))return true;
-    return activity && !sent_bytes && !saved && t18g_ir_rx_enabled();
+    return !sent_bytes && !saved && t18g_ir_rx_enabled();
+}
+
+bool t18link_wifi_ready(void)
+{
+    bool ready=on_offer();
+    if(!ready)wait_cycle=0;
+    else if(!wait_cycle)wait_cycle=t18g_cycles();
+    return ready;
 }
 
 bool t18_wifi_begin(T18Wifi *w,bool host)
@@ -30,7 +51,16 @@ bool t18_wifi_begin(T18Wifi *w,bool host)
     w->tx.capacity=w->rx.capacity=ON_CAP;
     air=(NestNowView){.tx=&w->tx,.rx=&w->rx,.paired=true};
     fast=true;
+    w->press_ms=950;
     if(w->mix_tick)return true;
+    // RX comes up before the ON/Meets wait handler. Prime the listener
+    // alongside the initiator, never blocking the UI or delaying an
+    // already-ready listener. Automatic discovery retains native timing.
+    if(w->age_ms<1200 && w->activity!='I' && w->activity!='L' && w->activity!='D'){
+        unsigned lead=1200-w->age_ms;
+        if(!host)w->delay=lead;
+        else if(lead>w->press_ms)w->press_ms=lead;
+    }
     t18g_set_cpu_k(4);
     t18g_radio_busy(true);
     return true;
@@ -222,7 +252,7 @@ static int on_advance(T18Wifi *w)
         tx_budget=ON_CAP-nest_ir_count(&w->tx);
         // Meets-to-M!X, Invite and the Gift surprise start discovery themselves.
         bool automatic=w->activity=='I' || w->activity=='s' || w->activity=='L' || w->activity=='D';
-        if(!on_tick(w,w->host && !automatic && w->ms>=950 && w->ms<1070?2:0))return ON_ERROR;
+        if(!on_tick(w,w->host && !automatic && w->ms>=w->press_ms && w->ms<w->press_ms+120?2:0))return ON_ERROR;
         if(w->delay){w->delay--;continue;}
         unsigned n=nest_ir_count(&w->tx);
         if(w->final && w->idle>=32 && !n && !nest_ir_count(&w->rx))

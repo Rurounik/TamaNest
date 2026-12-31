@@ -250,7 +250,14 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
     if(input->touch!=offer){
         input->touch=offer;
         if(offer)s_touch_game=true;
-        if(!s_shotbar_on)touch_enable(offer);
+        input->warm=0;
+        if(!s_shotbar_on){
+            if(offer && s_t18){
+                // Keep keys and the game loop running during touch startup.
+                gpio_set_level(BSP_LCD_TOUCH_RST,1);
+                input->warm=esp_timer_get_time()+120000;
+            }else touch_enable(offer);
+        }
 #ifdef TN_4U_TASK
         if((four || mix_input) && offer){
             input->down=true;
@@ -260,7 +267,12 @@ static bool plus_poll(PlusInput *input,int64_t now,bool allowed)
         if(!offer)s_touch_game=false;
     }
     int x=0,y=0;
-    bool finger=offer && touch_panel(&x,&y);
+    if(input->warm && now>=input->warm){
+        touch_ready(true);
+        input->down=true;
+        input->warm=0;
+    }
+    bool finger=offer && !input->warm && touch_panel(&x,&y);
     bool tap=finger && !input->down && !s_keys && !s_btn_mask;
     input->down=finger;
     bool hold=dc_net_hold(&input->a,offer,s_keys,now);

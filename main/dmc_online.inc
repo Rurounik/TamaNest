@@ -50,6 +50,12 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
     if(mode>='2' && mode<='4')return true;
     bool held=true,pad=mode=='W',redraw=true;
     int focus=0,n=0;
+#ifdef TN_MEETS_TASK
+    const bool quick=s_t18 && (mode=='Z' || mode=='K');
+    int old_focus=-1,old_count=0;
+#else
+    const bool quick=false;
+#endif
     int64_t end=esp_timer_get_time()+90000000;
     while (esp_timer_get_time()<end && !s_power_req && !s_low_exit){
         if(redraw){
@@ -95,9 +101,20 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
                     else vlcd_text(x+16,y+12,k==9?"DEL":"OK",2);
                 }
             }
-            vlcd_present();redraw=false;
+#ifdef TN_MEETS_TASK
+            if(quick && pad && old_focus>=0){
+                on_pad_mask=on_pad_delta(old_focus,old_count,focus,n);
+                if(on_pad_mask)vlcd_present();
+                on_pad_mask=0;
+            }else vlcd_present();
+            old_focus=pad?focus:-1;old_count=n;
+#else
+            vlcd_present();
+#endif
+            redraw=false;
         }
-        vTaskDelay(pdMS_TO_TICKS(10)?pdMS_TO_TICKS(10):1);
+        unsigned interval=pdMS_TO_TICKS(quick?4:10);
+        vTaskDelay(interval?interval:1);
         uint8_t key=keys_poll();
         int x=0,y=0;
         bool down=touch_panel(&x,&y);
