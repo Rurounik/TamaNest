@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1080" height="218" viewBox="0 0 1080 218" role="img" aria-labelledby="title desc">
+<title id="title">Rurounik</title>
+<desc id="desc">Two pocket pets in a mint and a coral handheld under the stars.</desc>
+<defs>
+  <linearGradient id="sky" x2="0" y2="1">
+    <stop stop-color="#121634"/><stop offset=".7" stop-color="#282459"/><stop offset="1" stop-color="#58418c"/>
+  </linearGradient>
+  <linearGradient id="snow" x2="0" y2="1">
+    <stop stop-color="#fffff6"/><stop offset=".6" stop-color="#f4fff8"/><stop offset="1" stop-color="#c2f6ec"/>
+  </linearGradient>
+  <pattern id="grid" width="5" height="5" patternUnits="userSpaceOnUse">
+    <path d="M0 5V0H5" fill="none" stroke="#512550" opacity=".13"/>
+  </pattern>
+  <rect id="bg" width="1080" height="218" rx="21"/>
+  <clipPath id="box"><use xlink:href="#bg"/></clipPath>
+  <path id="spark" d="M-2-10H2V-3H5V-2H10V2H3V5H2V10H-2V3H-5V2H-10V-2H-3V-5H-2Z"/>
+  <g id="stars">
+    <g fill="#71ebda"><use xlink:href="#spark" x="232" y="78"/><use xlink:href="#spark" x="423" y="26" transform="translate(124 9) scale(.69)"/></g>
+    <g fill="#ffce81"><use xlink:href="#spark" x="53" y="50"/><use xlink:href="#spark" x="260" y="161"/></g>
+    <path fill="#c2c8ed" d="M29 118h4v4h-4zM80 21h4v4h-4zM208 46h3v3h-3zM249 20h4v4h-4zM223 119h3v3h-3zM339 36h4v4h-4zM319 160h3v3h-3zM324 170h4v4h-4zM481 22h3v3h-3zM449 151h3v3h-3zM155 11h3v3h-3zM481 201h3v3h-3z"/>
+    <path fill="#534888" d="M0 166h24v-12h18v-14h16v14h22v14h48v17h44v-12h49v-11h15v12h13v10h64v-6h18v10h18v14h86v16H0Z"/>
+    <path fill="#312c63" d="M0 178h35v11h34v-10h48v21h84v-11h14v-9h13v20h45v-6h13v12h102v12H0Z"/>
+    <path fill="#181b42" d="M0 201h43v-6h36v7h31v-6h63v7h37v7h88v8H0Z"/>
+  </g>
+  <g id="device">
+    <rect x="-66" y="-80" width="132" height="164" rx="35" fill="#100f29" stroke="#100f29" stroke-width="9"/>
+    <rect x="-66" y="-78" width="132" height="162" rx="34" fill="currentColor"/>
+    <rect x="-66" y="-78" width="132" height="162" rx="34" fill="#191549" opacity=".35"/>
+    <rect x="-66" y="-83" width="132" height="159" rx="34" fill="currentColor"/>
+    <path d="M-59-48Q-59-76-32-76H25" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".47"/>
+    <rect x="-52" y="-66" width="104" height="104" rx="20" fill="#161839" stroke="#1c2050" stroke-width="5"/>
+    <rect x="-44" y="-58" width="88" height="88" rx="13" fill="#fcfcf4"/>
+    <rect x="-44" y="-58" width="88" height="88" rx="13" fill="currentColor" opacity=".54"/>
+    <rect x="-44" y="-58" width="88" height="88" rx="13" fill="url(#grid)"/>
+    <g stroke="#261c48" stroke-width="4" fill="#fff3d9"><circle cx="-30" cy="57" r="9"/><circle cy="57" r="9"/><circle cx="30" cy="57" r="9"/></g>
+  </g>
+  <g id="word" shape-rendering="crispEdges"><path fill="url(#snow)" d="M0 0h4v1H0zM6 0h1v1H6zM10 0h1v1H10zM12 0h4v1H12zM19 0h3v1H19zM24 0h1v1H24zM28 0h1v1H28zM30 0h1v1H30zM34 0h1v1H34zM36 0h5v1H36zM42 0h1v1H42zM46 0h1v1H46zM0 1h1v1H0zM4 1h1v1H4zM6 1h1v1H6zM10 1h1v1H10zM12 1h1v1H12zM16 1h1v1H16zM18 1h1v1H18zM22 1h1v1H22zM24 1h1v1H24zM28 1h1v1H28zM30 1h2v1H30zM34 1h1v1H34zM38 1h1v1H38zM42 1h1v1H42zM45 1h1v1H45zM0 2h1v1H0zM4 2h1v1H4zM6 2h1v1H6zM10 2h1v1H10zM12 2h1v1H12zM16 2h1v1H16zM18 2h1v1H18zM22 2h1v1H22zM24 2h1v1H24zM28 2h1v1H28zM30 2h2v1H30zM34 2h1v1H34zM38 2h1v1H38zM42 2h1v1H42zM44 2h1v1H44zM0 3h4v1H0zM6 3h1v1H6zM10 3h1v1H10zM12 3h4v1H12zM18 3h1v1H18zM22 3h1v1H22zM24 3h1v1H24zM28 3h1v1H28zM30 3h1v1H30zM32 3h1v1H32zM34 3h1v1H34zM38 3h1v1H38zM42 3h2v1H42zM0 4h1v1H0zM2 4h1v1H2zM6 4h1v1H6zM10 4h1v1H10zM12 4h1v1H12zM14 4h1v1H14zM18 4h1v1H18zM22 4h1v1H22zM24 4h1v1H24zM28 4h1v1H28zM30 4h1v1H30zM33 4h2v1H33zM38 4h1v1H38zM42 4h1v1H42zM44 4h1v1H44zM0 5h1v1H0zM3 5h1v1H3zM6 5h1v1H6zM10 5h1v1H10zM12 5h1v1H12zM15 5h1v1H15zM18 5h1v1H18zM22 5h1v1H22zM24 5h1v1H24zM28 5h1v1H28zM30 5h1v1H30zM33 5h2v1H33zM38 5h1v1H38zM42 5h1v1H42zM45 5h1v1H45zM0 6h1v1H0zM4 6h1v1H4zM7 6h3v1H7zM12 6h1v1H12zM16 6h1v1H16zM19 6h3v1H19zM25 6h3v1H25zM30 6h1v1H30zM34 6h1v1H34zM36 6h5v1H36zM42 6h1v1H42zM46 6h1v1H46z"/></g>
+</defs>
+<g clip-path="url(#box)">
+  <use xlink:href="#bg" fill="url(#sky)"/>
+  <use xlink:href="#stars"/><use xlink:href="#stars" transform="translate(1080 0) scale(-1 1)"/>
+  <g transform="translate(137 106) rotate(-9)">
+    <use xlink:href="#device" color="#50e5ce"/>
+    <g transform="translate(-35 -44) scale(5)"><path fill="#19204a" d="M3 0h2v1H3zM9 0h2v1H9zM2 1h1v1H2zM5 1h1v1H5zM8 1h1v1H8zM11 1h1v1H11zM2 2h1v1H2zM5 2h4v1H5zM11 2h1v1H11zM1 3h1v1H1zM12 3h1v1H12zM1 4h1v1H1zM12 4h1v1H12zM0 5h1v1H0zM4 5h1v1H4zM9 5h1v1H9zM13 5h1v1H13zM0 6h1v1H0zM4 6h1v1H4zM9 6h1v1H9zM13 6h1v1H13zM0 7h1v1H0zM6 7h2v1H6zM13 7h1v1H13zM1 8h1v1H1zM12 8h1v1H12zM2 9h1v1H2zM11 9h1v1H11zM2 10h1v1H2zM5 10h4v1H5zM11 10h1v1H11zM3 11h2v1H3zM9 11h2v1H9z"/>
+<path fill="#f7ffff" d="M3 1h2v1H3zM9 1h2v1H9zM3 2h2v1H3zM9 2h2v1H9zM2 3h10v1H2zM2 4h10v1H2zM1 5h3v1H1zM5 5h4v1H5zM10 5h3v1H10zM1 6h3v1H1zM5 6h4v1H5zM10 6h3v1H10zM1 7h2v1H1zM4 7h2v1H4zM8 7h2v1H8zM11 7h2v1H11zM2 8h10v1H2zM3 10h2v1H3zM9 10h2v1H9z"/>
+<path fill="#ff879b" d="M3 7h1v1H3zM10 7h1v1H10z"/>
+<path fill="#99f2dd" d="M3 9h8v1H3z"/></g>
+  </g>
+  <g transform="translate(943 106) rotate(9)">
+    <use xlink:href="#device" color="#ff8598"/>
+    <g transform="translate(-35 -44) scale(5)"><path fill="#271a49" d="M3 0h2v1H3zM9 0h2v1H9zM2 1h1v1H2zM5 1h1v1H5zM8 1h1v1H8zM11 1h1v1H11zM1 2h1v1H1zM5 2h1v1H5zM8 2h1v1H8zM12 2h1v1H12zM1 3h1v1H1zM4 3h6v1H4zM12 3h1v1H12zM2 4h1v1H2zM11 4h1v1H11zM1 5h1v1H1zM12 5h1v1H12zM0 6h1v1H0zM4 6h1v1H4zM9 6h1v1H9zM13 6h1v1H13zM0 7h1v1H0zM4 7h1v1H4zM9 7h1v1H9zM13 7h1v1H13zM0 8h1v1H0zM6 8h2v1H6zM13 8h1v1H13zM1 9h1v1H1zM12 9h1v1H12zM2 10h1v1H2zM5 10h4v1H5zM11 10h1v1H11zM3 11h2v1H3zM9 11h2v1H9z"/>
+<path fill="#ffefb2" d="M3 1h2v1H3zM9 1h2v1H9zM2 2h1v1H2zM4 2h1v1H4zM9 2h1v1H9zM11 2h1v1H11zM2 3h2v1H2zM10 3h2v1H10zM3 4h8v1H3zM2 5h10v1H2zM1 6h3v1H1zM5 6h4v1H5zM10 6h3v1H10zM1 7h1v1H1zM3 7h1v1H3zM5 7h1v1H5zM8 7h1v1H8zM10 7h1v1H10zM12 7h1v1H12zM1 8h4v1H1zM9 8h4v1H9zM2 9h3v1H2zM9 9h3v1H9zM3 10h2v1H3zM9 10h2v1H9z"/>
+<path fill="#ff9d83" d="M3 2h1v1H3zM10 2h1v1H10zM2 7h1v1H2zM11 7h1v1H11z"/>
+<path fill="#fffcef" d="M6 7h2v1H6zM5 8h1v1H5zM8 8h1v1H8zM5 9h4v1H5z"/></g>
+  </g>
+  <path fill="#ff8497" d="M526 19h10v4h8v-4h10v4h4v10h-4v4h-4v4h-5v5h-10v-5h-5v-4h-4v-4h-4V23h4z"/>
+  <path fill="#ffe1c5" d="M527 24h6v4h-6z"/>
+  <use xlink:href="#word" transform="translate(258 67) scale(12 11)" opacity=".34"/>
+  <use xlink:href="#word" transform="translate(258 61) scale(12 11)"/>
+  <text x="543" y="186" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" letter-spacing="6" fill="#afeedf">VIRTUAL PET EMULATOR</text>
+</g>
+</svg>

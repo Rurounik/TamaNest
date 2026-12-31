@@ -1,3 +1,336 @@
+# Changes
+
+[Current downloads](../README.md#r100-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
+
+The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R100 guide](GUIDE.md).
+
+## R100 · ON and Meets
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r100) · [Source](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r100) · [Firmware builds](https://github.com/Rurounik/TamaNest/actions/runs/52882200016) · [Connection tests](https://github.com/Rurounik/TamaNest/actions/runs/52882200073)
+
+- Keeps a small translation cache available during Wi-Fi sessions and restores extra memory in separate blocks when necessary. Leaving the game no longer depends on allocating one large block again.
+- Gives the AMOLED display buffer priority on return from a room. Reduces background polling and skips copies of frames hidden by the connection panel.
+- Handles a new infrared address on repeat visits. A targeted fix lets Sanrio Meets EN R37 RC1 read its diary message after a visit without changing the ROM file.
+
+## R99 · 4U and 4U+ pairing
+
+Pair by six-digit code first, then confirm the activity and the roles on the two devices. Opening the connection screen now waits for a fresh tap. The **4U WI-FI** quick menu entry is available for receiving at home.
+
+## R98 · ON and Meets online
+
+Adds Wi-Fi rooms for playdates, presents, marriage, travel and Tama Pet. Transfers use the original games' messages. The devices wait for both sides to finish before applying changes.
+
+## R97 · Dress Up
+
+The second 4U or 4U+ contact can reuse the first room for up to four minutes. The radio is released while players choose an outfit.
+
+## R96 · 4U and 4U+ online
+
+Adds two-device rooms for supported NFC activities, including greetings, photos, exchanges, Dress Up and proposals. A cancelled session restores the staged changes.
+
+## R95 · Hexagontchi
+
+Adds pairing with iD, Lovely Melody and iD L through the compatible in-game connection menus.
+
+## R94 · Cross-model connections
+
+Adds P’s and iD L **PLAY** and **PROPOSE**, plus the connection between iD L and Plus Color. The P’s iD L menu accepts touch to create or join a room.
+
+## R93 · More P’s activities
+
+Adds two-player **EXCHANGE**, **PROPOSE** and **VISIT**, including the return contact. Group **PLAY** remains available to two, three or four players.
+
+## R92 · Tamagotchi P's online
+
+Play HIDESEEK or COOKING over Wi-Fi with two, three or four devices.
+In PLAY the host picks INVITE and one to three friends. Each friend picks
+GO PLAY. Hold A for 0.8 seconds or tap at the connection prompt. The host
+presses B once the room is full. Local ESP-NOW still pairs two devices.
+
+[Room codes, controls, updates and tests](R92_ONLINE.md)
+
+## R91 · AMOLED TLS 008D
+
+Update AMOLED 2.16 first if creating or joining a room stops at TLS 008D.
+LCD 1.54 can stay on R90. R91 uses the same optimized room protocol and
+keeps the LCD keyboard touch controls.
+
+[Wi-Fi memory fix, application-only updates and hardware checks](R91_ONLINE.md)
+
+## R90 · repeat iD and iD L connections
+
+Use R90 or R91 on both consoles for online iD and iD L play. This fixes a
+SYNC ERROR on repeat connections, including Princess Spacy and 15th
+Anniversary. It keeps the optimized transfer and LCD keyboard touch.
+
+At STAND BY, hold A for 0.8 seconds or tap the screen.
+Select iD L on both iD L games.
+Select iD on both sides when pairing with an original iD or Lovely Melody.
+
+[Menus, transfer behavior and verification](R90_ONLINE.md)
+
+## R89 · Faster iD transfers
+
+The firmware handles acknowledgements locally and exchanges the game data in larger blocks. It also enables touch on the LCD Wi-Fi keyboard. [R89 notes](R89_ONLINE.md)
+
+## R88 · iD and iD L online
+
+The first version of the iD room protocol covered iD, Lovely Melody and iD L. The optimized protocol replaced this version. [Archived R88 test notes](R88_ONLINE.md)
+
+## R87 LCD 1.54 · Plus Color online
+
+R87 is an LCD-only firmware fix for TLS 008D. An AMOLED 2.16 running R86
+can host or join an R87 LCD room. The server, room code, local ESP-NOW
+controls and native connection modes are unchanged.
+
+The LCD uses its reserved snapshot buffer while gameplay and autosaving
+are parked. It makes room in internal RAM for Wi-Fi and TLS by moving
+the running Plus Color state into PSRAM for the exchange, then tries to
+restore fast memory. A failed allocation leaves the working game intact.
+A pre-upgrade TLS allocation error can trigger one fresh connection.
+Certificate and hostname checks remain enabled. A started session never
+gets replayed. Run FAST_UPDATE_LCD.cmd from R86 with the incremental
+files, or select the LCD image for an ESPConnect full flash.
+
+[Plus Color and Hexagontchi pairing](R86_ONLINE.md)
+
+## R86 · Plus Color and Hexagontchi online
+
+Choose the usual connection in each game. At STAND BY, touch the screen
+or hold A for 0.8 seconds, then choose HOST or JOIN. Both players need R86.
+Use TMGC+COLOR to pair a Hexagontchi with a Plus Color and HEXAGONTCHI
+to pair two Hexagontchis. Direct B still starts local ESP-NOW.
+
+[Pairing, supported modes and troubleshooting](R86_ONLINE.md)
+
+## R85 · Digimon Color and Pendulum Color online
+
+Both players need R85. At the native BATTLE waiting screen, touch the
+screen or hold A for 0.8 seconds, choose HOST or JOIN and share the
+six digits. Either player can press B once both are connected.
+Pressing B directly in the original game still selects local ESP-NOW.
+
+[Pairing, troubleshooting and test coverage](R85_ONLINE.md)
+for AMOLED 2.16 and LCD 1.54. The new relay uses one secure WebSocket
+per device and a Cloudflare Durable Object per active room.
+
+## R84 · Online rooms over HTTPS
+
+[Room setup and troubleshooting](R84_ONLINE.md) for Digimon Color and
+Pendulum Color on AMOLED and LCD. Online uses a persistent HTTPS client,
+with the previous secure WebSocket as a pre-registration fallback.
+Pressing B directly at BATTLE still starts local ESP-NOW.
+
+## R83 · Digimon Color and Pendulum Color
+
+Touch the battle waiting screen or hold A to open HOST / JOIN.
+Press B directly on the original screen for local ESP-NOW.
+The [R83 guide](R83_ONLINE.md) covers pairing, supported modes,
+the relay and reproducible tests for both AMOLED and LCD.
+
+## R82 · Classics
+
+The [R82 controls](R82_CLASSICS.md) keep the native physical order
+for Super Gyaoppi and Nikko. The other five pets use A for next, B for
+confirm and C for back, with additional AMOLED touch directions and LCD
+shortcuts. R81 saves, ROMs and skins are compatible.
+
+## R81 · Classics
+
+The [R81 guide](R81_CLASSICS.md) covers the in-game C command on
+AMOLED and the display and button timing fixes for Prince & Princess
+and Apollo 8 on both boards. The R79 saves and R80 skins still work.
+
+## R80 · Classics
+
+The [R80 guide](R80_CLASSICS.md) covers the new AMOLED controls,
+LCD button shortcuts, screen updates and microSD artwork for the seven pets.
+This test branch keeps the R79 save format and the original game clocks.
+
+## R79 · Classics
+
+Test firmware for AMOLED 2.16″ and LCD 1.54″. This branch adds Super Gyaoppi,
+Big Cat, three Apollo pets, Elfin Twins and Nikko on top of R78.
+See the [R79 guide](R79_CLASSICS.md) for installation, controls, ROM identification,
+LightSleep, care tools and the remaining on-device tests. No game ROMs are bundled.
+
+## R78 · ESP-NOW test firmware for AMOLED 2.16″ and LCD 1.54″
+
+Based on [R77](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77).
+R78 frees internal memory for ESP-NOW, retries failed radio startup before
+pairing and accommodates a later second player on the battle screen.
+The R77 Digivice optimizations, button layout and save formats are retained.
+
+The [R78 source](https://github.com/Rurounik/TamaNest/tree/f399d6a0b52144dc7353b4c29d6cf2a1405fe8f7)
+builds both boards with ESP-IDF 6.1. Choose `01_BUILD_AMOLED.cmd`, `01_BUILD_LCD.cmd`
+or `01_BUILD_INCREMENTAL.cmd` for both. The first build after R69 can take longer
+because the generated configuration now limits routine logs to warnings and errors.
+The menu and file tools are built for size. Both original 3 MiB OTA slots remain in place.
+
+### Guia rápido da R78
+
+O [relatório do Digivice](R77_DIGIVICE.md) explica os testes de desempenho
+e como medir o 25th e o D-3 no aparelho. O incremental da R78 parte da R77 completa.
+
+Extraia o incremental sobre a pasta do projeto R77, com o projeto fechado. Use o CMD
+da sua tela. O resultado completo fica em `build/ESPConnect/`. Para atualizar só o
+aplicativo em uma placa já configurada com a R77, use `FAST_UPDATE.cmd` no AMOLED
+ou `FAST_UPDATE_LCD.cmd` no LCD. A imagem completa para ESPConnect é gravada em
+`0x0` e pode redefinir configurações e a seleção do slot OTA. Faça uma cópia do cartão
+antes do primeiro teste, em especial de `saves/` e do Bank.
+
+Para batalhar com o Pendulum Color, selecione **LINK → VS OTHERS** no Digivice
+e **BATTLE → CONNECT → DIGIMON** no Pendulum. Quando os dois mostrarem
+**BATTLE**, aperte **B** em um deles. A opção **PENDULUM** usa outro protocolo.
+O [guia de conexões](R70_DEVICES.md#esp-now-battles) inclui os outros modos.
+O monitor `tests/DIGIVICE_USB.cmd` também aceita os eventos do rádio do Tamagezi.
+
+Em **Settings → ROMs → ROM Folders**, o padrão é **AUTO**. Se você já usava
+**OFF**, essa escolha continua valendo. AUTO procura as ROMs reconhecidas na raiz do
+microSD e em subpastas, inclusive dentro de `roms/`. A busca acontece ao montar o cartão,
+ao voltar de File Transfer e pelo comando **Rescan SD**. Ele força uma nova identificação
+e informa as contagens de jogos, mudanças, conflitos e erros. OFF só lista jogos
+dentro de `roms/` e mantém as ROMs onde estão.
+
+| Aparelhos | Pasta de destino no microSD |
+| --- | --- |
+| Digivice 25th, D-3 e D-Ark | `roms/COLOUR DIGIMON/DIGIVICE/` |
+| Tamagezi EN | `roms/COLOUR VPETS/` |
+| Digimon Color e Pendulum Color, com Bank e Digidex | `roms/COLOUR DIGIMON/DMC/` e `roms/COLOUR DIGIMON/PENC/` |
+| Nano Blue Lock | `roms/COLOUR TMGC/NANO/` |
+| P’s, Station e Pocket Designer | `roms/COLOUR TMGC/PS/` |
+| ON, Meets e Some | `roms/COLOUR TMGC/ON/` |
+| M!X | `roms/COLOUR TMGC/MIX/` |
+| Plus Color e Hexagontchi | `roms/COLOUR TMGC/COLOR/` |
+| iD, iD L, 4U e 4U+ | Subpastas `ID/`, `IDL/`, `4U/` e `4UPLUS/` de `roms/COLOUR TMGC/` |
+| Tamagotchi clássicos | `roms/CLASSIC TMGC/` |
+| Digimon clássicos, D-Power e D-Tector | `roms/CLASSIC DIGIMON/` |
+| Pocket Pikachu 1 e 2, Pokémon Breeder mini | `roms/CLASSIC OTHER/` |
+
+A identificação usa o conteúdo do arquivo. A mudança de pasta preserva o nome
+e os bytes originais. Os saves continuam associados ao nome base. Evite trocar esse
+nome depois de começar a jogar. Para nomes acima de 63 bytes, o firmware cria uma
+chave curta estável para os saves e mantém o nome completo no cartão. Dois arquivos
+com o mesmo nome base podem compartilhar a mesma chave. Nessa situação o segundo
+fica no lugar e o aparelho informa o conflito no Rescan SD. Uma falha de gravação
+mantém a origem disponível para leitura.
+
+O scanner aceita imagens descompactadas. Arquivos desconhecidos ficam onde estão.
+Pastas de dados como `saves/`, `bios/`, `dlc/`, `skins/`, `backup/`, `backups/`,
+`exports/`, `update/` e entradas ocultas que começam com ponto ficam de fora.
+Uma pasta com sublinhado inicial entra na busca. O limite do catálogo é de 256 jogos
+coloridos e 64 clássicos. Os caminhos completos devem ter menos de 512 bytes.
+O nome ainda pode ajudar a mostrar idioma ou edição em variantes sem assinatura
+cadastrada. A edição do ON/Meets também pode ser aprendida ao iniciar o jogo.
+
+O Digivice e o Tamagezi usam o arquivo do cartucho. Digimon Color e Pendulum Color
+continuam precisando das respectivas BIOS em `bios/`. Para os controles, detalhes de
+conexão e gerenciamento do Bank, veja o [guia dos aparelhos](R70_DEVICES.md).
+Use apenas ROMs dos seus próprios aparelhos.
+
+## R77 · Digivice and Tamagezi
+
+[Release](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r77) · [Test report](R77_DIGIVICE.md)
+
+The AMOLED 2.16″ and LCD 1.54″ builds include Digivice, Tamagezi and the ON / Meets improvements. Based on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7).
+
+| Waveshare ESP32-S3 | Full USB image for ESPConnect | Incremental build | App-only update |
+| --- | --- | --- | --- |
+| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
+| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
+
+[R77 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/TamaNest_R77_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r77/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r77)
+
+> [!IMPORTANT]
+> Back up your microSD saves before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset settings. Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R77.
+
+### Digivice development
+
+[Device guide](R70_DEVICES.md) · [R71](R71_DIGIVICE.md) · [R72](R72_DIGIVICE.md) · [R73](R73_DIGIVICE.md) · [R74](R74_DIGIVICE.md) · [R75](R75_DIGIVICE.md) · [R76](R76_DIGIVICE.md)
+
+## R69 · ON and Meets
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r69)
+
+- Smooth mode presents complete frames. With Fast Menus enabled, the first home navigation frame can finish earlier. The normal walking pace and the ROM's skip controls remain in place.
+- The emulator handles repeated checks of inactive timers and unchanged input flags in fewer steps. This reduces CPU work during gameplay, including the dress minigame.
+- The two boards share the T18 core, fast item writes, Moon Terrace lookup improvements and the M!X-style audio path. ESP-NOW and Bluetooth remain available.
+- Host tests covered ON Wonder Garden and translated Fantasy Meets, including rapid button presses and R68 save compatibility. Physical board testing is still pending.
+
+### Instalação da época
+
+1. Faça uma cópia dos saves no microSD. Baixe apenas o BIN correspondente à sua tela.
+2. Grave por USB no ESPConnect em **`0x0`**. A instalação completa pode redefinir configurações. Os BINs completos não servem para atualização pelo cartão SD.
+3. Confira **RUROUNIK R69** no menu inicial. Em **Settings → Update**, a versão da base continua 1.18.0. Para o ON/Meets, use **Smooth** com **Fast Menus** ligado.
+
+Para compilar no Windows com ESP-IDF 6.1, extraia o ZIP de fontes. Execute `00_PREPARAR.cmd` uma vez e escolha o comando da sua placa ou `01_BUILD_INCREMENTAL.cmd` para as duas placas. Os BINs completos ficam em `build/ESPConnect/`. Os comandos FAST_UPDATE gravam apenas o aplicativo em uma instalação compatível.
+
+## Earlier editions
+
+**[R58 · Nano Blue Lock and Digivice Color Evolution](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r58)** · [AMOLED 2.16″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r58/TamaNest_AMOLED216.bin) · [LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r58/TamaNest_LCD154.bin) · [Source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r58/TamaNest_R58_Source.zip)
+
+**[R41 · Pocket Designer, Digivice and Colour VPets](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r41)** · [AMOLED 2.16″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_AMOLED216.bin) · [LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_LCD154.bin) · [Source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r41/TamaNest_R41_Source.zip)
+
+**[R15 · Digimon Bank and Digidex](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.16.2-r15)** · [AMOLED 2.16″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_AMOLED216.bin) · [LCD 1.54″](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_LCD154.bin) · [Source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.16.2-r15/TamaNest_R15_Source.zip)
+
+[R26 PIX13 · AMOLED 2.16″](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-pix13) · [R45 · LCD 1.54″](https://github.com/Rurounik/TamaNest/tree/e46c6630b7f2314143b66f4b0c330489227dc3c9)
+
+<details>
+<summary>Downloads, guides and features for R26 PIX13 and R45</summary>
+
+### [R26 PIX13](https://github.com/Rurounik/TamaNest/releases/tag/amoled-r26-pix13)
+
+**AMOLED 2.16″** &nbsp; · &nbsp; 22 December 2026 &nbsp; · &nbsp; [**Full source ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix13/Rurounik_R45_AMOLED216_R26_PIX13_Fontes.zip) &nbsp; · &nbsp; [**Incremental ZIP ↓**](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix13/Rurounik_R45_AMOLED216_R26_PIX13_Incremental.zip)
+
+**AMOLED highlights**
+
+- **M!X** checks the clock, pet and call timers before sleeping. On battery, leave game speed at **1×** and let the game turn its screen off.
+- **Digimon Color and Pendulum Color** wake just before the next minute. Turn on **GAME → CLOCK SYNC** to keep the game aligned with the board after sleep and Quick Menu pauses.
+- **Pendulum Color** filters repeated motion and plays a shake sound when the game registers a hit.
+- **Pix Wave 2 and Party** support timed sleep, button and touch wake, full-screen gestures and the virtual camera.
+
+[Guia do PIX13 em português](https://github.com/Rurounik/TamaNest/blob/amoled-r26-pix13/docs/LEIA_ME_DigiNOW2.md)
+
+**Updating from PIX5 through PIX12?** Extract the incremental ZIP over your AMOLED project folder. Keep the SDK, build cache and microSD. Close the serial monitor, connect one board and run `MULTIBOOT_BUILD_UPDATE_FAST.cmd`. For earlier versions, start with the full source ZIP.
+
+[M!X sleep](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#mx-light-sleep) · [Pix controls](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#pix-controls) · [Audio and USB diagnostics](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#pix-audio-and-usb-diagnostics) · [Digimon controls](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#digimon-controls) · [Tamagotchi Friends](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#tamagotchi-friends)
+
+### R26 PIX13 and R45 downloads
+
+| Waveshare display | Edition | Get the source | Set up |
+| --- | --- | --- | --- |
+| **AMOLED 2.16″** · 480 × 480 | [R26 PIX13](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13) | [Download ZIP](https://github.com/Rurounik/TamaNest/releases/download/amoled-r26-pix13/Rurounik_R45_AMOLED216_R26_PIX13_Fontes.zip) | [Windows guide](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#build-on-windows) |
+| **LCD 1.54″** · 240 × 240 | [R45](https://github.com/Rurounik/TamaNest/tree/e46c6630b7f2314143b66f4b0c330489227dc3c9) | [Download ZIP](https://github.com/Rurounik/TamaNest/archive/e46c6630b7f2314143b66f4b0c330489227dc3c9.zip) | [Build guide](https://github.com/Rurounik/TamaNest/tree/e46c6630b7f2314143b66f4b0c330489227dc3c9#build-from-source) |
+
+> [!IMPORTANT]
+> Use the ZIP for your display. Both editions above ship as source code and require a build. Bring your own game dumps and any required internal ROMs.
+
+### R26 PIX13 and R45 features
+
+| Feature | AMOLED · R26 | LCD · R45 |
+| --- | --- | --- |
+| R45 Classics | Vintage, Connection and classic Digimon | Vintage, Connection and classic Digimon |
+| Colour Tamagotchi | Plus Color through 4U+, M!X and ON/Meets | Plus Color through 4U+ and ON/Meets |
+| Tamagotchi Pix | Wave 2 and Pix Party (Sonix) | — |
+| Digimon Color and Pendulum Color | 17 editions | — |
+| Wireless highlights | ESP-NOW for game links, BLE for compatible apps | 4U / 4U+ BLE and Touch Spot |
+
+See [the connection guide](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13#connect-two-handhelds) for local battles and exchanges. The [PIX13 test report](https://github.com/Rurounik/TamaNest/blob/amoled-r26-pix13/docs/TESTES_DigiNOW2.txt) covers simulated sleep, clock accuracy and game connections. Battery life on the physical board still needs measurement.
+
+</details>
+
+### Earlier sources and credits
+
+**Rurounik** is an independent modification of [TamaNest by WavieGotchi](https://github.com/WavieGotchi/TamaNest). The emulator builds on [TamaEmu by maragotchi](https://github.com/maragotchi/tamaemu) and [Paramix Studio by mameise](https://github.com/mameise/Paramix-Studio). R58, R41, R15 and the R26 AMOLED edition use [Fakonov's GPCE4 port and code from MAME](https://github.com/Rurounik/TamaNest/blob/amoled-r26-pix13/components/dmc/ORIGIN.md). The Pix core adapts the Sonix machine from [TamaCube by maragotchi](https://github.com/maragotchi/tamacube/tree/051a652308737c4a21d20c64f2577df758bd77bb/firmware/pix/pc_core) under GPL-3.0.
+
+[R58 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r58) · [R58 notices](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r58/NOTICE.md) · [R41 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r41) · [R41 notices](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r41/NOTICE.md) · [R15 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.16.2-r15) · [R15 notices](https://github.com/Rurounik/TamaNest/blob/wavie-1.16.2-r15/NOTICE.md) · [R26 AMOLED source](https://github.com/Rurounik/TamaNest/tree/amoled-r26-pix13) · [R45 LCD source](https://github.com/Rurounik/TamaNest/tree/e46c6630b7f2314143b66f4b0c330489227dc3c9) · [R69 source](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r69) · [GPL-3.0](../LICENSE) · [Notices](../NOTICE.md)
+
+---
+
+# Original project
+
+The following notes are for the original [TamaNest by WavieGotchi](https://github.com/WavieGotchi/TamaNest). [Back to Rurounik](../README.md)
+
 # TamaNest 1.18.0
 
 ## New
