@@ -337,13 +337,15 @@ TC_SRAM static uint8_t ir_session(Emu *e)
     if (!c || (c - d->a0ram_base >= d->a0ram_size && c - d->ivram_base >= d->ivram_size && c - d->dstram_base >= d->dstram_size)) return 0;
     return ram_peek8(e, c + IR_CTX_STATE);
 }
-// Consult the actual context selected by tc_ir_setup. No queue access:
-// a speculative CPU must never receive or acknowledge a live byte.
+// The 0x3300 transfer buffer is reused after cancel (Lovely Melody).
+// Its old session byte is no idle indicator. Use the live UART, peer IRQ,
+// and pending deadlines here. The worker also checks the exact room HALT,
+// game offer, transport, radio and queues. Do not consume any live bytes.
 bool tc_ir_uart_idle(Emu *e)
 {
     return g_ir.on && g_ir.ctx_ptr && !g_ir.tx_ready_at &&
            e->cycles>=g_ir.rx_next_at && !IOB(IR_TRIG) &&
-           !(IOB(IR_STAT)&1u) && !ir_session(e);
+           !(IOB(IR_STAT)&1u) && !(IOB(0x300277)&8u) && !tc_ir_quiet;
 }
 TC_SRAM static void ir_rx_poll(Emu *e)
 {
