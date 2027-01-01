@@ -3,33 +3,38 @@
 #include "mix_event.h"
 #include "color_rtc.h"
 
-// P's, 4U and 4U+ have different sleep PCs and the same S1C33 RTC. It
+// The iD, iD L, P's and 4U families have different sleep PCs and the same S1C33 RTC. It
 // interrupts once per second. Pet minutes, clock minutes and repeat calls
 // have independent phases. Ask the ROM which interrupt leaves the room.
 #define PS_HALT_HZ 16384u
 #define PS_SETTLE_NS 250000000LL
+static inline bool color_comm_idle(Emu *e,ColorRtc kind)
+{
+    if(kind>=COLOR_RTC_ID)return tc_ir_uart_idle(e);
+    const unsigned comm=kind==COLOR_RTC_4U?0xf8c:kind==COLOR_RTC_4UP?0xe84:0xdb3;
+    return !e->a0ram[comm];
+}
 static inline bool color_sleep_quiet(Emu *e, ColorRtc kind)
 {
-    const unsigned comm=kind==COLOR_RTC_4U?0xf8c:kind==COLOR_RTC_4UP?0xe84:0xdb3;
-    return !(e->lcd.disp_on && e->lcd.sleep_out) && !e->a0ram[comm] &&
-           !e->ioram[0xb15] && !(e->ioram[0x277]&8) && !periph_tone_hz(e);
+    return !(e->lcd.disp_on && e->lcd.sleep_out) && !e->ioram[0xb15] &&
+           !(e->ioram[0x277]&8) && !periph_tone_hz(e) && color_comm_idle(e,kind);
 }
-// At a HALT the PC identifies the exact room loop. During the short
-// replay after waking, keep the same profile through the IRQ handler.
-static inline bool ps_sleep_quiet(Emu *e)
+// The ROM and device have been identified on the live instance. Never
+// look up a reset vector or touch external devices from the preview.
+static bool color_event_ready(Emu *e,ColorRtc kind)
 {
-    return color_sleep_quiet(e,!e->dev.nfc_pn512?COLOR_RTC_PS:
-                             e->pc==0x0240acfc?COLOR_RTC_4U:COLOR_RTC_4UP);
-}
-static bool ps_event_ready(Emu *e)
-{
-    return e && e->dev.ttbr_reset==0x02400000 && !e->dev.ps_unit &&
-           (e->dev.nfc_pn512 ? (e->pc==0x0240acfc || e->pc==0x0240adc0) : e->pc==0x0240bccc) &&
+    return kind && e->pc==color_clocks[kind].halt &&
            e->cmu.mclk_hz==PS_HALT_HZ &&
            (e->ioram[0x1904]&13)==5 && (e->ioram[0x277]&4) &&
            !(e->ioram[0x1908]&2) && !(e->ioram[0x190c]&1) && e->rtc_cyc<1000 &&
-           !e->flash_state && !e->flash_autoselect &&
-           e->cycles==e->last_tick && ps_sleep_quiet(e) && mix_sleep_halted(e);
+           !e->flash_state && !e->flash_autoselect && e->cycles==e->last_tick &&
+           color_sleep_quiet(e,kind) && mix_sleep_halted(e);
+}
+static bool ps_event_ready(Emu *e)
+{
+    if(!e || e->flash_busy || e->flash_autoselect || e->flash_state ||
+       !e->halt_hard || !e->halted || e->dev.ps_unit)return false;
+    return color_event_ready(e,color_rtc_kind(e,mem_read32(e,e->dev.ttbr_reset)));
 }
 
 // Round the first distance up to the first low-speed cycle at the edge.
@@ -55,9 +60,7 @@ static __attribute__((noinline)) unsigned ps_event_run(MixPreview *b,Emu *live,
     b->ticks=b->redraws=0;
     if(!limit || limit>MIX_EVENT_LIMIT || tc_mix_probe || tc_pc_hook ||
        !ps_event_ready(live) || !periph_rtc_get(live))return 0;
-    ColorRtc kind=color_rtc_kind(live,mem_read32(live,0x02400000));
-    if(!kind || (kind==COLOR_RTC_4U && live->pc!=0x0240acfc) ||
-       (kind==COLOR_RTC_4UP && live->pc!=0x0240adc0))return 0;
+    ColorRtc kind=color_rtc_kind(live,mem_read32(live,live->dev.ttbr_reset));
     Emu *e=&b->cpu;
     memcpy(e,live,sizeof *e);
     _Static_assert(sizeof b->pool>=GRAM_H*GRAM_W*sizeof(uint16_t),"P's private display");
@@ -72,7 +75,7 @@ static __attribute__((noinline)) unsigned ps_event_run(MixPreview *b,Emu *live,
     while(done<limit){
         if(stop && !(done&7) && stop())break;
         tc_run(e,e->cycles+step);
-        if(!ps_event_ready(e))break;
+        if(!color_event_ready(e,kind))break;
         e->rtc_cyc=999;
         periph_rtc_ms(e);
         b->ticks++;
@@ -80,7 +83,7 @@ static __attribute__((noinline)) unsigned ps_event_run(MixPreview *b,Emu *live,
         // handler never returns. Advance only fully silent HALT intervals.
         uint64_t end=e->cycles+PS_HALT_HZ/4;
         tc_run(e,end);
-        if(!ps_event_ready(e) || e->pc!=live->pc || e->cycles!=end)break;
+        if(!color_event_ready(e,kind) || e->pc!=live->pc || e->cycles!=end)break;
         e->rtc_cyc=250;
         step=PS_HALT_HZ*3/4;
         done++;
@@ -119,22 +122,24 @@ static unsigned ps_event_apply(Emu *live,MixPreview *b,uint64_t gns,
 static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle,ColorRtc kind)
 {
     if(!idle)goto clear;
-    const uint8_t *p=e->a0ram;
+    if(!kind || kind>=COLOR_RTC_COUNT)goto clear;
+    const bool id=kind>=COLOR_RTC_ID;
+    const uint8_t *p=id?e->dstram:e->a0ram;
     const bool u4=kind==COLOR_RTC_4U || kind==COLOR_RTC_4UP;
-    const unsigned hun=!u4?0x12ac:kind==COLOR_RTC_4U?0x12a9:0x11a1;
-    const unsigned phase=!u4?0x1456:kind==COLOR_RTC_4U?0x151a:0x1426;
-    const unsigned comm=!u4?0xdb3:kind==COLOR_RTC_4U?0xf8c:0xe84;
+    const unsigned hun=color_clocks[kind].hunger,phase=color_clocks[kind].phase;
     const unsigned count=p[phase+4]+256u*p[phase+5];
     if(!n->hidden && !n->armed && (lit || count!=1200))return false;
-    const uint8_t stage=p[hun+(u4?0x41:0x32)], mood=p[hun+(u4?7:8)];
+    const unsigned delta=id?(hun==0x201?0x31:0x2d):(u4?0x41:0x32);
+    const uint8_t stage=p[hun+delta], mood=p[hun+(id||u4?7:8)];
     if(stage<2 || stage>4 || !p[hun] || !mood ||
-       p[hun+(u4?12:13)] || p[hun+(u4?23:24)] || p[comm] ||
+       p[hun+(id||u4?12:13)] || p[hun+(id||u4?23:24)] ||
+       !color_comm_idle(e,kind) || (id && (e->ioram[0x277]&8)) ||
        // The 4U talks to its own PN512 during a quiet redraw. Keep
        // emulating that UART. Only the physical screen can stay dark.
        (!u4 && e->ioram[0xb15]) ||
        periph_tone_hz(e))goto clear;
     const uint16_t care=p[hun]*256u+mood;
-    if(!lit && count==1200 && ps_event_ready(e)){
+    if(!lit && count==1200 && color_event_ready(e,kind)){
         *n=(MixNight){.armed=true,.stage=stage,.care=care};
         return true;
     }

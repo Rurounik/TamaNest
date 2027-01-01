@@ -366,7 +366,7 @@ bool irl_id_idle(void)
 // In particular, wait out the post-transfer radio shutdown timer.
 bool irl_ps_sleep_ready(void)
 {
-    return atomic_load(&s_radio)==0 && irl_id_idle() && !tc_ir_touched;
+    return !irl_id && !irl_ps && atomic_load(&s_radio)==0 && irl_id_idle() && !tc_ir_touched;
 }
 bool irl_plus_stopped(void)
 {

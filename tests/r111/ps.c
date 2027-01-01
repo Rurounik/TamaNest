@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// P's, 4U and 4U+ synthetic RTC, including non-minute events and early input.
+// S1C33 colour RTC, including non-minute events and early input.
 #include <assert.h>
 #include <stdio.h>
 #include "tc.h"
@@ -23,8 +23,10 @@ static unsigned calls,due;
 static uint32_t reset=0x024fdfe6;
 uint32_t mem_read32(Emu *e,uint32_t addr)
 {
-    assert(e==&game && addr==0x02400000);return reset;
+    assert(e==&game && addr==game.dev.ttbr_reset);return reset;
 }
+static bool serial_idle=true;
+bool tc_ir_uart_idle(Emu *e){(void)e;return serial_idle;}
 void periph_rtc_ms(Emu *e)
 {
     assert(e==tc_mix_probe && e->rtc_cyc==999);
@@ -132,5 +134,57 @@ int main(void)
             assert(!ps_refresh_step(&hold,&game,t==8?9000000000ULL:10000000,t!=9,true,kind));
         }
     }
-    puts("P's, 4U and 4U+: 3000 RTC phases, early wakes, communication and panel guards passed");
+    for(unsigned i=COLOR_RTC_ID;i<COLOR_RTC_COUNT;i++){
+        const ColorRtc kind=(ColorRtc)i;
+        const ColorRtcProfile *profile=&color_clocks[i];
+        const unsigned h=profile->hunger, phase=profile->phase;
+        game=(Emu){0};
+        game.dev.ttbr_reset=i<=COLOR_RTC_IDM ? 0xc00000u:0x2400000u;
+        game.pc=profile->halt;
+        game.halted=game.halt_hard=true;
+        game.cmu.mclk_hz=16384;game.ioram[0x1904]=7;game.ioram[0x277]=6;
+        // No P's or 4U address is meaningful on these ROMs.
+        game.a0ram[0xdb3]=game.a0ram[0xf8c]=game.a0ram[0xe84]=1;
+        game.dstram[h]=3;game.dstram[h+7]=6;
+        game.dstram[h+(i>=COLOR_RTC_IDL_15?0x31:0x2d)]=2;
+        game.dstram[phase+4]=176;game.dstram[phase+5]=4;
+        reset=profile->reset;
+        assert(color_rtc_kind(&game,reset)==kind && ps_event_ready(&game));
+        before=game;
+        game.pc=reset+0x352;assert(!ps_event_ready(&game)); // clock transition
+        game=before;game.dev.ir_gpio=true;assert(!ps_event_ready(&game));
+        game=before;game.dev.nfc_pn512=true;assert(!ps_event_ready(&game));
+        game=before;game.dev.ttbr_reset^=1;assert(!ps_event_ready(&game));
+        game=before;game.ioram[0xb15]=1;assert(!ps_event_ready(&game));
+        game=before;serial_idle=false;assert(!ps_event_ready(&game));
+        serial_idle=true;reset++;assert(!ps_event_ready(&game));reset--;
+        for(unsigned t=0;t<1000;t++){
+            game=before;game.rtc_cyc=t;
+            uint64_t ns=999999-t;
+            calls=0;due=2+t%151;
+            unsigned n=ps_event_run(&b,&game,ns,900,NULL);
+            assert(n==due-1 && calls==due && !tc_mix_probe && !game.a0ram[5]);
+            int64_t left=ps_elapsed_ns(t*1000000LL+ns,n/2+1)-1;calls=0;
+            assert(ps_event_apply(&game,&b,ns,n,&left)==n/2);
+            assert(game.a0ram[5]==n/2 && !game.lcd.disp_on && !tc_mix_probe);
+        }
+        for(unsigned t=0;t<11;t++){
+            game=before;MixNight hold={0};
+            assert(ps_refresh_step(&hold,&game,0,false,true,kind));
+            game.dstram[phase+4]++;
+            assert(ps_refresh_step(&hold,&game,1,true,true,kind));
+            game.dstram[phase-1]=25;
+            assert(ps_refresh_step(&hold,&game,3000000,true,true,kind) && hold.hidden);
+            if(t<3){assert(ps_refresh_press(&hold,1<<t));continue;}
+            if(t==3)game.ioram[0x1180]=1;
+            if(t==4)serial_idle=false;
+            if(t==5)game.dstram[h+7]--;
+            if(t==6)game.dstram[h+12]=1;
+            if(t==7)game.dstram[h+23]=1;
+            if(t==8)game.ioram[0x277]|=8;
+            assert(!ps_refresh_step(&hold,&game,t==9?11000000000ULL:4000000,t!=10,true,kind));
+            serial_idle=true;
+        }
+    }
+    puts("P's, 4U, iD and iD L families: 10000 RTC phases, early wakes, communication and panel guards passed");
 }

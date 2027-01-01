@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R112"
+#define TN_REVISION "R113"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -7060,6 +7060,11 @@ static void emu_task(void *arg)
         uint32_t rv,fp;
         const R18GrowProfile *p=r41_grow_loaded(s_emu,&rv,&fp);
         rtc_room=p && color_rtc_kind(s_emu,rv)==s_color_rtc && r18_grow_code_ok(s_emu,p);
+        // Princess Spacy English R03 has its own vector and code blocks.
+        // This signature allows the dark redraw only (no growth changes).
+        if(s_color_rtc==COLOR_RTC_IDL_SP && rv==0x024c14f6 && fp==0xcf415398 &&
+           s_emu->rom_src[0x4c] && r41_grow_hash(s_emu->rom_src[0x4c])==0x7c4087d0)
+            rtc_room=true;
     }
     uint32_t mix_wait0=s_t18_note_waits,mix_starve0=mix_audio_starved;
     uint64_t mix_ns=0,mix_key_until=0,mix_boost_end=0;
@@ -7165,7 +7170,7 @@ static void emu_task(void *arg)
         if (owed > 0 || (timed_pet && mix_nap.minute.left)) {
             pm_hold(s_pm_emu, true);
             while ((owed > 0 || (timed_pet && mix_nap.minute.left)) && s_emu_running) {
-                // Ordinary wall time keeps running. Only quiet M!X or P's steps
+                // Ordinary wall time keeps running. Only validated quiet steps
                 // can borrow from the separately accounted sleep interval.
                 const bool replay=timed_pet && mix_nap.minute.left;
                 const bool quiet=replay && !mix_guard && !s_vlcd_direct &&
@@ -7363,7 +7368,8 @@ static void emu_task(void *arg)
                         !mix_guard && !mix_nap.wake && !s_btn_mask && !s_pulse_keys &&
                         !s_emu->btn_mask && !mix_note.pitch && !s_tone_last;
                     const bool hold=rtc_room ? ps_refresh_step(&night,s_emu,gns,lit,idle && s_time_warp==1 && !s_bat_chg &&
-                                              (!s_emu->dev.nfc_pn512 || !tn4u_ble_busy()),s_color_rtc)
+                                              (!s_emu->dev.nfc_pn512 || !tn4u_ble_busy()) &&
+                                              (s_color_rtc<COLOR_RTC_ID || (!id_offer && irl_ps_sleep_ready())),s_color_rtc)
                                               : mix_night_step(&night,s_emu,mix_pet,gns,lit,idle);
                     if (hold!=held) {
                         __atomic_store_n(&s_mix_panel_hold,hold,__ATOMIC_RELEASE);
@@ -7693,6 +7699,7 @@ static void emu_task(void *arg)
         static int64_t last_nap;
         if (timed_pet && mix_sleep_phase()==MIX_REQUEST) {
             mix_sleep_park(&last,owed,&gns,&next_ms,&mix_ns,mix_guard || mix_loan_pending || mix_note.pitch || mix_keys ||
+                           (s_color_rtc>=COLOR_RTC_ID && id_offer) ||
                            (s_color_rtc && (irl_defer || plus_reanchor || __atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE))));
             continue;
         }
@@ -9370,7 +9377,7 @@ static bool game_start(const char *filename)
     s_chunk_ns0 = 0; s_chunk_c0 = 0; s_chunk_hz = s_emu->dev.osc3_hz;
     s_mix_audio = tc_is_mix(s_emu);
     s_color_rtc = COLOR_RTC_OFF;
-    if (s_bar_game==2 || s_bar_game==4)
+    if (s_bar_game==2 || s_bar_game==3 || s_bar_game==4)
         s_color_rtc=color_rtc_kind(s_emu,mem_read32(s_emu,s_emu->dev.ttbr_reset));
     if (s_color_rtc || s_mix_audio) mix_sleep_reset();
     if (s_mix_audio) {
@@ -19420,7 +19427,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R112 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R113 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */

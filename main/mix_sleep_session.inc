@@ -65,7 +65,8 @@ static bool mix_event_cancel(void)
 // Only the guest task reads the native NFC chip and its transaction state.
 static inline bool color_link_quiet(void)
 {
-    return s_color_rtc==COLOR_RTC_PS ? irl_ps_sleep_ready() : tn4u_ble_sleep_ready();
+    if(s_color_rtc==COLOR_RTC_4U || s_color_rtc==COLOR_RTC_4UP)return tn4u_ble_sleep_ready();
+    return irl_ps_sleep_ready() && (s_color_rtc==COLOR_RTC_PS || tc_ir_uart_idle(s_emu));
 }
 
 // Worker. Reference the last wall sample, even if the UI woke us in the

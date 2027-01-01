@@ -337,6 +337,14 @@ TC_SRAM static uint8_t ir_session(Emu *e)
     if (!c || (c - d->a0ram_base >= d->a0ram_size && c - d->ivram_base >= d->ivram_size && c - d->dstram_base >= d->dstram_size)) return 0;
     return ram_peek8(e, c + IR_CTX_STATE);
 }
+// Consult the actual context selected by tc_ir_setup. No queue access:
+// a speculative CPU must never receive or acknowledge a live byte.
+bool tc_ir_uart_idle(Emu *e)
+{
+    return g_ir.on && g_ir.ctx_ptr && !g_ir.tx_ready_at &&
+           e->cycles>=g_ir.rx_next_at && !IOB(IR_TRIG) &&
+           !(IOB(IR_STAT)&1u) && !ir_session(e);
+}
 TC_SRAM static void ir_rx_poll(Emu *e)
 {
     /* receiver not armed (or the P's not in a session): the byte is lost, but the peer-detect flag rises */
