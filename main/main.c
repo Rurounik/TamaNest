@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R108"
+#define TN_REVISION "R109"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -1778,6 +1778,7 @@ static bool battery_update(void)
 #if TL_DEVLOG
     batlog_tick(now);
 #endif
+#if TL_DEVLOG || CONFIG_LOG_MAXIMUM_LEVEL >= 3
     {   /* once a minute: a line for measuring battery drain (minutes since boot, %, mV, charging, screen) */
         static int64_t last_log;
         if (now - last_log >= 60000000) {
@@ -1789,6 +1790,7 @@ static bool battery_update(void)
                          (unsigned long)s_nap_n, (unsigned long)s_nap_ms);
         }
     }
+#endif
     if (s_bat_time && now - s_bat_time < 10000000) return false;
     s_bat_time = now;
     int pct; bool chg;
@@ -3756,7 +3758,7 @@ static void key_irq(bool on)
 static void audio_power(bool on);
 /* Menu battery drain (player report 2026-12-22, ~6 %/h asleep in the menu): log which power locks are held
  * (anything but the expected ones keeps the chip out of light sleep) and, on wake, how the time was spent. */
-static void menu_sleep_report(const PmStats *p0, bool woke, int64_t t0)
+static void __attribute__((unused)) menu_sleep_report(const PmStats *p0, bool woke, int64_t t0)
 {
     PmStats p; if (!pm_stats_read(&p) || !s_pm_dump) return;
     char held[200] = ""; size_t n = 0;
@@ -3800,20 +3802,26 @@ static void menu_sleep(void)
         base[k] = gpio_get_level(s_key_gpio[k]);
         gpio_wakeup_enable(s_key_gpio[k], base[k] ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
     }
+#if TL_DEVLOG || CONFIG_LOG_MAXIMUM_LEVEL >= 3
     PmStats pm0; bool pm0_ok = pm_stats_read(&pm0);   /* 2026-12-22: what the board did while asleep in the menu */
     const int64_t t_sleep0 = esp_timer_get_time();
     bool locks_logged = false;
+#endif
     while (1) {                                    /* wait for any key (GPIO interrupt wakes the task) */
         key_irq(true);
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+#if TL_DEVLOG || CONFIG_LOG_MAXIMUM_LEVEL >= 3
         if (!locks_logged && esp_timer_get_time() - t_sleep0 > 20000000) { locks_logged = true; menu_sleep_report(NULL, false, t_sleep0); }
+#endif
         bool any = false;
         for (int k = 0; k < 3; k++) if (gpio_get_level(s_key_gpio[k]) != base[k]) any = true;
         if (any) break;
     }
     key_irq(false);
     s_menu_asleep = false;
+#if TL_DEVLOG || CONFIG_LOG_MAXIMUM_LEVEL >= 3
     menu_sleep_report(pm0_ok ? &pm0 : NULL, true, t_sleep0);
+#endif
     for (int k = 0; k < 3; k++)                    /* back to waking on a press */
         gpio_wakeup_enable(s_key_gpio[k], s_key_idle[k] ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
     if (ui_held) pm_hold(s_pm_ui, true);
@@ -19361,7 +19369,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R108 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R109 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */
@@ -19465,11 +19473,13 @@ void app_main(void)
     dev_log_tail("/sdcard/logs/pmlocks.txt", "PMLOCKS", 60);
     dev_log_tail("/sdcard/logs/menusleep.txt", "MENUSLEEP", 40);
 #endif
+#if TL_DEVLOG || CONFIG_LOG_MAXIMUM_LEVEL >= 3
     {   PmStats st;
         if (pm_stats_read(&st))
             ESP_LOGI(TAG, "Power profiler: sleep %lld us, idle80 %lld, apbmax %lld, cpu240 %lld | sleeps %ld refused %ld",
                      st.t[0], st.t[1], st.t[2], st.t[3], st.cnt, st.rej);
     }
+#endif
     s_snap = heap_caps_malloc(sizeof(Emu) + SAVE_POOL_BYTES + SAVE_GRAM_BYTES, MALLOC_CAP_SPIRAM);
     s_pg_on = s_snap != NULL;                      /* flash page store: pages are taken as a game needs them */
     ESP_LOGI(TAG, "PSRAM free after setup: %u bytes", (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));

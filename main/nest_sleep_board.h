@@ -51,6 +51,10 @@ static bool nest_sleep_until(int64_t wake_us)
 #if !CONFIG_TAMANEST_BOARD_LCD154 && TL_AUTOTEST != 5 && TL_AUTOTEST != 7
     ready=battery_nap_begin();
 #endif
+    NestDacNap dac={0};
+    if (ready && s_mix_audio && s_spk_dev && s_audio_task_h &&
+        !nest_key_down() && !s_power_req && wake_us-esp_timer_get_time()>=1000000)
+        nest_dac_begin(&dac);
     // The caller already turned off its display and owns the wake sequence.
     pm_hold(s_pm_ui,false);
     // keys_init configured A/B/C as level wake sources.
@@ -81,6 +85,8 @@ static bool nest_sleep_until(int64_t wake_us)
 #if !CONFIG_TAMANEST_BOARD_LCD154 && TL_AUTOTEST != 5 && TL_AUTOTEST != 7
     battery_nap_end();
 #endif
+    // Restore before handing the codec back, including rejected sleeps.
+    nest_dac_end(&dac);
     if(ok)nest_key_until=esp_timer_get_time()+50000;
     if(held)pm_hold(s_pm_ui,true);
     __atomic_store_n(&s_minute_audio,0,__ATOMIC_RELEASE);

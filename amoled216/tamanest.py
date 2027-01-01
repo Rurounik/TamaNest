@@ -234,12 +234,37 @@ def migrate_room_sha(config):
     return True
 
 
+def migrate_r109(config):
+    """Reconfigure both existing build directories once, including FAST_UPDATE."""
+    if not config.is_file():
+        return False
+    original = config.read_bytes()
+    keys = (b'CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP',
+            b'CONFIG_PM_RESTORE_CACHE_TAGMEM_AFTER_LIGHT_SLEEP',
+            b'CONFIG_ESP_SLEEP_FLASH_LEAKAGE_WORKAROUND',
+            b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND')
+    wanted = [keys[0] + b'=y', b'# ' + keys[1] + b' is not set',
+              keys[2] + b'=y', keys[3] + b'=y']
+    rows = original.splitlines()
+    names = {k for k in keys}
+    keep = [line for line in rows if line.removeprefix(b'# ').split(b'=',1)[0].split(b' ',1)[0] not in names]
+    if len(rows) - len(keep) == len(keys) and all(line in rows for line in wanted):
+        return False
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    tmp = config.with_suffix('.r109.tmp')
+    tmp.write_bytes(nl.join(keep + wanted) + nl)
+    tmp.replace(config)
+    return True
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
+    if migrate_r109(target.config):
+        fast = False
     if migrate_room_sha(target.config):
         fast = False
     migrate_log_default(target.config)

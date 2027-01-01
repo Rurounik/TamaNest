@@ -24,6 +24,7 @@ static int64_t esp_timer_get_time(void){return now;}
 static void vTaskDelay(int ticks){now+=ticks*1000;}
 static bool usb, charging, armed, fail_alarm, fail_sleep, late_key, fail_bus;
 static unsigned s_minute_audio, s_nap_n, s_nap_ms;
+static bool s_mix_audio=true;
 static bool s_pet_asleep=true,s_awake_released=true,s_pm_awake=true;
 static bool s_low_exit,s_bat_chg,s_power_req,s_pm_on[3]={0,0,true};
 static bool s_panel_asleep,s_panel_waking,s_t18_wake_primed,s_sd_ok=true;
@@ -97,14 +98,15 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,"/sdcard/R108MIX.CSV") && !armed);
+    assert(!strcmp(p,"/sdcard/R109MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
 #include "mix_power.h"
 #undef fopen
 static void clean(void){
-    assert(!armed && !s_minute_audio && s_pm_on[2]);
+    assert(!armed && !s_minute_audio && s_pm_on[2] && !handles);
+    if (present[0x18])assert(regs[0x18][0x0d]==0xfa);
 #if CONFIG_TAMANEST_BOARD_LCD154
     assert(!units);
 #else
@@ -127,6 +129,7 @@ int main(void){
     assert(calibrations==1);charging=true;assert(battery_usb_power());charging=false;
 #else
     assert(active[BSP_LCD_CS]&&active[BSP_LCD_RST]);
+    assert(pulls[BSP_LCD_DATA0]==GPIO_PULLDOWN_ONLY && pulls[BSP_LCD_DATA3]==GPIO_PULLDOWN_ONLY);
     s_dev=regs[0x34];uint8_t *r=regs[0x34];r[0]=8;r[3]=0x4a;
     r[0x81]=0x9b;assert(battery_nap_begin());battery_nap_end();assert(!writes[0x34]);
     r[0x81]=0x9f;r[3]=0;assert(battery_nap_begin());battery_nap_end();assert(!writes[0x34]);
@@ -149,6 +152,23 @@ int main(void){
     fail_bus=true;assert(!NAP());fail_bus=false;clean();
     fail_write=1;assert(!NAP());clean();
 #endif
+    uint8_t *dac=regs[0x18];
+    present[0x18]=1;dac[0xfd]=0x83;dac[0x0d]=0xfa;
+    NestDacNap probe={0};nest_dac_begin(&probe);nest_dac_end(&probe);
+    assert(!writes[0x18] && !handles && nest_dac_skip==1);
+    dac[0xfe]=0x11;
+    for (int i=0;i<256;i++) {
+        dac[0x0d]=i;probe=(NestDacNap){0};
+        int before=writes[0x18];nest_dac_begin(&probe);
+        assert(dac[0x0d]==(i==0xfa?0xf8:i));
+        nest_dac_end(&probe);
+        assert(dac[0x0d]==i && !handles && writes[0x18]-before==(i==0xfa?2:0));
+    }
+    dac[0x0d]=0xfa;
+    probe=(NestDacNap){0};fail_write=1;
+    nest_dac_begin(&probe);assert(probe.restore && nest_dac_fault==1);
+    fail_write=1;nest_dac_end(&probe);
+    assert(!probe.restore && dac[0x0d]==0xfa && !handles);
     mix_power_begin();
     usb=true;assert(!NAP());usb=false;
     s_bat_chg=true;assert(!NAP());s_bat_chg=false;
@@ -170,12 +190,13 @@ int main(void){
         assert(nest_input(now)==at_wake && !nest_input(now+50001));key=0;
         mix_power_note(true,33);
     }
+    assert(nest_dac_vmid>=4 && !nest_dac_fault && !nest_dac_skip);
     assert(s_nap_n==4 && mix_power.keys==3 && mix_power.timers==1 && mix_power.rejected==1);
     assert(commands[0x29]==1);panel_wake_now();assert(commands[0x29]==2&&!s_panel_asleep);
     remove("sample.csv");s_low_exit=true;mix_power_finish();s_low_exit=false;
     assert(!fopen("sample.csv","r"));mix_power_finish();mix_power_finish();
-    FILE *f=fopen("sample.csv","r");char buf[260];assert(f&&fgets(buf,sizeof buf,f)&&strstr(buf,"sleep_ms"));
+    FILE *f=fopen("sample.csv","r");char buf[512];assert(f&&fgets(buf,sizeof buf,f)&&strstr(buf,"sleep_ms")&&strstr(buf,"dac_vmid"));
     for(int i=0;i<2;i++)assert(fgets(buf,sizeof buf,f)&&strstr(buf,",39592099,4,39592000,3,1,1,"));
     assert(!fgets(buf,sizeof buf,f));fclose(f);
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R108 LCD host checks passed":"R108 AMOLED host checks passed");
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R109 LCD host checks passed":"R109 AMOLED host checks passed");
 }

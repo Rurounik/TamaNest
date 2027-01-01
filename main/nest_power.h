@@ -10,7 +10,9 @@ static bool nest_sleep_pins(void)
         BSP_SD_CLK, BSP_I2S_MCLK, BSP_I2S_SCLK, BSP_I2S_LCLK, BSP_I2S_DOUT,
         BSP_POWER_AMP_IO,
 #if !CONFIG_TAMANEST_BOARD_LCD154
-        BSP_LCD_PCLK,
+        // CO5300 CS stays inactive. Bias the high-impedance data bus
+        // only while asleep. LCD154 must retain its own SPI mux.
+        BSP_LCD_PCLK, BSP_LCD_DATA0, BSP_LCD_DATA1, BSP_LCD_DATA2, BSP_LCD_DATA3,
 #endif
     };
     static const gpio_num_t high[] = {
@@ -84,4 +86,59 @@ static void nest_idle_chips(void)
     i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
     nest_mic_idle = nest_chip_idle(bus, 0x40);
     nest_imu_idle = nest_chip_idle(bus, 0x6b) || nest_chip_idle(bus, 0x6a);
+}
+
+// R109. ES8311 User Guide, sections 9.1-9.2. Some driver revisions park
+// the DAC at 0xfa: analog blocks down but VMIDSEL still 10 (normal).
+// Enter only after the audio owner closed the codec and stopped the PA.
+// Touch no other mode. This is a temporary I2C handle, not a second driver.
+typedef struct {
+    i2c_master_dev_handle_t dev;
+    bool restore;
+} NestDacNap;
+static unsigned nest_dac_idle, nest_dac_vmid, nest_dac_skip, nest_dac_fault;
+static void nest_dac_begin(NestDacNap *nap)
+{
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    const i2c_device_config_t cfg = { .dev_addr_length=I2C_ADDR_BIT_LEN_7,
+        .device_address=0x18, .scl_speed_hz=100000 };
+    i2c_master_dev_handle_t d;
+    if (!bus || i2c_master_probe(bus, 0x18, 25) != ESP_OK ||
+        i2c_master_bus_add_device(bus, &cfg, &d) != ESP_OK) {
+        ++nest_dac_skip;
+        return;
+    }
+    nap->dev = d;
+    uint8_t hi, lo, mode;
+    if (!nest_chip_read(d, 0xfd, &hi) || hi != 0x83 ||
+        !nest_chip_read(d, 0xfe, &lo) || lo != 0x11 ||
+        !nest_chip_read(d, 0x0d, &mode)) {
+        ++nest_dac_skip;
+        return;
+    }
+    if (mode == 0xf8 || mode == 0xfc) {
+        ++nest_dac_idle;
+    } else if (mode == 0xfa) {
+        // Even a lost ACK can mean the device accepted the write.
+        nap->restore = true;
+        if (nest_chip_write(d, 0x0d, 0xf8) &&
+            nest_chip_read(d, 0x0d, &mode) && mode == 0xf8)
+            ++nest_dac_vmid;
+        else
+            ++nest_dac_fault;
+    } else {
+        ++nest_dac_skip;
+    }
+}
+static void nest_dac_end(NestDacNap *nap)
+{
+    if (!nap->dev) return;
+    for (unsigned attempt=0; nap->restore && attempt<2; ++attempt) {
+        uint8_t mode;
+        if (nest_chip_write(nap->dev, 0x0d, 0xfa) &&
+            nest_chip_read(nap->dev, 0x0d, &mode) && mode==0xfa)
+            nap->restore=false;
+    }
+    if (nap->restore) ++nest_dac_fault;
+    if (i2c_master_bus_rm_device(nap->dev) != ESP_OK) ++nest_dac_fault;
 }

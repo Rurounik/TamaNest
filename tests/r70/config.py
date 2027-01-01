@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
-from tamanest import migrate_log_default, migrate_r83, migrate_r85, migrate_room_sha
-assert 'Rurounik R108' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
+from tamanest import migrate_log_default, migrate_r83, migrate_r85, migrate_room_sha, migrate_r109
+assert 'Rurounik R109' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
 with TemporaryDirectory() as temp:
     for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
         p=Path(temp)/'sdkconfig'
@@ -56,7 +56,19 @@ with TemporaryDirectory() as temp:
             assert migrate_room_sha(p)
             assert p.read_bytes() == after + off + end
             assert not migrate_room_sha(p)
+        cpu = b'CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP'
+        cache = b'CONFIG_PM_RESTORE_CACHE_TAGMEM_AFTER_LIGHT_SLEEP'
+        for stale in (b'', b'# ' + cpu + b' is not set' + end, cpu + b'=n' + end,
+                      cpu + b'=y' + end + cache + b'=y' + end + cpu + b'=n' + end):
+            p.write_bytes(after + stale)
+            assert migrate_r109(p)
+            expected = end.join([cpu+b'=y', b'# '+cache+b' is not set',
+                b'CONFIG_ESP_SLEEP_FLASH_LEAKAGE_WORKAROUND=y',
+                b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND=y', b''])
+            assert p.read_bytes()==after+expected
+            assert not migrate_r109(p) and p.read_bytes()==after+expected
         p.unlink()
+        assert not migrate_r109(p) and not p.exists()
         assert not migrate_room_sha(p) and not p.exists()
         assert not migrate_r85(p) and not p.exists()
 print('AMOLED/LCD sdkconfig upgrade and repeat builds OK')
