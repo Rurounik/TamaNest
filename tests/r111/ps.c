@@ -194,6 +194,25 @@ int main(void)
             assert(ps_refresh_step(&hold,&game,1,true,true,kind));
             game.dstram[phase-1]=25;
             assert(ps_refresh_step(&hold,&game,3000000,true,true,kind) && hold.hidden);
+            if(gpio && t==9){
+                game.dstram[phase+4]=7;game.dstram[phase+5]=0;
+                game.dstram[phase-1]=31;
+                MixNight saved=hold;
+                uint64_t late=hold.until_ns+182000000;
+                assert(ps_refresh_step(&hold,&game,late,true,true,kind)==(kind==COLOR_RTC_PLUS));
+                if(kind==COLOR_RTC_PLUS){
+                    assert(ps_refresh_press(&hold,2));
+                    hold=saved;game.ioram[0x274]=0x80;
+                    assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
+                    hold=saved;game.ioram[0x274]=0;game.ioram[0x1180]=1;
+                    assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
+                    hold=saved;game.ioram[0x1180]=0;game.dstram[phase-1]=30;
+                    assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
+                    hold=saved;game.dstram[phase-1]=31;
+                    assert(!ps_refresh_step(&hold,&game,saved.until_ns+250000000,true,true,kind));
+                }
+                continue;
+            }
             if(t<3){assert(ps_refresh_press(&hold,1<<t));continue;}
             if(t==3)game.ioram[0x1180]=1;
             if(t==4)serial_idle=false;

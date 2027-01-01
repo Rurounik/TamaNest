@@ -173,7 +173,14 @@ static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle,Co
         n->hidden=true;
         n->until_ns=ns+(u4?8000000000ULL:10000000000ULL);
     }
-    if(n->hidden && lit && ns<n->until_ns)return true;
+    if(n->hidden && lit){
+        if(ns<n->until_ns)return true;
+        // October v040 can finish its LCD-off sequence about 182 ms
+        // later. Cover only the native terminal state, with a fixed
+        // deadline. All button, care, audio and transport guards remain.
+        if(kind==COLOR_RTC_PLUS && p[phase-1]==31 && count==7 &&
+           ns-n->until_ns<250000000ULL)return true;
+    }
 clear:
     *n=(MixNight){0};
     return false;
