@@ -121,7 +121,14 @@ static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle)
     if(n->stage!=p[0x12de] || n->care!=care)goto clear;
     if(n->armed && (count==1200 || count==1201)){
         if(!lit)return true;
-        if(count!=1201 || p[0x1455]!=25)goto clear;
+        if(count!=1201)goto clear;
+        // DISPON precedes the short room timeout by one slow-clock
+        // slice. Cover that edge only, then require the exact timeout.
+        if(!p[0x1455]){
+            if(!n->until_ns)n->until_ns=ns+30000000;
+            if(ns<n->until_ns)return true;
+        }
+        if(p[0x1455]!=25)goto clear;
         n->armed=false;
         n->hidden=true;
         n->until_ns=ns+10000000000ULL;
@@ -130,4 +137,13 @@ static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle)
 clear:
     *n=(MixNight){0};
     return false;
+}
+
+static inline bool ps_refresh_press(MixNight *n,uint8_t keys)
+{
+    // During the short timeout handshake the virtual LCD may already
+    // be on. The first tap should still wake only the physical panel.
+    if(!keys || (!n->hidden && !(n->armed && n->until_ns)))return false;
+    *n=(MixNight){0};
+    return true;
 }

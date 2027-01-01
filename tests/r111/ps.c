@@ -70,18 +70,21 @@ int main(void)
     game=before;game.dev.ps_unit=1;assert(!ps_event_ready(&game));
     game=before;game.flash_busy=1;assert(!ps_event_ready(&game));
     game=before;game.pending_irq=1;assert(!ps_event_ready(&game));
-    for(unsigned test=0;test<5;test++){
+    for(unsigned test=0;test<6;test++){
         game=before;
         MixNight n={0};
         game.a0ram[0x145a]=176;game.a0ram[0x145b]=4;
         assert(ps_refresh_step(&n,&game,0,false,true));
-        game.a0ram[0x145a]++;game.a0ram[0x1455]=25;
-        assert(ps_refresh_step(&n,&game,1,true,true));
-        if(test==0){assert(mix_night_press(&n,4) && !n.hidden);continue;}
+        game.a0ram[0x145a]++;
+        assert(ps_refresh_step(&n,&game,1,true,true) && n.armed);
+        if(test==5){assert(ps_refresh_press(&n,1) && !n.armed);continue;}
+        game.a0ram[0x1455]=25;
+        assert(ps_refresh_step(&n,&game,5000001,true,true));
+        if(test==0){assert(ps_refresh_press(&n,4) && !n.hidden);continue;}
         if(test==1)game.ioram[0x1180]=1;
         if(test==2)game.a0ram[0x12b9]=1;
         if(test==3)game.a0ram[0x12ac]--;
-        assert(!ps_refresh_step(&n,&game,test==4?10000000001ULL:2,true,true));
+        assert(!ps_refresh_step(&n,&game,test==4?10005000001ULL:6000000,true,true));
     }
     puts("P's: 1000 phase and early-wake cases, IR guards and panel release passed");
 }

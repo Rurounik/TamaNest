@@ -7208,7 +7208,7 @@ static void emu_task(void *arg)
                     tc_mix_boost=mix_fast && mix_ns<mix_boost_end && g_lcd_wdone==mix_windows &&
                                  !tc_mix_ir_enabled(s_emu) && !mix_guard && !s_emu->flash_busy;
                 }
-                if (ps_room && mix_night_press(&night,want)){
+                if (ps_room && ps_refresh_press(&night,want)){
                     s_btn_hide|=want;
                     want=0;
                     __atomic_store_n(&s_mix_panel_hold,0,__ATOMIC_RELEASE);
@@ -16726,8 +16726,8 @@ static esp_err_t r03_wifi_connect(const char *ssid,const char *pass,int timeout_
     esp_err_t err=wifi_connect(ssid,pass,timeout_ms,&reason);
     if (err != ESP_OK && !s_emu_lent &&
         (!reason || (strcmp(reason,"WRONG PASSWORD?") && strcmp(reason,"NETWORK NOT FOUND")))) {
-        ESP_LOGW(TAG,"[R03] Wi-Fi connection failed: %s (%s), internal %u largest %u",
-            esp_err_to_name(err),reason?reason:"unknown",
+        ESP_LOGW(TAG,"[R03] Wi-Fi connection failed: 0x%x (%s), internal %u largest %u",
+            (unsigned)err,reason?reason:"unknown",
             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         wifi_off();
@@ -17282,7 +17282,7 @@ static void update_online(const char *now)
     wifi_off();
     char got[48] = "";
     if (e != ESP_OK || !update_file_version(got, sizeof got) || strcmp(got, ver)) {
-        ESP_LOGW(TAG, "Update download: %s, file version %s", esp_err_to_name(e), got[0] ? got : "?");
+        ESP_LOGW(TAG, "Update download: 0x%x, file version %s", (unsigned)e, got[0] ? got : "?");
         const bool weak = wifi_rssi() != 0 && wifi_rssi() < -72;
         const char *const F[3] = { "THE DOWNLOAD FAILED.", "TAMANEST WAS NOT CHANGED.", weak ? "MOVE CLOSER TO THE ROUTER." : "PLEASE TRY AGAIN." };
         update_screen(F, 3, "C:BACK");
@@ -19376,7 +19376,7 @@ void app_main(void)
     if (sd_err == ESP_OK) sd_organise();
     s_sd_ok = sd_err == ESP_OK;
     s_sd_err = sd_err;
-    if (sd_err != ESP_OK) ESP_LOGW(TAG, "SD card mount returned %s", esp_err_to_name(sd_err));
+    if (sd_err != ESP_OK) ESP_LOGW(TAG, "SD card mount returned 0x%x", (unsigned)sd_err);
     else if (bsp_sdcard)
         ESP_LOGI(TAG, "SD card: %s, %.1f GB", bsp_sdcard->cid.name,
                  (double)bsp_sdcard->csd.capacity * bsp_sdcard->csd.sector_size / 1e9);
