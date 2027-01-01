@@ -648,6 +648,8 @@ uint32_t dmc_next_minute_us(Dmc *d) {
     const uint64_t pulses=2u*(59u-t[0])+1u-t[4];
     return uint32_t((tick.next-d->deadline+pulses*tick.period)/96u);
 }
+#include "dmc_sleep.inc"
+
 bool dmc_clock_sample(Dmc *d,int64_t *local_us){
     if(!local_us || !native_rate(d) || dmc_pins(d).service ||
        dmc_motion_listening(d) || d->settings_us)return false;

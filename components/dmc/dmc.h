@@ -30,6 +30,10 @@ DmcKeyMode dmc_key_mode(const Dmc *d);
 bool dmc_debug_screen(const Dmc *d);
 /* Microseconds to native HH:MM:00, or zero outside verified sleep. */
 uint32_t dmc_next_minute_us(Dmc *d);
+/* Worker-only. Use the same allocator family as dmc_open. Repay
+ * at most the confirmed prefix, on the same paused cartridge. */
+uint32_t dmc_sleep_window(Dmc *d,uint32_t limit,void *(*allocate)(size_t),bool (*stop)(void));
+uint32_t dmc_sleep_repay(Dmc *d,uint32_t elapsed);
 /* Read the live day phase only on a stable home/clock page or in
  * verified standby. No writes to the timer wheel or the saved state. */
 bool dmc_clock_sample(Dmc *d, int64_t *local_us);

@@ -87,7 +87,10 @@ static bool dc_radio_busy(void)
 {
     return __atomic_load_n(&dc_radio_requested,__ATOMIC_ACQUIRE);
 }
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "nest_sleep_session.inc"
+#pragma GCC pop_options
 #include "dmc_clock.h"
 static void dc_radio_release(DcWire *w)
 {
@@ -195,22 +198,33 @@ static void dc_worker(void *unused)
     pm_hold(s_pm_emu, true);
     while (dc_state() != DC_END) {
         if(dc_state()==DC_NAP_REQUEST){
-            bool safe=last>=clock.nap_after && !lit && !force && !motion.active && !wire.service &&
-                !chord.pending && !chord.down && !chord.held && !chord.wait_up &&
-                !dmc_motion_listening(d) && !dmc_pins(d).service &&
-                !dmc_screen_on(d) && !dmc_voice(d) && debt<DC_STEP_US;
-            // Anchor to the last executed guest cycle, not the UI request.
-            uint32_t until=safe?dmc_next_minute_us(d):0;
-            last+=dc_digimon_park(&minute,until?last-debt+until:0);
-            if(minute.left && dc_naps.measuring && s_clock_sync){
-                int64_t woke=esp_timer_get_time();
-                const int64_t elapsed=minute.left;
-                dc_clock_check(&clock,d,woke,woke-last+debt,&minute);
-                // A negative trim moves the next IRQ past the original
-                // plan. Do not request another short sleep in that gap.
-                if(minute.left<elapsed)
-                    clock.nap_after=dc_plan.target_us+(elapsed-minute.left);
-            }
+            const int64_t base=last-debt;
+            bool safe=last>=clock.nap_after && !lit && !force && !wake_press &&
+                !motion.active && !motion.chord && ns>=motion.until && !wire.service &&
+                !wire.pending && !wire.driving && !wire.closing && !wire.held &&
+                !wire.request_until && !wire.asked && !wire.grant && last>=wire.reserved_until &&
+                !chord.pending && !chord.down && !chord.held && !chord.wait_up && !chord.gap &&
+                !dmc_motion_listening(d) && debt>=0 && debt<DC_STEP_US;
+            if(dc_park(d,&minute,safe,base)){
+                last=esp_timer_get_time();
+                debt=0;
+                dc_minute_credit(&minute,base,last,1);
+                if(dc_timed && s_clock_sync){
+                    const int64_t elapsed=minute.left;
+                    dc_clock_check(&clock,d,last,0,&minute);
+                    if(minute.left<elapsed)clock.nap_after=dc_plan.target_us+(elapsed-minute.left);
+                }
+                // Hand inputs back immediately. Save/Bank cannot race the
+                // verified prefix. The ordinary FIFO owns any overshoot.
+                if(dc_timed && !nest_timer_wake)wake_press=nest_wake_key&3;
+                dc_set(DC_RUN);
+                int64_t cap=dc_plan.target_us-base;
+                uint32_t paid=dmc_sleep_repay(d,(uint32_t)(minute.left<cap?minute.left:cap));
+                ns+=(uint64_t)paid*1000;
+                publish_cycles(ns);
+                minute.left-=paid;
+                dc_minute_paid(&minute);
+            }else dc_set(DC_RUN);
             continue;
         }
         bool online_pause=dc_state()==DC_NET_REQUEST;
@@ -272,7 +286,7 @@ static void dc_worker(void *unused)
         /* A timed sleep request often interrupts the plain wait. Finish
          * outstanding guest steps first so the park check can accept it.
          * During the early-wake margin, stop at the next native minute. */
-        if(s_pet_asleep && !lit && !real && !s_btn_mask && !minute.left &&
+        if(s_pet_asleep && !lit && !real && !wake_press && !s_btn_mask && !minute.left &&
            debt<DC_STEP_US && dc_state()==DC_RUN && !dmc_voice(d)){
             const uint32_t until=speed==1 ? dmc_next_minute_us(d) : 0;
             int ms=DC_NAP_MS;
@@ -1094,6 +1108,7 @@ static void dc_thumbnail(Dmc *d, const char *file)
 static void dc_saved(Dmc *d, const char *file)
 {
     if (s_pet_ok) pet_write(file); else dc_thumbnail(d, file);
+    if(!s_autotest)mix_power_finish();
 }
 static bool dc_export(Dmc *d,bool portable)
 {
@@ -1306,7 +1321,6 @@ static void dc_error(DmcResult r, bool pen)
         default: show_error(pen ? "PENC READ ERROR" : "DMC READ ERROR", "CHECK SD CARD"); break;
     }
 }
-#pragma GCC pop_options
 static void dmc_session(const char *filename)
 {
     if (!db_recover()) { show_error("BANK RECOVERY", "CHECK SD CARD"); return; }
@@ -1357,6 +1371,10 @@ static void dmc_session(const char *filename)
     __atomic_store_n(&dc_native_c,0,__ATOMIC_RELEASE);
     __atomic_store_n(&dc_net_offer,0,__ATOMIC_RELEASE);
     dc_minute_reset();
+    dc_power_pen=pen;
+    dc_wake_until=nest_key_until=0;
+    dc_wake_lit=false;
+    if(!s_autotest)mix_power_begin();
     dc_set(DC_RUN);
     if (!emu_task_create(dc_worker, "dmc_task", 8192)) {
         s_emu_task_alive = s_emu_running = false;
@@ -1429,6 +1447,7 @@ static void dmc_session(const char *filename)
             dc_sent=dc_blit_peak=0;display_at=now;
         }
         bool changed=battery_update();
+        if(s_bat_chg || nest_usb_online())mix_power.usb=true;
         if(!force && !s_lcd_off_shown)dc_overlay(now,changed);
         dc_sb_update(now);
         bool offer=__atomic_load_n(&dc_net_offer,__ATOMIC_ACQUIRE) &&
@@ -1515,8 +1534,8 @@ static void dmc_session(const char *filename)
             autosave = esp_timer_get_time() + (s_pet_asleep && s_time_warp == 1 ? SAVE_ASLEEP_S * 1000000LL : 60000000LL);
             dc_set(quit ? DC_END : DC_RUN);
         }
-        /* (Rurounik PIX13) on battery with the toy dark and silent: light sleep until just before its next minute */
-        if(!quit && dc_minute_sleep(low || host.held || host.pulse>now || dc_wake_lit,now))continue;
+        /* On battery, stop before the first unverified edge or the next SD checkpoint. */
+        if(!quit && dc_minute_sleep(low || host.held || host.pulse>now || dc_wake_lit || dc_sb_on,now,autosave))continue;
         {   /* (2026-12-22) asleep: look at the keys once a second, a key interrupt wakes us at once (as game_loop) */
             static int64_t last_key_t;
             if (s_keys) last_key_t = now;
@@ -1555,3 +1574,4 @@ static void dmc_session(const char *filename)
     s_ui_poke = esp_timer_get_time();
     if (s_low_exit) low_battery_screen();
 }
+#pragma GCC pop_options

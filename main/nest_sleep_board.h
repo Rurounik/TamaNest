@@ -52,7 +52,7 @@ static bool nest_sleep_until(int64_t wake_us)
     ready=battery_nap_begin();
 #endif
     NestDacNap dac={0};
-    if (ready && (s_mix_audio || s_t18 || s_color_rtc) && s_spk_dev && s_audio_task_h &&
+    if (ready && (s_mix_audio || s_t18 || s_color_rtc || s_dmc_active) && s_spk_dev && s_audio_task_h &&
         !nest_key_down() && !s_power_req && wake_us-esp_timer_get_time()>=1000000)
         nest_dac_begin(&dac);
     // The caller already turned off its display and owns the wake sequence.
