@@ -15,8 +15,12 @@ enum { DMC_WIDTH=96, DMC_HEIGHT=96, DMC_PITCH=128, DMC_LCD_TOP=18 };
 /* TamaNest 2026-12-22: the legacy Ver.1 mod starts like Ver.1; the launcher passes this fingerprint for it
  * (its 64 KiB block 0x1a hashes to DMC_MOD_BLOCK1A). */
 enum { DMC_FP_V1 = 0xc0f1c9a2u, DMC_FP_MOD = 0xd6c00006u, DMC_MOD_BLOCK1A = 0xbfbd2e71u };
-/* FNV-1a of the first 64 KiB provided by the launcher's ROM index. */
+/* Stable edition IDs. Older ROM indexes may contain aliases instead. */
 enum { DMC_FP_20TH = 0x9a2854ecu, DMC_FP_20TH_JP1 = 0x9568ef59u };
+/* Pass this window of an 8 MiB cartridge. Returns zero on an ambiguous
+ * or unknown layout. The caller need not compute any ROM digest. */
+enum { DMC_LAYOUT_OFFSET=0xA00, DMC_LAYOUT_SIZE=4096 };
+uint32_t dmc_identify(const uint8_t *window, size_t size);
 const char *dmc_title(uint32_t fingerprint);
 /* True for the Pendulum Color cartridges using mask ROM 231024A. */
 bool dmc_is_penc(uint32_t fingerprint);
@@ -59,10 +63,10 @@ bool dmc_online_checkpoint(Dmc *d,bool undo);
 bool dmc_contact_read(const Dmc *d, uint8_t service, uint8_t bytes[DMC_PACKET]);
 bool dmc_contact_write(Dmc *d, uint8_t service, const uint8_t bytes[DMC_PACKET]);
 bool dmc_header(uint32_t first_word, size_t size);
-/* TamaNest 2026-12-22: true when the cartridge file is patched (e.g. an English translation), not a clean or played dump. */
 bool dmc_color20(const Dmc *d);
 bool dmc_native_c(const Dmc *d);
 bool dmc_export20(const Dmc *d,const char *path);
+/* Optional retail patch diagnostic on a paused cartridge. Never used for loading. */
 bool dmc_modified(const Dmc *d);
 DmcResult dmc_open(Dmc **out, const char *image, const char *bios,
                    uint32_t fingerprint, void *(*allocate)(size_t), void (*release)(void *));

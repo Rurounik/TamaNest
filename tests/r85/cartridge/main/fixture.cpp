@@ -19,7 +19,7 @@ static Dmc *mount_fixture() {
     ESP_ERROR_CHECK(esp_partition_mmap(part,0,part->size,ESP_PARTITION_MMAP_DATA,&start,&handle));
     auto mask=static_cast<const uint8_t*>(start);
     const auto *rom=mask+2*block_size;
-    const auto *ed=lookup(hash(rom,block_size));
+    const auto *ed=lookup(dmc_identify(rom+DMC_LAYOUT_OFFSET,DMC_LAYOUT_SIZE));
     if(!ed || hash(mask,block_size)!=(ed->pendulum?penc_bios_hash:bios_hash))return nullptr;
     auto mem=heap_caps_calloc(1,sizeof(Dmc),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     assert(mem);

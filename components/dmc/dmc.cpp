@@ -13,13 +13,12 @@
 
 namespace {
 struct Edition {
-    uint32_t prefix, image;
+    uint32_t prefix, image; // stable index and snapshot IDs, independent of mod contents
     const char *title;
     uint32_t wait, blit;
     uint16_t tick, calls;
     uint16_t debug_idle, debug_status; // cartridge word indices for the two ABC handlers
     bool pendulum=false;
-    uint32_t clean=0; // alternate full-image hash with uninitialized save sectors
 };
 constexpr Edition editions[] = {
     {0xc0f1c9a2,0x2b998d83,"DMC VER.1",     0x230321,0x207ca3,0x850,0,0x4680,0x55be},
@@ -34,8 +33,8 @@ constexpr Edition editions[] = {
     // the power/pendulum variables. Godzilla also moves the entry points.
     {0x2f8d8e2f,0xa0a9ef41,"0 VIRUS BUSTERS",  0x23037f,0,0x85e,0,0x6b89,0x95dc,true},
     {0x9d67ab38,0x4345232b,"1 NATURE SPIRITS", 0x23037f,0,0x85e,0,0x6e37,0x9a2b,true},
-    {0x7eb0e6e3,0xc6e8da50,"2 DEEP SAVERS",    0x23037f,0,0x85e,0,0x6e16,0x9a0a,true,0x81cdba7c},
-    {0xd6171aa0,0x3a05a8b6,"3 NIGHTMARE SOLDIERS",0x23037f,0,0x85e,0,0x6e19,0x9a0d,true,0x8c6f458a},
+    {0x7eb0e6e3,0xc6e8da50,"2 DEEP SAVERS",    0x23037f,0,0x85e,0,0x6e16,0x9a0a,true},
+    {0xd6171aa0,0x3a05a8b6,"3 NIGHTMARE SOLDIERS",0x23037f,0,0x85e,0,0x6e19,0x9a0d,true},
     {0x0588b694,0x9c4300c7,"4 WIND GUARDIANS", 0x23037f,0,0x85e,0,0x706f,0x9552,true},
     {0xd475afad,0x9bac563d,"5 METAL EMPIRE",   0x23037f,0,0x85e,0,0x7075,0x9558,true},
     {0x004b3989,0x7271b666,"6 SAIYU WARRIORS", 0x230384,0,0x85e,5,0x6c30,0x9c96,true},
@@ -48,9 +47,41 @@ constexpr Edition editions[] = {
 constexpr uint32_t penc_bios_hash=0xec200594u;
 constexpr uint32_t initial=2166136261u, bios_hash=0x49cacad7u;
 constexpr size_t block_size=65536;
-/* (TamaNest 2026-12-22) players' cartridge dumps keep their own saved pet in the last 16 KiB (SparseRom::first..total),
- * so their whole-file hash never matched a clean dump ("CHECK 8 MB FILE"). Hash of everything BEFORE that save area,
- * per edition, from the clean dumps; a file whose code and pictures match loads with its own save area. */
+// Each cartridge has a native dispatch table of little-endian, 32-bit
+// word addresses. These slots differ even between Ver.1/2, Ver.4/5,
+// PenC 8/9 and the two-partner 20TH layout. A mod may hook several.
+// Use IDs instead of table order so Bank edition numbers stay unchanged.
+constexpr uint8_t slots[]={6,7,8,9,10,11,19,36,39};
+struct Dispatch {
+    uint32_t id, offset;
+    uint32_t handler[sizeof slots];
+};
+constexpr Dispatch dispatch[] = {
+    {0xc0f1c9a2,0x0c46,{0x205484,0x202b1f,0x204f76,0x201333,0x2060ce,0x2059b7,0x20023f,0x2099dd,0x207d2a}}, // DMC VER.1
+    {0xe05f1c5c,0x0c46,{0x205377,0x202b1f,0x203975,0x201333,0x205fc1,0x2058aa,0x20023f,0x2098d0,0x207c1d}}, // DMC VER.2
+    {0x868e0002,0x0c46,{0x20505c,0x202bc7,0x20558f,0x2013af,0x206ac6,0x205b11,0x20023f,0x209cdc,0x208001}}, // DMC VER.3
+    {0xe42b880b,0x0c46,{0x2054ee,0x202bb3,0x204b60,0x2013af,0x2069d6,0x205a21,0x20023f,0x209bdb,0x207f11}}, // DMC VER.4
+    {0xc2b6a9ab,0x0c46,{0x205503,0x202bb3,0x20502a,0x2013af,0x2069eb,0x205a36,0x20023f,0x209bf0,0x207f26}}, // DMC VER.5
+    {0x2e3ac192,0x0ad4,{0x207796,0x20275a,0x20813b,0x2011be,0x206ed5,0x20597c,0x20022a,0x20ba3f,0x209769}}, // DMC GODZILLA
+    {0x7ec74954,0x0abc,{0x205a79,0x202c3f,0x2005c6,0x2011ac,0x207080,0x205515,0x200226,0x20a48e,0x2085a9}}, // MONSTER HUNTER
+    {0x9cdb84c2,0x195c,{0x203d7c,0x207deb,0x2071e7,0x2083fd,0x2040ec,0x203a1d,0x200f58,0x200d40,0x200d40}}, // DMC XROS WARS
+    {0x2f8d8e2f,0x0aea,{0x201ab9,0x209477,0x202a24,0x204d3d,0x2061c1,0x201fc1,0x2058a9,0x20048e,0x2005f3}}, // 0 VIRUS BUSTERS
+    {0x9d67ab38,0x0c32,{0x201a2e,0x2098c6,0x202972,0x204fef,0x206497,0x201f36,0x204c83,0x200532,0x200697}}, // 1 NATURE SPIRITS
+    {0x7eb0e6e3,0x0da2,{0x201a04,0x2098a5,0x202948,0x204fc5,0x206476,0x201f0c,0x204c59,0x200532,0x20074f}}, // 2 DEEP SAVERS
+    {0xd6171aa0,0x0dba,{0x201a10,0x2098a8,0x202954,0x204fd1,0x206479,0x201f18,0x204c65,0x200532,0x20075b}}, // 3 NIGHTMARE SOLDIERS
+    {0x0588b694,0x0aea,{0x201a84,0x2093ed,0x2029ef,0x204d00,0x206184,0x201f8c,0x20586c,0x20048e,0x2005f3}}, // 4 WIND GUARDIANS
+    {0xd475afad,0x0aea,{0x201a8d,0x2093f3,0x2029f8,0x204d0c,0x206190,0x201f95,0x205878,0x20048e,0x2005f3}}, // 5 METAL EMPIRE
+    {0x004b3989,0x0c2c,{0x201aa4,0x209b31,0x2087c6,0x20498d,0x206258,0x201fac,0x2054f9,0x20052f,0x200694}}, // 6 SAIYU WARRIORS
+    {0x8b67f6fb,0x0c2c,{0x201a6c,0x209ae9,0x20878e,0x204955,0x206220,0x201f74,0x2054c1,0x20052f,0x200694}}, // 7 TOHO BRAVES
+    {0x271af257,0x141c,{0x201968,0x209527,0x204771,0x204e8e,0x2087dc,0x202010,0x2059d9,0x20086d,0x200a8c}}, // PENC GODZILLA
+    {0xc7fe23e5,0x0aea,{0x202b93,0x20a9ac,0x209b3a,0x204bca,0x206464,0x201de2,0x20575f,0x20048e,0x200607}}, // 8 CELESTIAL WALKER
+    {0x279c4af9,0x0aea,{0x202b93,0x20a969,0x209444,0x20483c,0x206488,0x201de2,0x205783,0x20048e,0x200607}}, // 9 ASTRAL SENTINEL
+    {DMC_FP_20TH,0x0c46,{0x23b6b7,0x239932,0x23af09,0x230491,0x21426f,0x23dc8b,0x20023f,0x2099dd,0x207d2a}}, // DIGIMON COLOR 20TH
+};
+static_assert(sizeof dispatch/sizeof *dispatch==sizeof editions/sizeof *editions);
+static_assert(0x195c+4*(39+1)<=DMC_LAYOUT_OFFSET+DMC_LAYOUT_SIZE);
+
+// Reference bodies only for the explicit dmc_modified() diagnostic.
 struct Body { uint32_t prefix, body; };
 constexpr Body bodies[] = {
     {0xc0f1c9a2,0xf24258dd},{0xe05f1c5c,0x37fb8591},{0x868e0002,0x38f7747e},{0xe42b880b,0xd1f24a91},
@@ -63,10 +94,8 @@ uint32_t body_hash(uint32_t prefix) {
     for(const auto &b: bodies) if(b.prefix==prefix) return b.body;
     return 0;
 }
-/* (TamaNest 2026-12-22) English patches: V3's patch also changes 8 bytes in the first block (0x8836, a table well away
- * from the ABC handlers), so its start fingerprint differs; tested on the Mac core like the other patched versions. */
-/* The legacy fan mod is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
- * (main.c rom_identify) and passes DMC_FP_MOD; it runs with Ver.1's addresses under its own name. */
+// Keep old RIX and save identifiers. The separate legacy Ver.1 Bank
+// still uses DMC_FP_MOD for cartridges with the known alternate artwork.
 struct Alias { uint32_t fp, edition; const char *title; };
 constexpr Alias aliases[] = { {DMC_FP_20TH_JP1,DMC_FP_20TH,nullptr}, {0x685e8449,0x868e0002,nullptr}, {DMC_FP_MOD,0xc0f1c9a2,"DMC MOD"} };
 const Edition *lookup(uint32_t fp) {
@@ -121,7 +150,6 @@ struct Dmc {
     uint32_t settings_us; // transient key pulse, never part of a checkpoint
     // UI metadata only. Never change the version 1 checkpoint layout.
     uint32_t pet_addr;
-    bool modified=false;   // TamaNest 2026-12-22: the file is a patched cartridge (not a clean or played dump)
     uint16_t pet_species;
     bool pet_flip;
 
@@ -133,7 +161,20 @@ struct Dmc {
         if(color20()) save=new(buffer) Saved20{};
         else save=new(buffer) Saved{};
     }
-    DmcResult load(const char *image, const char *mask, void *(*alloc)(size_t)) {
+    DmcResult load(const char *image, const char *mask, uint32_t hint, void *(*alloc)(size_t)) {
+        // Reuse the first page for detection, even on a direct open or a stale
+        // ROM index. dmc_close owns the file and scratch on every early return.
+        rom.scratch=static_cast<uint8_t*>(alloc(block_size));
+        if(!rom.scratch) return DMC_NOMEM;
+        rom.file=std::fopen(image,"rb");
+        if(!rom.file) return DMC_IO;
+        auto buf=rom.scratch;
+        if(std::fread(buf,1,block_size,rom.file)!=block_size) return DMC_IO;
+        ed=lookup(dmc_identify(buf+DMC_LAYOUT_OFFSET,DMC_LAYOUT_SIZE));
+        if(!ed) return DMC_IMAGE;
+        const unsigned number=1+(ed-editions);
+        const bool legacy=hint==DMC_FP_MOD && ed->prefix==DMC_FP_V1;
+        bank_edition=color20() ? uint8_t(DB_20TH) : legacy ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
         bios=static_cast<uint8_t*>(alloc(block_size));
         if(!bios) return DMC_NOMEM;
         FILE *f=std::fopen(mask,"rb");
@@ -148,33 +189,16 @@ struct Dmc {
             rom.extra=static_cast<uint8_t*>(alloc(SparseRom::extra_size));
             if(!rom.extra) return DMC_NOMEM;
         }
-        rom.scratch=static_cast<uint8_t*>(alloc(block_size));
-        if(!rom.scratch) return DMC_NOMEM;
-        f=std::fopen(image,"rb");
-        if(!f) return DMC_IO;
-        auto buf=rom.scratch;
+        f=rom.file;
         bool streaming=false;
-        uint32_t digest=initial, body=0;
         DmcResult r=DMC_OK;
         for(unsigned i=0;i<128;i++) {
-            if(std::fread(buf,1,block_size,f)!=block_size) {r=DMC_IO; break;}
+            if(i && std::fread(buf,1,block_size,f)!=block_size) {r=DMC_IO; break;}
             if(rom.extra){
-                if(i==126){
-                    // Validate code and artwork up to the first writable
-                    // sector. The high-level UART entry points are versioned.
-                    const auto content=hash(buf,0x3000,digest);
-                    if(content!=0x8852d898u && content!=0x1f334286u &&
-                       content!=0xee71c2bdu && content!=0x300b4943u){r=DMC_IMAGE;break;}
-                    std::memcpy(rom.extra,buf+0x3000,0x8000);
-                }
+                if(i==126) std::memcpy(rom.extra,buf+0x3000,0x8000);
                 if(i==127) std::memcpy(rom.extra+0x8000,buf+0x3000,0x9000);
             }
-            uint8_t used=0;
-            for(size_t j=0;j<block_size;++j) {
-                if(i==127 && j==SparseRom::first-127u*block_size) body=digest;   // (TamaNest) hash so far = before the save area
-                digest=(digest ^ buf[j])*16777619u;
-                used|=buf[j];
-            }
+            const bool used=std::any_of(buf,buf+block_size,[](uint8_t x){return x!=0;});
             if(i==127) std::memcpy(rom.nv,buf+0xc000,sizeof rom.nv);
             if(used) {
                 auto ptr=streaming?nullptr:static_cast<uint8_t*>(alloc(block_size));
@@ -188,17 +212,12 @@ struct Dmc {
                 }
             }
         }
-        const bool same_body=body && body==body_hash(ed->prefix);   // (TamaNest) a played cartridge: only its save area differs
-        /* (TamaNest 2026-12-22) a translation patch rewrites text and pictures (English patches: blocks 0x08-0x2c), so
-         * neither hash matches; the version is known from the start of the file, so it runs as a modified cartridge.
-         * A short or longer file is still refused. */
-        modified=digest!=ed->image && (!ed->clean || digest!=ed->clean) && !same_body;
-        if(color20()) modified=false; // validated above, including played cartridges
         if(r==DMC_OK && (std::fgetc(f)!=EOF || std::ferror(f))) r=DMC_IMAGE;
-        if(streaming) rom.file=f;
-        else {std::fclose(f);release(rom.scratch);rom.scratch=nullptr;}
-        if(r!=DMC_OK) return r;
-        return DMC_OK;
+        if(!streaming) {
+            std::fclose(f); rom.file=nullptr;
+            release(rom.scratch); rom.scratch=nullptr;
+        }
+        return r;
     }
     // Xros Wars startup expects a six-word animation table at DS:0001.
     // The 221017A mask has no initializers for it. Restore only the empty
@@ -354,7 +373,35 @@ bool dmc_header(uint32_t v0,size_t size) {
 bool dmc_color20(const Dmc *d) { return d->color20(); }
 // L/R on JP1 uses a real two-second C to keep the saved partners.
 bool dmc_native_c(const Dmc *d) { return d->color20() && d->g.ram[0xc88]==0x27 && !d->g.ram[0xc8a]; }
-bool dmc_modified(const Dmc *d) { return d && d->modified; }
+uint32_t dmc_identify(const uint8_t *window,size_t size) {
+    if(!window || size<DMC_LAYOUT_SIZE) return 0;
+    uint32_t id=0;
+    unsigned best=sizeof slots/2;
+    for(const auto &entry:dispatch){
+        unsigned matches=0;
+        for(size_t i=0;i<sizeof slots;++i){
+            // Several tables are only halfword aligned.
+            const auto *p=window+(entry.offset-DMC_LAYOUT_OFFSET)+4*slots[i];
+            const uint32_t addr=p[0] | uint32_t(p[1])<<8 | uint32_t(p[2])<<16 | uint32_t(p[3])<<24;
+            matches+=addr==entry.handler[i];
+        }
+        if(matches>best){best=matches;id=entry.id;}
+        else if(matches==best) id=0; // never guess which save layout to write
+    }
+    return id;
+}
+bool dmc_modified(const Dmc *d) {
+    if(!d || d->color20()) return false;
+    // Diagnostic only. Preserve the public API without scanning the image
+    // on boot or treating a played cartridge's save sectors as a patch.
+    uint32_t digest=initial;
+    for(uint32_t off=0;off<SparseRom::first;off+=4096){
+        const auto *p=d->rom.ptr(off);
+        if(p) digest=hash(p,4096,digest);
+        else for(unsigned j=0;j<4096;++j) digest*=16777619u; // sparse zero page
+    }
+    return digest!=body_hash(d->ed->prefix);
+}
 const char *dmc_title(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp && a.title) return a.title;
     auto ed=lookup(fp);
@@ -363,15 +410,11 @@ const char *dmc_title(uint32_t fp) {
 DmcResult dmc_open(Dmc **out,const char *image,const char *mask,uint32_t fp,
                    void *(*alloc)(size_t),void (*release)(void *)) {
     *out=nullptr;
-    auto ed=lookup(fp);
-    if(!ed) return DMC_IMAGE;
     auto mem=alloc(sizeof(Dmc));
     if(!mem) return DMC_NOMEM;
     auto d=new(mem) Dmc{};
-    d->release=release; d->ed=ed;
-    const unsigned number=1+(ed-editions);
-    d->bank_edition=d->color20() ? uint8_t(DB_20TH) : fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
-    auto r=d->load(image,mask,alloc);
+    d->release=release;
+    auto r=d->load(image,mask,fp,alloc);
     if(r!=DMC_OK){dmc_close(d);return r;}
     d->boot(); *out=d;
     return DMC_OK;
