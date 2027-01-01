@@ -27,7 +27,9 @@ static bool nest_key_down(void)
 
 static bool nest_sleep_until(int64_t wake_us)
 {
-    if(!nest_on_battery() || nest_key_down() || s_power_req)return false;
+    if(!nest_on_battery() || nest_key_down() || s_power_req || s_low_exit ||
+       !s_pet_asleep || !s_awake_released || !s_panel_asleep ||
+       s_panel_waking || !s_panel_sleep_ok)return false;
     if(s_spk_dev && !s_audio_task_h)return false;
     // Only the codec task closes I2S. Bound the wait if the driver is busy.
     if(s_audio_task_h){
@@ -35,7 +37,8 @@ static bool nest_sleep_until(int64_t wake_us)
         xTaskNotifyGive(s_audio_task_h);
         int64_t limit=esp_timer_get_time()+300000;
         while(__atomic_load_n(&s_minute_audio,__ATOMIC_ACQUIRE)!=2){
-            if(esp_timer_get_time()>=limit || nest_key_down()){
+            if(__atomic_load_n(&s_minute_audio,__ATOMIC_ACQUIRE)==3 ||
+               esp_timer_get_time()>=limit || nest_key_down() || s_power_req){
                 __atomic_store_n(&s_minute_audio,0,__ATOMIC_RELEASE);
                 return false;
             }
@@ -44,16 +47,28 @@ static bool nest_sleep_until(int64_t wake_us)
     }
     bool ok=false;
     const bool held=s_pm_on[2];
+    bool ready=true;
+#if !CONFIG_TAMANEST_BOARD_LCD154 && TL_AUTOTEST != 5 && TL_AUTOTEST != 7
+    ready=battery_nap_begin();
+#endif
+    NestDacNap dac={0};
+    if (ready && (s_mix_audio || s_t18 || s_color_rtc || s_dmc_active) && s_spk_dev && s_audio_task_h &&
+        !nest_key_down() && !s_power_req && wake_us-esp_timer_get_time()>=1000000)
+        nest_dac_begin(&dac);
     // The caller already turned off its display and owns the wake sequence.
     pm_hold(s_pm_ui,false);
     // keys_init configured A/B/C as level wake sources.
     int64_t remaining;
-    if(s_awake_released && nest_on_battery() && !s_power_req &&
+    if(ready && s_awake_released && s_pet_asleep && !s_panel_waking &&
+       nest_on_battery() && !s_power_req && !s_low_exit &&
        !nest_key_down() && esp_sleep_enable_gpio_wakeup()==ESP_OK &&
        (remaining=wake_us-esp_timer_get_time())>=NEST_MIN_SLEEP_US &&
        esp_sleep_enable_timer_wakeup((uint64_t)remaining)==ESP_OK){
         int64_t start=esp_timer_get_time();
-        ok=esp_light_sleep_start()==ESP_OK;
+        // Final interlock after I2C and timer setup. Never wait for the
+        // full deadline if a key or a power-off request just arrived.
+        if(!nest_key_down() && !s_power_req && (TL_AUTOTEST==5 || TL_AUTOTEST==7 || !nest_usb_online()))
+            ok=esp_light_sleep_start()==ESP_OK;
         int64_t woke=esp_timer_get_time();
         if(ok){
             // A physical key close to the alarm is still a user wake.
@@ -63,10 +78,16 @@ static bool nest_sleep_until(int64_t wake_us)
             for(int i=0;i<3;i++)
                 if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])raw|=1u<<i;
             nest_wake_key=key_orient(raw);
-            nest_key_until=woke+50000;
+            nest_timer_wake=nest_timer_wake && !raw;
         }
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     }
+#if !CONFIG_TAMANEST_BOARD_LCD154 && TL_AUTOTEST != 5 && TL_AUTOTEST != 7
+    battery_nap_end();
+#endif
+    // Restore before handing the codec back, including rejected sleeps.
+    nest_dac_end(&dac);
+    if(ok)nest_key_until=esp_timer_get_time()+50000;
     if(held)pm_hold(s_pm_ui,true);
     __atomic_store_n(&s_minute_audio,0,__ATOMIC_RELEASE);
     return ok;

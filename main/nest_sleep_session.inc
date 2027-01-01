@@ -1,126 +1,115 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Digimon Color and Pendulum Color. The UI owns panel, LVGL and
-// sleep entry. Worker owns time and the ROM. No mutex held during sleep.
+// Digimon Color and Pendulum Color. Only the UI owns the physical panel,
+// battery, codec and sleep entry. The worker alone owns the live GPCE4.
 #include "nest_minute.h"
-static unsigned dc_replay_active;
-static bool dc_periodic; // UI publishes before DC_REQUEST, worker reads after acquire
-static int64_t dc_retry_at,dc_wait_until;
-// The worker publishes its absolute wake deadline before DC_PARKED.
+static unsigned dc_replay_active,dc_cancel;
+static bool dc_periodic,dc_timed;
+static int64_t dc_retry_at,dc_wait_until,dc_save_at,dc_probe_until;
 static NestNapPlan dc_plan;
-// UI writes the nap numbers before DC_RETURN. Worker publishes the
-// recovery numbers before clearing dc_replay_active. No SD log.
-typedef struct {
-    int64_t report_at;
-    uint64_t sleep_ms;
-    unsigned count, rejected, last_ms, peak_ms, windows, multi;
-    unsigned cost,lead_ms,late;
-    bool measuring;
-} NestNapStats;
-static NestNapStats dc_naps;
-static bool dc_replaying(void) {
+
+static bool dc_replaying(void){
     return __atomic_load_n(&dc_replay_active,__ATOMIC_ACQUIRE)!=0;
 }
-static void dc_minute_reset(void) {
+static void dc_minute_reset(void){
     dc_retry_at=dc_wait_until=0;
     dc_plan=(NestNapPlan){0};
-    dc_naps=(NestNapStats){.cost=NEST_START_COST};
     __atomic_store_n(&dc_replay_active,0,__ATOMIC_RELEASE);
 }
-static void dc_minute_credit(NestMinute *m,int64_t start,int64_t end,unsigned scale) {
+static void dc_minute_credit(NestMinute *m,int64_t start,int64_t end,unsigned scale){
     nest_minute_begin(m,end-start,end,scale);
     __atomic_store_n(&dc_replay_active,m->left!=0,__ATOMIC_RELEASE);
 }
-static int64_t dc_minute_park(NestMinute *m,bool safe,unsigned scale) {
-    if(!safe || m->left || s_time_warp!=1 || s_btn_mask || dc_radio_busy()){
-        dc_set(DC_RUN);
-        return 0;
-    }
-    int64_t start=esp_timer_get_time();
+static void dc_minute_paid(NestMinute *m){
+    if(!m->left)__atomic_store_n(&dc_replay_active,0,__ATOMIC_RELEASE);
+}
+
+static bool dc_busy(void){
+    return __atomic_load_n(&dc_cancel,__ATOMIC_ACQUIRE) || s_btn_mask ||
+        s_power_req || s_low_exit || !s_emu_running || s_vlcd_direct ||
+        s_time_warp!=1 || s_clk_resync || dc_radio_busy() || mix_now_busy();
+}
+static bool dc_stop(void){
+    return dc_busy() || esp_timer_get_time()>=dc_probe_until;
+}
+static void *dc_probe_alloc(size_t size){
+    return heap_caps_malloc(size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+}
+
+// Absolute time of the last executed guest cycle, including any partial
+// step still owed. Keep a measured margin for replay and normal SD saves.
+static bool dc_park(Dmc *d,NestMinute *m,bool safe,int64_t base){
+    if(!safe || m->left || dc_busy() || s_tone_last ||
+       (s_spk_dev && s_tone_head!=s_tone_tail))return false;
+    const int64_t start=esp_timer_get_time();
+    int64_t limit=s_bat_pct<=20 ? 900000000LL : 3600000000LL;
+    if(dc_save_at-base<limit)limit=dc_save_at-base;
+    if(limit< NEST_MIN_SLEEP_US)return false;
+    dc_probe_until=start+150000;
+    uint32_t span=dmc_sleep_window(d,(uint32_t)limit,dc_probe_alloc,dc_stop);
+    const int64_t now=esp_timer_get_time();
+    const int64_t wake=base+span-120000-(now-start)*5/4;
+    if(!span || wake-now<NEST_MIN_SLEEP_US || dc_busy())return false;
+    dc_plan=(NestNapPlan){base+span,wake};
+    pm_hold(s_pm_emu,false);
     dc_set(DC_PARKED);
-    // Explicit chip sleep suspends both cores, including the tick. This
-    // short yield only runs during entry and exit.
     while(dc_state()==DC_PARKED)vTaskDelay(1);
-    int64_t end=esp_timer_get_time();
-    dc_minute_credit(m,start,end,scale);
-    dc_set(DC_RUN);
-    return end-start;
+    pm_hold(s_pm_emu,true);
+    return true;
 }
-static int64_t dc_digimon_park(NestMinute *m,int64_t target) {
-    dc_plan=nest_plan(esp_timer_get_time(),target,dc_naps.cost);
-    return dc_minute_park(m,dc_plan.wake_us!=0,1);
-}
-// One background save per timed wake. Adding the SD write time to
-// the next deadline would miss every other minute. A native call
-// can span a second minute. Let it finish before touching the SD.
-static bool dc_save_ready(int64_t now,int64_t periodic_at) {
+static bool dc_save_ready(int64_t now,int64_t periodic_at){
     if(dc_wait_until && (s_keys || s_btn_mask))dc_wait_until=0;
-    if(!dc_wait_until)return now>=periodic_at;
-    return now>=dc_wait_until && s_lcd_off_shown && now>=periodic_at;   /* (TamaNest: hourly while asleep, not after every nap) */
+    return now>=periodic_at && (!dc_wait_until || (now>=dc_wait_until && s_lcd_off_shown));
 }
-static void dc_minute_paid(NestMinute *m) {
-    if(m->left || !dc_replaying())return;
-    if(dc_naps.measuring){
-        int64_t now=esp_timer_get_time();
-        unsigned ms=(unsigned)((now-m->started)/1000);
-        if(dc_plan.target_us){
-            if(now>dc_plan.target_us)dc_naps.late++;
-            if(!m->events)dc_naps.cost=nest_cost(dc_naps.cost,dc_naps.last_ms,ms);
-        }
-        if(ms>dc_naps.peak_ms)dc_naps.peak_ms=ms;
-        dc_naps.windows+=m->events;
-        if(m->events>1)dc_naps.multi++;
-        dc_naps.measuring=false;
-    }
-    __atomic_store_n(&dc_replay_active,0,__ATOMIC_RELEASE);
-}
-static bool dc_minute_sleep(bool busy,int64_t now) {
-    if((dc_naps.count || dc_naps.rejected) && now>=dc_naps.report_at && !dc_replaying()){
-        dc_naps.report_at=now+5000000;
-        if(nest_usb_online()){
-            ESP_LOGI(TAG,"[NEST] naps=%u rejected=%u last_ms=%u sleep_ms=%llu "
-                     "windows=%u multi=%u peak_replay_ms=%u",
-                     dc_naps.count,dc_naps.rejected,dc_naps.last_ms,
-                     (unsigned long long)dc_naps.sleep_ms,dc_naps.windows,
-                     dc_naps.multi,dc_naps.peak_ms);
-            ESP_LOGI(TAG,"[NEST] lead_ms=%u late=%u cost_ms_s=%u",
-                             dc_naps.lead_ms,dc_naps.late,dc_naps.cost);
-        }
-    }
+static bool dc_minute_sleep(bool busy,int64_t now,int64_t autosave){
     if(busy || !s_lcd_off_shown || s_keys || s_btn_mask || s_time_warp!=1 ||
-       dc_replaying() || s_low_exit || s_shot_at || dc_radio_busy()){
+       dc_replaying() || s_low_exit || s_power_req || s_shot_at || dc_radio_busy()){
         dc_retry_at=0;
         return false;
     }
-    // Do not park again during the margin or the first steps of a call.
     if(now<dc_wait_until)return false;
     if(!dc_retry_at)dc_retry_at=now+350000;
     if(now<dc_retry_at)return false;
     dc_retry_at=now+2000000;
-    if(!nest_on_battery())return false;
+    if(!nest_on_battery() || nest_key_down())return false;
+    dc_save_at=autosave;
+    __atomic_store_n(&dc_cancel,0,__ATOMIC_RELEASE);
     int old=DC_RUN;
     if(!__atomic_compare_exchange_n(&dc_phase,&old,DC_NAP_REQUEST,false,
                                      __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return false;
-    if(s_emu_task_h)xTaskNotifyGive(s_emu_task_h);   /* (TamaNest: the worker may be in its plain 500 ms nap) */
-    while(dc_state()==DC_NAP_REQUEST)vTaskDelay(1);
+    if(s_emu_task_h)xTaskNotifyGive(s_emu_task_h);
+    // Latch taps during the bounded forecast, even if released before
+    // the game task can poll again. C still follows its normal menu path.
+    uint8_t press=0;
+    while(dc_state()==DC_NAP_REQUEST){
+        if(nest_key_down()){
+            uint8_t raw=0;
+            for(int i=0;i<3;i++)
+                if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])raw|=1u<<i;
+            press|=key_orient(raw);
+            __atomic_store_n(&dc_cancel,1,__ATOMIC_RELEASE);
+        }
+        vTaskDelay(1);
+    }
+    if(press){
+        nest_wake_key=press;
+        nest_key_until=esp_timer_get_time()+50000;
+    }
     if(dc_state()!=DC_PARKED)return true;
-    /* (TamaNest) USB may have been unplugged since the toy went dark (as mix_sleep_ui does) */
-    if(s_lcd_off_shown && !s_awake_released && nest_on_battery()){ esp_pm_lock_release(s_pm_awake); s_awake_released=true; }
-    // The display stays asleep during a timer check. Count this nap alone.
-    const uint32_t nap0=s_nap_ms;
-    bool slept=nest_sleep_until(dc_plan.wake_us);
-    const unsigned nap_ms=(unsigned)(s_nap_ms-nap0);
-    dc_wait_until=0;
-    if(slept){
-        if(nest_timer_wake)
-            dc_wait_until=dc_plan.target_us+350000;
-        dc_naps.count++;
-        dc_naps.lead_ms=(unsigned)((dc_plan.target_us-dc_plan.wake_us)/1000);
-        dc_naps.last_ms=nap_ms;
-        dc_naps.sleep_ms+=nap_ms;
-        dc_naps.measuring=true;
-    }else dc_naps.rejected++;
+    if(s_lcd_off_shown && !s_awake_released && nest_on_battery()){
+        esp_pm_lock_release(s_pm_awake); s_awake_released=true;
+    }
+    const uint32_t before=s_nap_ms;
+    dc_timed=!press && !__atomic_load_n(&dc_cancel,__ATOMIC_ACQUIRE) &&
+             nest_sleep_until(dc_plan.wake_us);
+    mix_power_note(dc_timed,s_nap_ms-before);
+    dc_wait_until=dc_timed && nest_timer_wake ? dc_plan.target_us+350000 : 0;
     dc_set(DC_RETURN);
     while(dc_state()==DC_RETURN)vTaskDelay(1);
-    dc_retry_at=esp_timer_get_time()+(slept?350000:2000000);
+    // A/B are also latched by the worker. C is interpreted by the UI
+    // on release. A slow RTC check before DC_RUN must not consume the
+    // UI's entire press window. Never re-arm stale input on a failed nap.
+    const int64_t resumed=esp_timer_get_time();
+    if(press || (dc_timed && (nest_wake_key&4)))nest_key_until=resumed+50000;
+    dc_retry_at=resumed+(dc_timed?350000:2000000);
     return true;
 }

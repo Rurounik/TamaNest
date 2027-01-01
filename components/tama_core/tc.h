@@ -172,6 +172,8 @@ typedef struct Emu {
 static inline bool tc_is_mix(const Emu *e) { return e->dev.ttbr_reset == 0x02000000u; }
 static inline uint8_t *tc_mix_ram(Emu *e) { return e->ovl.mem[0] + MIX_SLOTS * OVL_SIZE; }
 void tc_profile_mix(DeviceProfile *d);
+/* Worker-owned M!X RTC lookahead. Never serialized in guest state. */
+extern Emu *tc_mix_probe;
 
 enum { TC_PS_STATION=1, TC_PS_DESIGNER=2, TC_PS_W=220, TC_PS_H=176,
        TC_PS_SRAM=0x40000, TC_PS_PIXELS=TC_PS_W*TC_PS_H };
@@ -298,6 +300,8 @@ typedef struct TcProf {
 extern TcProf tc_prof;
 extern uint32_t tc_slow_ops;
 extern uint32_t tc_side_ops;
+bool tc_ir_uart_idle(Emu *e);
+bool tc_ir_gpio_idle(Emu *e);
 extern uint8_t tc_ir_quiet;
 extern uint32_t tc_ir_gated;
 extern uint8_t tc_ir_touched;                      /* (2026-12-20) infrared link on: IR status reads do not count as side ops */

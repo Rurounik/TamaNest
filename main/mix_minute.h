@@ -17,6 +17,19 @@ static inline bool mix_sleep_halted(Emu *e)
            periph_next(e)==UINT32_MAX;
 }
 
+// The ROM waits for input at a second HALT after the final animation.
+// Only this known PC and flag pair is eligible. It must never make a
+// departed pet eligible for care, growth, status bars or home actions.
+static inline bool mix_ghost_idle(const Emu *e,const MixPet *m)
+{
+    if(!e || !m || !m->ghost_halt || !tc_is_mix(e) ||
+       e->pc!=0x02000000u+m->ghost_halt || !mix_room(e,m))return false;
+    const uint8_t *p=e->a0ram+m->param;
+    return (p[0x16]&0x10) && p[0x52]>=1 && p[0x52]<=4 &&
+        !e->a0ram[m->seconds] && !e->a0ram[m->seconds+6] &&
+        !(e->ioram[0x1908]&2) && !(e->ioram[0x190c]&1);
+}
+
 // Three independent phases. RTC :00 is used for calendar events. Pet
 // minutes and the repeating 0..1200 call counter tick on the same one-
 // second IRQ but need not share its zero. Only read identified layouts.
@@ -24,7 +37,7 @@ static inline NestNapPlan mix_sleep_plan(Emu *e,const MixPet *pet,
         int64_t now,int64_t last,int64_t owed,uint64_t gns,unsigned cost)
 {
     const NestNapPlan none={0};
-    if(!mix_pet_valid(e,pet) || !mix_sleep_quiet(e) || !mix_sleep_halted(e) ||
+    if((!mix_pet_valid(e,pet) && !mix_ghost_idle(e,pet)) || !mix_sleep_quiet(e) || !mix_sleep_halted(e) ||
        (e->ioram[0x1904]&13)!=5 || e->rtc_cyc>=1000 ||
        (e->ioram[0x1910]&15)>9 || owed>=2000000 || owed < -1000000)return none;
     uint32_t rtc=periph_rtc_get(e);

@@ -175,6 +175,9 @@ esp_err_t bsp_display_brightness_set(int pct)
     /* (2026-12-18: 5% steps - by range, so 5..30 % a third and 35..60 % half; stays in order) */
     if (pct <= 30) duty = (duty + 1u) / 3u;
     else if (pct <= 60) duty = (duty + 1u) / 2u;
+    // Stop pulses and drive the FET low. The next ledc_update_duty
+    // enables the signal again after a complete frame has been staged.
+    if (!pct && ledc_stop(BL_MODE, BL_CH, 0) == ESP_OK) return ESP_OK;
     ledc_set_duty(BL_MODE, BL_CH, duty);
     return ledc_update_duty(BL_MODE, BL_CH);
 }

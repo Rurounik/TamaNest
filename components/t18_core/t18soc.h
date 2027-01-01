@@ -90,6 +90,7 @@ void tg18_set_keep_awake(tg18_t *t, int on);
 uint32_t tg18_idle_addr(tg18_t *t);
 void tg18_set_cpu_boost(tg18_t *t, int k);
 int tg18_next_wake_s(tg18_t *t);
+int64_t tg18_alarm_us(tg18_t *t);
 #ifdef T18_JIT
 void t18_jit_reset(void);
 #endif

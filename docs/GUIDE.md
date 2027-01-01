@@ -1,6 +1,6 @@
-# Rurounik R105 guide
+# Rurounik R116 guide
 
-[Downloads](../README.md#r105-downloads) · [Online play](#online-play) · [Guia em português](#guia-em-português) · [Changes](RELEASE_NOTES.md)
+[Downloads](../README.md#r116-downloads) · [Online play](#online-play) · [Guia em português](#guia-em-português) · [Changes](RELEASE_NOTES.md)
 
 ## Choose an installation method
 
@@ -8,20 +8,37 @@ Use the Waveshare ESP32-S3 board with the **2.16″ AMOLED** or the **1.54″ LC
 
 ### Full USB installation
 
-Download the [BIN that matches the display](../README.md#r105-downloads). In ESPConnect, select the board's USB port and write the full image at `0x0`. Wait for the write to finish before disconnecting. On the LCD, unplug USB and start on battery power if it stays on.
+Download the [BIN that matches the display](../README.md#r116-downloads). In ESPConnect, select the board's USB port and write the full image at `0x0`. Wait for the write to finish before disconnecting. On the LCD, unplug USB and start on battery power if it stays on.
 
 A full image can clear Wi-Fi settings and resets the application slot selection. Keep the BIN out of the card's `update/` folder. The original project's web installer and online updater distribute a different build.
 
 ### Update from source
 
-On Windows, extract the [R105 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r105/TamaNest_R105_Source.zip). Run `00_PREPARAR.cmd` to prepare ESP-IDF 6.1. Choose the command for your display.
+On Windows, extract the [R116 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_R116_Source.zip). Run `00_PREPARAR.cmd` to prepare ESP-IDF 6.1. Choose the command for your display.
 
 | Display | Build only | Build and update the active app |
 | --- | --- | --- |
 | AMOLED 2.16″ | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
 | LCD 1.54″ | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-The app-only commands use the existing compatible partition layout and keep Wi-Fi settings. To build for both displays, use `01_BUILD_INCREMENTAL.cmd`. Full USB images go to `build/ESPConnect/`. After restarting, check for **RUROUNIK R105** on the home menu.
+The app-only commands use the existing compatible partition layout and keep Wi-Fi settings. To build for both displays, use `01_BUILD_INCREMENTAL.cmd`. Full USB images go to `build/ESPConnect/`. After restarting, check for **RUROUNIK R116** on the home menu.
+
+## LightSleep
+
+Disconnect USB, use battery power and leave the game running at 1×. Once the display turns off, the firmware can sleep until a timer or button wakes it. The next game event, a pending save or a low battery can shorten a wait. Active audio, connections and motion requests can keep a game awake.
+
+For Digimon Color and Pendulum Color, try a short **C** tap with the screen off. The game should respond once. Holding **C** for two seconds still opens the quick menu. Check an automatic call with no buttons pressed as well.
+
+Return to the launcher before reconnecting USB. After a sleep attempt and a successful save, the firmware can append a session record to the root of the microSD. A forced shutdown may skip this step. The records contain timing and battery readings. Measuring sleep current requires a meter at the battery with USB disconnected.
+
+| Game | Session file |
+| --- | --- |
+| M!X · ON / Meets · P’s | `R116MIX.CSV` · `R116T18.CSV` · `R116PS.CSV` |
+| 4U · 4U Plus | `R1164U.CSV` · `R1164UP.CSV` |
+| iD · iD Lovely Melody · iD L | `R116ID.CSV` · `R116IDM.CSV` · `R116IDL.CSV` |
+| iD L 15th Anniversary · Princess Spacy | `R11615.CSV` · `R116SP.CSV` |
+| Plus Color · Hexagontchi | `R116PLUS.CSV` · `R116HEXA.CSV` |
+| Digimon Color · Pendulum Color | `R116DMC.CSV` · `R116PENC.CSV` |
 
 ## Games and saves
 
@@ -55,7 +72,7 @@ The first write to an old Bank migrates it to DBK3 and keeps the earlier file as
 
 ## Online play
 
-1. Update everyone to R105. Connect each board in **Settings → Update → Wi-Fi**. The players can be on different networks.
+1. Update everyone to R116. Connect each board in **Settings → Update → Wi-Fi**. The players can be on different networks.
 2. Choose compatible activities in the games. At the waiting screen, tap the display or hold **A** alone for 0.8 seconds. On **4U and 4U+**, use a fresh tap after the connection screen opens.
 3. Where prompted, choose **HOST** on one board and **JOIN** on the other. Share the six digits privately, including leading zeroes. After the sixth digit, tap **OK** or press **B**.
 4. Release **B** before confirming the next prompt. Keep the devices on through **SYNC**. Wait for the game to finish the visit before starting another one.
@@ -80,11 +97,19 @@ For nearby play on games with ESP-NOW, use the game's original connection prompt
 
 ## Guia em português
 
-**Instalação completa.** Faça uma cópia do cartão. Baixe o [BIN da sua tela](../README.md#r105-downloads) e grave no ESPConnect por USB em `0x0`. A imagem completa pode apagar o Wi-Fi salvo. Não use esse BIN na pasta `update/` do cartão.
+**Instalação completa.** Faça uma cópia do cartão. Baixe o [BIN da sua tela](../README.md#r116-downloads) e grave no ESPConnect por USB em `0x0`. A imagem completa pode apagar o Wi-Fi salvo. Não use esse BIN na pasta `update/` do cartão.
 
 **Atualização preservando o Wi-Fi.** Em uma instalação compatível, extraia os fontes no Windows, rode `00_PREPARAR.cmd` e conecte uma placa por vez. Use `FAST_UPDATE.cmd` no AMOLED ou `FAST_UPDATE_LCD.cmd` no LCD. Aguarde **[OK]**. Se o LCD ficar ligado pelo USB, retire o cabo e ligue pela bateria.
 
-**Jogar pela internet.** Configure a rede em **Settings → Update → Wi-Fi** nos dois aparelhos. No ON/Meets, entre em **PLAYDATE** ou **FUN**. Em **WAITING**, toque na tela ou segure **A** por 0,8 segundo. Escolha **HOST** em um aparelho e **JOIN** no outro. Digite os seis números e confirme com **B** nos dois. Espere o visitante voltar para casa.
+### Repouso e registros
+
+Use a bateria, sem USB, e mantenha o jogo em 1×. Com a tela apagada, teste um toque curto em **C** no Digimon Color ou no Pendulum Color. O jogo deve responder uma vez. Para abrir o menu rápido, segure **C** por dois segundos.
+
+Volte à lista de ROMs antes de conectar o cabo. Depois de uma tentativa de repouso e de um salvamento bem-sucedido, procure o registro na raiz do cartão. Consulte a [tabela por jogo](#lightsleep). O tempo em repouso ajuda a comparar sessões. A corrente em mA e a autonomia real precisam de medição no aparelho.
+
+### Jogar pela internet
+
+Configure a rede em **Settings → Update → Wi-Fi** nos dois aparelhos. No ON/Meets, entre em **PLAYDATE** ou **FUN**. Em **WAITING**, toque na tela ou segure **A** por 0,8 segundo. Escolha **HOST** em um aparelho e **JOIN** no outro. Digite os seis números e confirme com **B** nos dois. Espere o visitante voltar para casa.
 
 No P’s, escolha **INVITE** e o número de amigos. Cada convidado entra em **GO PLAY** com o mesmo código. Quando a sala estiver cheia, o anfitrião aperta **B**. No 4U e 4U+, solte a tela e toque novamente quando o jogo pedir o contato.
 

@@ -161,6 +161,14 @@ void tc_tn4u_field(Emu *e,bool on) {
     g_pn.field=on; if(on && tn4u_exact) { tn4u_bump_active=true; tn4u_r37_reset(); } pn_field_irq(e,on?2:1);
 }
 #include "tn4u/tn4u_link.inc"
+// The PN512 is shared outside Emu. Only a quiescent chip is eligible.
+// Keep card/peer buffers, partial UART frames and NFC-DEP transactional.
+bool tc_tn4u_sleep_ready(void)
+{
+    return !dep.live && !dep.saved && !tn4u_bump_active && !tn4u_irq_owned &&
+           !tn4u_adc_due && !pn_card.armed && !pn_peer.armed && !g_pn.field &&
+           !g_pn.tx && !g_pn.q_n && !g_pn.wr && !g_pn.fifo_n && !tc_tn4u_rf_open();
+}
 static void pn_radio_send(void) {
     uint8_t *r=g_pn.reg;
     if (!tn4u_enabled || !g_pn.fifo_n || (r[1]&15)!=0x0c) return;
@@ -329,6 +337,23 @@ TC_SRAM static uint8_t ir_session(Emu *e)
     if (!c || (c - d->a0ram_base >= d->a0ram_size && c - d->ivram_base >= d->ivram_size && c - d->dstram_base >= d->dstram_size)) return 0;
     return ram_peek8(e, c + IR_CTX_STATE);
 }
+// Plus Color uses a timer-driven LED on P03 and a receiver on P05.
+// The transport checks queued marks separately, on the emulation task.
+bool tc_ir_gpio_idle(Emu *e)
+{
+    return g_ir.on && e->dev.ir_gpio && !g_irg.burst && !g_irg.carrier &&
+           !(IOB(0x300274)&0x80u) && !tc_ir_quiet && !tc_ir_touched;
+}
+// The 0x3300 transfer buffer is reused after cancel (Lovely Melody).
+// Its old session byte is no idle indicator. Use the live UART, peer IRQ,
+// and pending deadlines here. The worker also checks the exact room HALT,
+// game offer, transport, radio and queues. Do not consume any live bytes.
+bool tc_ir_uart_idle(Emu *e)
+{
+    return g_ir.on && g_ir.ctx_ptr && !g_ir.tx_ready_at &&
+           e->cycles>=g_ir.rx_next_at && !IOB(IR_TRIG) &&
+           !(IOB(IR_STAT)&1u) && !(IOB(0x300277)&8u) && !tc_ir_quiet;
+}
 TC_SRAM static void ir_rx_poll(Emu *e)
 {
     /* receiver not armed (or the P's not in a session): the byte is lost, but the peer-detect flag rises */
@@ -493,7 +518,7 @@ uint8_t periph_read8(Emu *e, uint32_t a)
         uint8_t v = (uint8_t)((0x07u | p06) & ~(e->btn_mask & 7));
         if (e->dev.ir_gpio) v |= (uint8_t)(1u << e->dev.ir_gpio_rx_bit);  /* IR idles high */
 #ifdef TC_IRLINK
-        if (e->dev.ir_gpio && g_ir.on && tc_irg_rx_low(e->cycles)) v &= (uint8_t)~(1u << e->dev.ir_gpio_rx_bit);   /* a mark arrives */
+        if (e->dev.ir_gpio && g_ir.on && e!=tc_mix_probe && tc_irg_rx_low(e->cycles)) v &= (uint8_t)~(1u << e->dev.ir_gpio_rx_bit);   /* a mark arrives */
 #endif
         return v;
     }
@@ -741,14 +766,14 @@ void periph_tick(Emu *e, uint32_t cycles)
 {
     if (tc_is_mix(e)) { mix_tick(e, cycles); return; }
     rtc_tick(e, cycles);
-    if (e->dev.nfc_pn512 && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
+    if (e->dev.nfc_pn512 && e!=tc_mix_probe && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
         tn4u_adc_due=0; IOB(0x300287)|=2;
     }
 #ifdef TC_IRLINK
-    if (g_ir.on) ir_tick(e);
+    if (g_ir.on && e != tc_mix_probe) ir_tick(e);
 #endif
 #ifndef NO_PN
-    if (e->dev.nfc_pn512) pn_tick(e);
+    if (e->dev.nfc_pn512 && e!=tc_mix_probe) pn_tick(e);
 #endif
     for (int x = 0; x < 6; x++) {
         uint8_t c = IOB(0x300780 + (uint32_t)x * 8 + 6);
@@ -827,7 +852,8 @@ static uint32_t periph_next_(Emu *e)
             uint64_t d=g_irg.carrier>now?g_irg.carrier-now:1;
             if (d<best) best=d;
         }
-        if (e->dev.ir_gpio) { uint64_t d = tc_irg_rx_next(now); if (d && d < best) best = d; }
+        // tc_irg_rx_next can consume marks. Never query it for a private preview.
+        if (e->dev.ir_gpio && e!=tc_mix_probe) { uint64_t d = tc_irg_rx_next(now); if (d && d < best) best = d; }
     }
 #endif
     return best ? (uint32_t)best : 1u;

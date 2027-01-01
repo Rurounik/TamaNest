@@ -1,8 +1,32 @@
 # Changes
 
-[Current downloads](../README.md#r105-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
+[Current downloads](../README.md#r116-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
 
-The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R105 guide](GUIDE.md).
+The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R116 guide](GUIDE.md).
+
+## R116 · LightSleep on both displays and short C taps
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r116) · [Firmware builds](https://github.com/Rurounik/TamaNest/actions/runs/53210610253) · [Online tests](https://github.com/Rurounik/TamaNest/actions/runs/53210610310) · [Session logs](GUIDE.md#lightsleep)
+
+- A short C tap can wake Digimon Color and Pendulum Color even when the clock check outlasts the original 50 ms input window. The UI renews the window after the emulation task returns and polls through release and the 90 ms game pulse.
+- The wake regression now runs on both builds. The emulator delivered all 480 short C taps under injected delays, compared with 200 in R115. A, B and timer-only wake passed all 1,440 remaining cases in each revision.
+- Nine Digimon Color and eleven Pendulum Color editions completed 15 simulated days on each board profile. All 300 daily reference states matched both profiles. The tests measure simulated game time. Physical button timing, current draw and battery life still need hardware measurements.
+- The R116 images retain the existing partition layout and save formats. The diagnostic CSV filenames now start with `R116`.
+
+### LightSleep development included in R116
+
+| Revision | Change |
+| --- | --- |
+| R115 | Digimon Color and Pendulum Color forecast silent intervals using a temporary copy of the running game. Pending motion, link or sound requests keep the game active. |
+| R114 | Plus Color and Hexagontchi use RTC timing while the display is off and keep infrared activity out of long waits. |
+| R113 | iD, Lovely Melody, iD L, 15th Anniversary and Princess Spacy use the native clock. iD can resume long waits after a cancelled transfer. |
+| R112 | 4U and 4U Plus schedule around native RTC interrupts and active NFC, BLE and BUMP operations. |
+| R111 | P’s preserves alerts and coordinates display transitions with sleep. |
+| R110 | ON and Meets follow the game’s RTC alarm and retain oscillator phase on early wake. |
+| R109 | Both board profiles enable CPU power-down during LightSleep, retain cache state and reduce idle audio power. |
+| R108 | M!X can resume long waits after the final scene without manually advancing the pet clock. |
+| R107 | The firmware parks idle peripherals and records sleep statistics on exit. |
+| R106 | M!X schedules room waits from game RTC events. |
 
 ## R105 · Digimon Color and Pendulum Color mods
 

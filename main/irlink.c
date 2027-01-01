@@ -351,16 +351,30 @@ static void take_frames(int64_t now)
 /* after each emulator chunk: ns of game time it ran; trig = the game's IR receiver is armed */
 // Sample on the emulator task or while it is parked. Never take a local
 // exchange away from the radio after a mark has been sent or received.
+static bool plus_link_idle(void)
+{
+    return s_gpio && s_game && !s_lk_on && !plus_sent && !s_tx_n &&
+        s_mh==s_mt && atomic_load(&s_qh)==atomic_load(&s_qt);
+}
 bool irl_plus_idle(bool armed)
 {
     if(!armed)plus_sent=false;
-    return armed && s_gpio && s_game && !s_lk_on && !plus_sent && !s_tx_n &&
-        s_mh==s_mt && atomic_load(&s_qh)==atomic_load(&s_qt);
+    return armed && plus_link_idle();
 }
 bool irl_id_idle(void)
 {
     return s_game && !s_gpio && !s_lk_on && !s_tx_n && s_rx_h==s_rx_t &&
         atomic_load(&s_qh)==atomic_load(&s_qt);
+}
+// Called only by the colour worker while no UI job is in progress.
+// In particular, wait out the post-transfer radio shutdown timer.
+bool irl_ps_sleep_ready(void)
+{
+    return !irl_id && !irl_ps && atomic_load(&s_radio)==0 && irl_id_idle() && !tc_ir_touched;
+}
+bool irl_plus_sleep_ready(void)
+{
+    return !irl_plus && atomic_load(&s_radio)==0 && !tc_ir_touched && plus_link_idle();
 }
 bool irl_plus_stopped(void)
 {

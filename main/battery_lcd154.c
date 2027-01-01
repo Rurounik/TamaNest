@@ -12,7 +12,6 @@
 #include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
 
-static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_cali;
 static bool s_init, s_cal;
 
@@ -22,25 +21,33 @@ static void bat_init(void)
     s_init = true;
     gpio_config_t io = { .pin_bit_mask = 1ULL << BSP_CHARGE_STAT, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE };
     gpio_config(&io);
-    adc_oneshot_unit_init_cfg_t uc = { .unit_id = ADC_UNIT_1, .ulp_mode = ADC_ULP_MODE_DISABLE };
-    if (adc_oneshot_new_unit(&uc, &s_adc) != ESP_OK) { s_adc = NULL; return; }
-    adc_oneshot_chan_cfg_t cc = { .bitwidth = ADC_BITWIDTH_DEFAULT, .atten = ADC_ATTEN_DB_12 };
-    adc_oneshot_config_channel(s_adc, ADC_CHANNEL_0, &cc);
-    adc_cali_curve_fitting_config_t cal = { .unit_id = ADC_UNIT_1, .chan = ADC_CHANNEL_0, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
-    s_cal = adc_cali_create_scheme_curve_fitting(&cal, &s_cali) == ESP_OK;
 }
 
+// Retain the calibration, not the ADC unit's SAR power request. USB status
+// uses GPIO3 only. No ADC allocation and no change to the latch at sleep entry.
 int battery_mv(void)
 {
     bat_init();
-    if (!s_adc) return 0;
+    adc_oneshot_unit_handle_t adc;
+    adc_oneshot_unit_init_cfg_t uc = { .unit_id = ADC_UNIT_1, .ulp_mode = ADC_ULP_MODE_DISABLE };
+    if (adc_oneshot_new_unit(&uc, &adc) != ESP_OK) return 0;
+    adc_oneshot_chan_cfg_t cc = { .bitwidth = ADC_BITWIDTH_DEFAULT, .atten = ADC_ATTEN_DB_12 };
+    if (adc_oneshot_config_channel(adc, ADC_CHANNEL_0, &cc) != ESP_OK) {
+        adc_oneshot_del_unit(adc);
+        return 0;
+    }
+    if (!s_cal) {
+        adc_cali_curve_fitting_config_t cal = { .unit_id = ADC_UNIT_1, .chan = ADC_CHANNEL_0, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+        s_cal = adc_cali_create_scheme_curve_fitting(&cal, &s_cali) == ESP_OK;
+    }
     int sum = 0, n = 0;
     for (int i = 0; i < 8; i++) {
         int raw = 0, mv = 0;
-        if (adc_oneshot_read(s_adc, ADC_CHANNEL_0, &raw) != ESP_OK) continue;
+        if (adc_oneshot_read(adc, ADC_CHANNEL_0, &raw) != ESP_OK) continue;
         if (s_cal && adc_cali_raw_to_voltage(s_cali, raw, &mv) == ESP_OK) sum += mv; else sum += raw * 3100 / 4095;
         n++;
     }
+    adc_oneshot_del_unit(adc);
     return n ? sum / n * 3 : 0;
 }
 

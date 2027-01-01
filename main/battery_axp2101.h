@@ -10,3 +10,7 @@ int battery_mv(void);
 bool battery_usb_power(void);
 /* Switch the board off (PWR key switches it on again). */
 void battery_power_off(void);
+
+/* AMOLED only, from the parked UI. No voltage or charging changes. */
+bool battery_nap_begin(void);
+void battery_nap_end(void);

@@ -30,6 +30,39 @@ static void set_bit(uint8_t reg, uint8_t bit)
     i2c_master_transmit(s_dev, b, 2, 100);
 }
 
+// The ESP, display and SD socket share DCDC1. Never disable this
+// rail or alter its voltage. AXP2101 REG81 bit 2 = force PWM. Most
+// boards are already automatic, so normally there is no write at all.
+#define REG_DCDC_MODE   0x81
+#define FORCE_PWM1      0x04
+static bool s_restore_pwm;
+static bool pwm_set(uint8_t v)
+{
+    uint8_t pair[2] = { REG_DCDC_MODE, v };
+    return i2c_master_transmit(s_dev, pair, 2, 25) == ESP_OK;
+}
+
+void battery_nap_end(void)
+{
+    for (int n = 0; n < 2 && s_restore_pwm; ++n) {
+        uint8_t mode;
+        if (rd(REG_DCDC_MODE, &mode) &&
+            ((mode & FORCE_PWM1) || pwm_set(mode | FORCE_PWM1))) s_restore_pwm = false;
+    }
+}
+
+bool battery_nap_begin(void)
+{
+    uint8_t status, id, mode;
+    if (!s_dev || !rd(REG_STATUS1, &status) || (status & 0x28) != 0x08) return false;
+    if (s_restore_pwm) battery_nap_end();
+    if (s_restore_pwm || !rd(0x03, &id) || id != 0x4a ||
+        !rd(REG_DCDC_MODE, &mode) || !(mode & FORCE_PWM1)) return true;
+    // Arm restoration even on a missing ACK. The write might have landed.
+    s_restore_pwm = true;
+    return pwm_set(mode & ~FORCE_PWM1);
+}
+
 bool battery_read(int *pct, bool *charging)
 {
     if (!s_dev) {

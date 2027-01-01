@@ -1597,6 +1597,21 @@ void tg18_run_us(tg18_t *t, uint32_t us) {
     uint64_t c = t->cpu.cycles, n = (uint64_t)us * t->cpu_hz / 1000000u;
     uint64_t tg = (s_run_tgt <= c && c - s_run_tgt < n) ? s_run_tgt + n : c + n;
     s_run_tgt = tg;
+    // R110. A sleeping TG18 has no CPU work. Preserve the fractional
+    // oscillator phase of the normal 2 ms loop across a bulk RTC wait.
+    // A single rebase at the end can change the first frame or a timer
+    // register by a few master ticks. Visit only the rebase boundaries.
+    if (!t->power && !t->buttons && us>2000 && t->cpu_hz==TG18_MASTER_HZ) {
+        const uint32_t step=TG18_MASTER_HZ/500u;
+        while (!t->power && t->cpu.cycles<tg) {
+            rtc_rebase(t);
+            uint64_t now=t->cpu.cycles;
+            uint64_t due=t->rtc_cyc0+TG18_MASTER_HZ;
+            uint64_t next=now+((due-now+step-1)/step)*step;
+            if (due<=now || next>=tg) break;
+            tg18_run_cycles(t,next);
+        }
+    }
     tg18_run_cycles(t, tg);
 }
 void tg18_run_us_off(tg18_t *t, uint32_t us, void (*on)(void)) {
@@ -1871,6 +1886,18 @@ void tg18_set_cpu_boost(tg18_t *t, int k) {
 
 /* Game seconds until the battery RTC alarm wakes the sleeping device, -1 if none.
    (The phone can sleep meanwhile and only needs to be awake at that moment.) */
+int64_t tg18_alarm_us(tg18_t *t) {
+    // Use the exact same register mask and time-of-day comparison as
+    // off_run(). A whole-second delay can cross a sub-second alarm.
+    if (!t || t->power || t->buttons || !(t->rtcm[0x50] & 0x06) ||
+        tg18_clock_mult(t)!=1 || t->cpu_hz!=TG18_MASTER_HZ ||
+        s_run_tgt!=t->cpu.cycles) return 0;
+    uint64_t now=t->cpu.cycles;
+    uint64_t alarm=rtcm_next_alarm_sec(t,rtcm_sec_at(t,now));
+    uint64_t end=rtcm_cyc_of_sec(t,alarm);
+    return end>now ? (int64_t)((end-now)/(TG18_MASTER_HZ/1000000u)) : 0;
+}
+
 int tg18_next_wake_s(tg18_t *t) {
     if (t->power || !(t->rtcm[0x50] & 0x06)) return -1;
     uint64_t s = rtcm_sec_at(t, t->cpu.cycles);

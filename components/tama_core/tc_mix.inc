@@ -42,6 +42,11 @@ static uint8_t mix_read(Emu *e, uint32_t a)
 
 static void mix_write(Emu *e, uint32_t a, uint8_t v)
 {
+    /* The normal one-second handler freezes/releases a read and ACKs
+     * its IRQ. Stop the private copy BEFORE any other bus operation. */
+    if (e == tc_mix_probe && a != 0x300A00 && a != 0x300A03) {
+        e->stopped = true; return;
+    }
     if (a - 0x300A00u <= 10) {
         a = 0x301900 + 4*(a - 0x300A00);
         if (a >= 0x301910) g_tc_rtc_wr++;

@@ -14,3 +14,4 @@ void tn4u_ble_touch(bool down, unsigned long long now);
 void tn4u_ble_cancel(void);
 void tn4u_ble_bump_request(long long now);
 bool tn4u_ble_busy(void);
+bool tn4u_ble_sleep_ready(void);

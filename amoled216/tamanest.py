@@ -234,12 +234,58 @@ def migrate_room_sha(config):
     return True
 
 
+def migrate_r109(config):
+    """Reconfigure both existing build directories once, including FAST_UPDATE."""
+    if not config.is_file():
+        return False
+    original = config.read_bytes()
+    keys = (b'CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP',
+            b'CONFIG_PM_RESTORE_CACHE_TAGMEM_AFTER_LIGHT_SLEEP',
+            b'CONFIG_ESP_SLEEP_FLASH_LEAKAGE_WORKAROUND',
+            b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND',
+            b'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL')
+    wanted = [keys[0] + b'=y', keys[1] + b'=y',
+              keys[2] + b'=y', keys[3] + b'=y', keys[4] + b'=1024']
+    rows = original.splitlines()
+    names = {k for k in keys}
+    keep = [line for line in rows if line.removeprefix(b'# ').split(b'=',1)[0].split(b' ',1)[0] not in names]
+    if len(rows) - len(keep) == len(keys) and all(line in rows for line in wanted):
+        return False
+    nl = b'\r\n' if b'\r\n' in original else b'\n'
+    tmp = config.with_suffix('.r109.tmp')
+    tmp.write_bytes(nl.join(keep + wanted) + nl)
+    tmp.replace(config)
+    return True
+
+
+def migrate_r111(config):
+    """Omit the IDF error string table on pre-existing local builds too."""
+    if not config.is_file():
+        return False
+    data = config.read_bytes()
+    key = b'CONFIG_ESP_ERR_TO_NAME_LOOKUP'
+    wanted = b'# ' + key + b' is not set'
+    rows = data.splitlines()
+    old = [row for row in rows if row.startswith((key + b'=', b'# ' + key + b' '))]
+    if old == [wanted]:
+        return False
+    nl = b'\r\n' if b'\r\n' in data else b'\n'
+    tmp = config.with_suffix('.r111.tmp')
+    tmp.write_bytes(nl.join([row for row in rows if row not in old]+[wanted,b'']))
+    tmp.replace(config)
+    return True
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
+    if migrate_r111(target.config):
+        fast = False
+    if migrate_r109(target.config):
+        fast = False
     if migrate_room_sha(target.config):
         fast = False
     migrate_log_default(target.config)

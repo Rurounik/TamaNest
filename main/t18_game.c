@@ -408,6 +408,7 @@ static void r64_set_active(bool active)
     __atomic_store_n(&r64_active,(uint32_t)active,__ATOMIC_RELAXED);
 }
 bool t18g_item_selector(void) { return t18_r64.choice && !t18_r64.radio; }
+int64_t t18g_alarm_us(void) { return T && !checkpoint && !s_clock_set ? tg18_alarm_us(T) : 0; }
 bool t18g_off(void) { return T && !tg18_power(T); }
 void t18g_radio_busy(bool busy) { t18_r64.radio=busy; }
 
