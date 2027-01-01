@@ -54,7 +54,7 @@ static uint32_t dc_silent(Dmc *d,uint32_t limit,bool (*stop)())
         auto t=native_clock(d);
         const uint32_t phase=t[0]*2u+t[4];
         if(!t[5] && limit-us>=505000 && phase<119 && g.now()==d->deadline){
-            uint32_t count=std::min(80u,std::min(119-phase,(limit-us-5000)/500000));
+            uint32_t count=std::min<uint32_t>(80u,std::min<uint32_t>(119-phase,(limit-us-5000)/500000));
             uint32_t delta=uint32_t(left/96)+5000+(count-1)*500000;
             g.tick(delta*96u);
             g.clear_interrupt(0);
@@ -65,7 +65,7 @@ static uint32_t dc_silent(Dmc *d,uint32_t limit,bool (*stop)())
             us+=delta;
             continue;
         }
-        const auto n=std::min(limit-us,uint32_t(left/96));
+        const auto n=std::min<uint32_t>(limit-us,uint32_t(left/96));
         // No pending SPI byte, key or unmasked interrupt. This is the
         // same wait as execute_run(), with the intervening polls elided.
         if(n){
@@ -80,7 +80,7 @@ static uint32_t dc_silent(Dmc *d,uint32_t limit,bool (*stop)())
         const auto edge=us;
         const auto writes=d->writes, pwm=g.pwm_events();
         do{
-            const auto slice=std::min(500u,limit-us);
+            const auto slice=std::min<uint32_t>(500u,limit-us);
             if(!dmc_step(d,slice,0) || dmc_screen_on(d) || dmc_voice(d) ||
                (g.m_interrupt_ctrl&0x2000) || (g.m_iob_direction&8) ||
                d->writes!=writes || g.pwm_events()!=pwm || us-edge>=32000)
@@ -96,7 +96,7 @@ uint32_t dmc_sleep_window(Dmc *d,uint32_t limit,void *(*allocate)(size_t),bool (
 {
     if(!dc_idle(d))return 0;
     void *space=allocate(sizeof(Dmc)+(d->rom.extra?SparseRom::extra_size:0));
-    if(!space)return std::min(limit,dmc_next_minute_us(d));
+    if(!space)return std::min<uint32_t>(limit,dmc_next_minute_us(d));
     Dmc *q=dc_clone(d,space);
     uint32_t span=dc_silent(q,limit,stop);
     q->~Dmc();

@@ -624,6 +624,9 @@ static bool dc_heart_rom;
 /* A cartridge block: from memory if the core holds it, else read from the file (cartridges bigger than the free PSRAM
  * stream some blocks; Godzilla PenC kept its hearts in one of those) */
 static FILE *dc_cart_f;
+// Keep the one-time cartridge artwork scan small. No changes to blit or CPU timing.
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static const uint8_t *dc_cart_block(Dmc *d, unsigned blk, uint8_t *scratch)
 {
     const uint8_t *b = dmc_rom_block(d, blk);
@@ -687,6 +690,7 @@ static void dc_find_hearts(Dmc *d, const char *path, const char *file)
 }
 /* (2026-12-22, owner: the right hearts looked purple) the cartridge's red heart turned sky blue (like our own drawing's
  * 0x359f): its redness becomes blue with some green, its whites stay white, dark reds become dark blues */
+#pragma GCC pop_options
 static uint16_t dc_blue(uint16_t c)
 {
     const int r = c >> 11, g = ((c >> 5) & 63) / 2, b = c & 31;
@@ -1085,6 +1089,8 @@ static void dc_present(bool *force)
     dc_sent++;
 }
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void dc_thumbnail(Dmc *d, const char *file)
 {
     PetPic *p=s_load_pet;
@@ -1128,6 +1134,7 @@ static bool dc_export(Dmc *d,bool portable)
     }
     return false;
 }
+#pragma GCC pop_options
 static void dc_overlay(int64_t now,bool changed)
 {
     static int64_t result_until,next;
