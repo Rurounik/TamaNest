@@ -1,4 +1,4 @@
-name: Digimon-Color R106 m!x RTC event sleep
+name: Digimon-Color R107 board LightSleep and m!x power test
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R106
+            rev: R107
           - board: lcd
-            rev: R106
+            rev: R107
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -37,6 +37,7 @@ jobs:
           test -f components/t18_core/r64_window.inc
           grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
           python3 -B tests/r70/config.py
+          bash tests/r107/check.sh
           python3 -B tests/r102/menu.py
           mkdir -p "$RUNNER_TEMP/bank"
           cc -std=gnu17 -O2 -ffunction-sections -Wl,--gc-sections -Imain -Icomponents/dmc tests/r104/bank.c -o "$RUNNER_TEMP/check_bank"

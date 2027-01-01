@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// Test build only. Accumulate in RAM. No periodic SD traffic, extra wakeups,
+// ROM names or save data. The elapsed times do not measure electrical current.
+typedef struct {
+    int64_t start;
+    uint64_t slept;
+    unsigned count, longest, keys, timers, rejected;
+    int pct, mv;
+    bool usb;
+} MixPower;
+static MixPower mix_power;
+
+static void mix_power_begin(void)
+{
+    mix_power = (MixPower){ .start=esp_timer_get_time(), .pct=s_bat_pct,
+        .mv=battery_mv(), .usb=s_bat_chg || nest_usb_online() || battery_usb_power() };
+}
+static void mix_power_note(bool ok, unsigned ms)
+{
+    if (!ok) { ++mix_power.rejected; return; }
+    ++mix_power.count;
+    mix_power.slept += ms;
+    if (ms > mix_power.longest) mix_power.longest = ms;
+    if (nest_wake_key) ++mix_power.keys;
+    else if (nest_timer_wake) ++mix_power.timers;
+}
+static void mix_power_finish(void)
+{
+    // Only after the normal save has completed. Preserve past test runs.
+    if (!s_sd_ok || s_power_req || s_low_exit || !mix_power.start ||
+        (!mix_power.count && !mix_power.rejected)) return;
+    int64_t elapsed = (esp_timer_get_time() - mix_power.start)/1000;
+    bool usb = mix_power.usb || s_bat_chg || nest_usb_online() || battery_usb_power();
+    int end_mv = battery_mv();
+    FILE *f=fopen("/sdcard/R107MIX.CSV","a");
+    if (!f) return;
+    if (fseek(f,0,SEEK_END)==0) {
+        if (ftell(f)==0)
+            fputs("board,elapsed_ms,sleep_ms,naps,max_ms,keys,timers,rejected,start_pct,end_pct,start_mV,end_mV,usb_seen,mic_ok,imu_ok,pins_ok\n",f);
+#if CONFIG_TAMANEST_BOARD_LCD154
+        const char *board="LCD154";
+#else
+        const char *board="AMOLED216";
+#endif
+        fprintf(f,"%s,%lld,%llu,%u,%u,%u,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d\n",
+                board,(long long)elapsed,(unsigned long long)mix_power.slept,
+                mix_power.count,mix_power.longest,mix_power.keys,mix_power.timers,
+                mix_power.rejected,mix_power.pct,s_bat_pct,mix_power.mv,end_mv,
+                usb,nest_mic_idle,nest_imu_idle,nest_pins_ok);
+    }
+    fclose(f);
+}

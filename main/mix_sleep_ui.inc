@@ -24,7 +24,11 @@ static bool mix_sleep_ui(int64_t now,int64_t *last_save)
     if(!mix_nap.retry_at)mix_nap.retry_at=now+350000;
     if(now<mix_nap.retry_at)return false;
     mix_nap.retry_at=now+1000000;
-    if(!nest_on_battery() || s_presenting || nest_key_down())return false;
+    if(!nest_on_battery()){
+        if (nest_usb_online() || s_bat_chg || battery_usb_power()) mix_power.usb=true;
+        return false;
+    }
+    if(s_presenting || nest_key_down())return false;
     if(!mix_sleep_transition(MIX_RUN,MIX_REQUEST))return false;
     xTaskNotifyGive(s_emu_task_h);
     int64_t limit=esp_timer_get_time()+1100000;
@@ -53,6 +57,7 @@ static bool mix_sleep_ui(int64_t now,int64_t *last_save)
     uint32_t before=s_nap_ms;
     bool slept=saved && s_pet_asleep && s_lcd_off_shown && !s_presenting &&
                nest_sleep_until(mix_nap.plan.wake_us);
+    mix_power_note(slept,s_nap_ms-before);
     mix_nap.wait_until=0;
     mix_nap.wake=0;
     if(slept){

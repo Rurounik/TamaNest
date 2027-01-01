@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R106"
+#define TN_REVISION "R107"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -2771,21 +2771,14 @@ static void bezel_draw(void)
 static bool s_panel_asleep, s_panel_waking;
 static int64_t s_panel_t;                          /* when it went to sleep / was told to wake */
 static esp_err_t panel_cmd(uint8_t c) { return esp_lcd_panel_io_tx_param(bsp_display_get_io(), (int)((0x02u << 24) | ((uint32_t)c << 8)), NULL, 0); }
-static void panel_sleep(void)
-{
-    if (s_panel_asleep) return;
-    panel_cmd(0x28);
-    panel_cmd(0x10);
-    s_panel_asleep = true;
-    s_panel_t = esp_timer_get_time();
-}
+#include "nest_panel.h"
 static bool panel_wake_begin(void)                 /* true if it was asleep: call panel_wake_end after drawing */
 {
     if (!s_panel_asleep) return false;
     if (s_panel_waking) return true;  /* The menu can take over a staged wake. */
     int64_t since = esp_timer_get_time() - s_panel_t;
     if (since < 120000) vTaskDelay(pdMS_TO_TICKS((120000 - since) / 1000 + 1));   /* sleep in -> out needs 120 ms */
-    panel_cmd(0x11);
+    nest_panel_command(0x11);
     s_panel_waking = true;
     s_panel_t = esp_timer_get_time();
     vTaskDelay(pdMS_TO_TICKS(6));
@@ -2796,7 +2789,7 @@ static void panel_wake_end(void)
     if (!s_panel_asleep) return;
     int64_t w = PANEL_WAKE_MS * 1000LL - (esp_timer_get_time() - s_panel_t);
     if (w > 0) vTaskDelay(pdMS_TO_TICKS(w / 1000 + 1));
-    panel_cmd(0x29);
+    nest_panel_command(0x29);
     s_panel_waking = false;
     s_t18_wake_primed = false;
     s_panel_asleep = false;
@@ -4130,7 +4123,8 @@ static void audio_power(bool on)
         esp_codec_dev_set_out_vol(s_spk_dev, CODEC_VOLUME);
         s_audio_on_at = esp_timer_get_time();
     } else {
-        esp_codec_dev_close(s_spk_dev);
+        if (esp_codec_dev_close(s_spk_dev) != ESP_CODEC_DEV_OK) return;
+        gpio_set_level(BSP_POWER_AMP_IO, 0);
     }
     s_audio_open = on;
 }
@@ -4205,9 +4199,9 @@ static void audio_task(void *arg)
             started=false;hz=0;
             dc_osc=(DmcPiezo){0};
             unsigned requested=1;
-            __atomic_compare_exchange_n(&s_minute_audio,&requested,2,false,
+            __atomic_compare_exchange_n(&s_minute_audio,&requested,(s_spk_dev && s_audio_open) ? 3u : 2u,false,
                                         __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
-            while(__atomic_load_n(&s_minute_audio,__ATOMIC_ACQUIRE))vTaskDelay(1);
+            while(__atomic_load_n(&s_minute_audio,__ATOMIC_ACQUIRE)>=2)vTaskDelay(1);
             continue;
         }
         uint32_t ghz = s_game_hz;
@@ -4510,7 +4504,11 @@ static void audio_task(void *arg)
         const bool cls_awake = (s_cls && s_cls_scr_on) ||
             (nano_audio && !s_lcd_off_shown && s_sound && !s_vlcd_direct);
         if (cls_awake && !s_audio_open) { audio_power(true); last_sound = tnow; }
-        if (s_audio_open && tnow - last_sound > AUDIO_OFF_AFTER_MS * 1000LL && !cls_awake) audio_power(false);
+        const bool silent_dark = s_pet_asleep && !s_vlcd_direct && !hz && !s_tone_last &&
+            !tap.match && !tap.play && !s_chime_req &&
+            s_tone_tail == __atomic_load_n(&s_tone_head,__ATOMIC_ACQUIRE);
+        if (s_audio_open && !cls_awake &&
+            tnow - last_sound > (silent_dark ? 500 : AUDIO_OFF_AFTER_MS) * 1000LL) audio_power(false);
         if (s_audio_open) esp_codec_dev_write(s_spk_dev, pcm, AUDIO_CHUNK * sizeof(int16_t));   /* paces this loop */
         else vTaskDelay(pdMS_TO_TICKS(AUDIO_CHUNK * 1000 / AUDIO_RATE));                       /* silent: same pace */
     }
@@ -9451,7 +9449,9 @@ static void game_stop(void)
 #define LOW_BAT_PCT 5
 static bool s_low_exit, s_low_ack;
 
+#include "nest_power.h"
 #include "nest_sleep_board.h"
+#include "mix_power.h"
 #pragma GCC pop_options
 #include "mix_sleep_ui.inc"
 
@@ -9860,6 +9860,10 @@ static void pad_update(int64_t now, uint8_t keys)
 }
 static void game_loop_run(void)
 {
+    if (s_mix_audio && !s_autotest) {
+        battery_update();
+        mix_power_begin();
+    }
     int64_t last_frame = 0, last_change = 0, last_save = esp_timer_get_time();
     uint64_t last_lcd = UINT64_MAX;
     bool dirty = false;
@@ -10145,6 +10149,7 @@ static void game_loop_run(void)
             xSemaphoreGive(s_present_req);                /* the display task sends it */
         }
         if (battery_update()) { s_bat_redraw = true; xSemaphoreGive(s_present_req); }   /* checks every 10 s */
+        if (s_mix_audio && s_bat_chg) mix_power.usb = true;
         if (s_bars_wait_frame && now - s_bars_wait_since > 3000000) { s_bars_wait_frame = false; s_bars_shown_loc = s_bar_loc; s_bars_redraw = true; xSemaphoreGive(s_present_req); }
         if (s_bar_game == 5 && (s_t18 || mix_pet)) {               /* Meets / On (2026-12-05): hunger / mood from the Param block */
             static int64_t last_t18bar;
@@ -10420,7 +10425,10 @@ static void game_loop_run(void)
     while (s_presenting) vTaskDelay(pdMS_TO_TICKS(2));
     s_emu_running = false;
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
-    if (s_emu && !s_autotest) { snap_capture(); save_write_snap(s_game_file); }
+    if (s_emu && !s_autotest) {
+        snap_capture();
+        if (save_write_snap(s_game_file) && s_mix_audio) mix_power_finish();
+    }
     else if (s_t18 && !s_autotest && t18g_snapshot()) { pet_grab_t18(true); save_write_snap(s_game_file); }
     else if (s_cls && !s_autotest && cls_snapshot()) save_write_snap(s_game_file);
     if (s_emu && s_export_req && !s_game_broken) { force_game_save(s_emu); rom_export(); }   /* .sav above keeps the state from before */
@@ -19301,36 +19309,7 @@ void app_main(void)
         gpio_set_level(BSP_LCD_TOUCH_RST, 0);
         ESP_LOGI(TAG, "Touch controller off (held in reset)");
     }
-    {   /* power saving: chips we never use. ES7210 microphone ADC (I2C 0x40): the codec driver's own stop
-         * sequence (mics, bias, ADC, clocks powered down). QMI8658 motion sensor (0x6B): sensors stay off and
-         * its internal 2 MHz oscillator is stopped (CTRL1 bit 0). Missing chips just do not answer. */
-        i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
-        i2c_master_dev_handle_t d;
-        i2c_device_config_t cfg = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x40, .scl_speed_hz = 100000 };
-        int ok_adc = 0, ok_imu = 0;
-#if CONFIG_TAMANEST_BOARD_LCD154
-        if (0) {                                         /* (the 1.54-inch board has no ES7210: leave 0x40 alone) */
-#else
-        if (bus && i2c_master_bus_add_device(bus, &cfg, &d) == ESP_OK) {
-#endif
-            static const uint8_t seq[][2] = { {0x47, 0xff}, {0x48, 0xff}, {0x49, 0xff}, {0x4A, 0xff}, {0x4B, 0xff}, {0x4C, 0xff},
-                                              {0x40, 0xc0}, {0x01, 0x7f}, {0x06, 0x07} };
-            ok_adc = 1;
-            for (unsigned i = 0; i < sizeof seq / sizeof seq[0]; i++) if (i2c_master_transmit(d, seq[i], 2, 50) != ESP_OK) ok_adc = 0;
-            i2c_master_bus_rm_device(d);
-        }
-        cfg.device_address = 0x6B;
-        if (bus && i2c_master_bus_add_device(bus, &cfg, &d) == ESP_OK) {
-            uint8_t reg = 0x02, v = 0;
-            if (i2c_master_transmit_receive(d, &reg, 1, &v, 1, 50) == ESP_OK) {
-                uint8_t w1[2] = { 0x08, 0x00 };                  /* CTRL7: accelerometer and gyro off */
-                uint8_t w2[2] = { 0x02, (uint8_t)(v | 1) };      /* CTRL1: sensorDisable */
-                ok_imu = i2c_master_transmit(d, w1, 2, 50) == ESP_OK && i2c_master_transmit(d, w2, 2, 50) == ESP_OK;
-            }
-            i2c_master_bus_rm_device(d);
-        }
-        ESP_LOGI(TAG, "Unused chips powered down: microphone ADC %s, motion sensor %s", ok_adc ? "yes" : "no answer", ok_imu ? "yes" : "no answer");
-    }
+    nest_idle_chips();
     s_strip = heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_shown = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ready = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
@@ -19381,6 +19360,8 @@ void app_main(void)
         xTaskCreatePinnedToCore(audio_task, "audio_task", 4096, NULL, 7, &s_audio_task_h, 0);   /* 7 (was 3): above the display (4) and ui (5) tasks - big screen changes starved it and the sound stuttered (2026-11-23) */
     }
 
+    nest_pins_ok = nest_sleep_pins();
+    ESP_LOGI(TAG, "R107 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */
