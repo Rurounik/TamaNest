@@ -1546,7 +1546,8 @@ static void dmc_session(const char *filename)
         {   /* (2026-12-22) asleep: look at the keys once a second, a key interrupt wakes us at once (as game_loop) */
             static int64_t last_key_t;
             if (s_keys) last_key_t = now;
-            const bool slow = s_pet_asleep && !s_keys && now - last_key_t > 1000000;
+            // A released wake key may still be held by the UI or in its 90 ms pulse.
+            const bool slow = s_pet_asleep && !s_keys && !host.held && !s_btn_mask && now - last_key_t > 1000000;
             key_irq(slow);
             if (slow) { if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000))) last_key_t = esp_timer_get_time(); }
             else if (!s_lcd_off_shown) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));

@@ -100,15 +100,15 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,s_dmc_active ? (expect_pen ? "/sdcard/R115PENC.CSV" : "/sdcard/R115DMC.CSV") : s_t18?"/sdcard/R115T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R115ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R115IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11515.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R115SP.CSV" :
-                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R115PLUS.CSV" :
-                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R115HEXA.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R115IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1154UP.CSV":
-           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1154U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R115PS.CSV":"/sdcard/R115MIX.CSV") && !armed);
+    assert(!strcmp(p,s_dmc_active ? (expect_pen ? "/sdcard/R116PENC.CSV" : "/sdcard/R116DMC.CSV") : s_t18?"/sdcard/R116T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R116ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R116IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11615.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R116SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R116PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R116HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R116IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1164UP.CSV":
+           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1164U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R116PS.CSV":"/sdcard/R116MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -225,5 +225,5 @@ int main(void){
         remove("sample.csv");mix_power_finish();
         f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
     }
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R115 LCD host checks passed":"R115 AMOLED host checks passed");
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R116 LCD host checks passed":"R116 AMOLED host checks passed");
 }

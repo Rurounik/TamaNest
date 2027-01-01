@@ -38,17 +38,17 @@ static void mix_power_finish(void)
     int64_t elapsed = (esp_timer_get_time() - mix_power.start)/1000;
     bool usb = mix_power.usb || s_bat_chg || nest_usb_online() || battery_usb_power();
     int end_mv = battery_mv();
-    FILE *f=fopen(s_dmc_active ? (dc_power_pen ? "/sdcard/R115PENC.CSV" : "/sdcard/R115DMC.CSV") :
-                  s_t18 ? "/sdcard/R115T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R115ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R115IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11515.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R115SP.CSV" :
-                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R115PLUS.CSV" :
-                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R115HEXA.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R115IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1154UP.CSV" :
-                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1154U.CSV" :
-                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R115PS.CSV" : "/sdcard/R115MIX.CSV","a");
+    FILE *f=fopen(s_dmc_active ? (dc_power_pen ? "/sdcard/R116PENC.CSV" : "/sdcard/R116DMC.CSV") :
+                  s_t18 ? "/sdcard/R116T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R116ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R116IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11615.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R116SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R116PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R116HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R116IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1164UP.CSV" :
+                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1164U.CSV" :
+                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R116PS.CSV" : "/sdcard/R116MIX.CSV","a");
     if (!f) return;
     if (fseek(f,0,SEEK_END)==0) {
         if (ftell(f)==0)

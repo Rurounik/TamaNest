@@ -105,6 +105,11 @@ static bool dc_minute_sleep(bool busy,int64_t now,int64_t autosave){
     dc_wait_until=dc_timed && nest_timer_wake ? dc_plan.target_us+350000 : 0;
     dc_set(DC_RETURN);
     while(dc_state()==DC_RETURN)vTaskDelay(1);
-    dc_retry_at=esp_timer_get_time()+(dc_timed?350000:2000000);
+    // A/B are also latched by the worker. C is interpreted by the UI
+    // on release. A slow RTC check before DC_RUN must not consume the
+    // UI's entire press window. Never re-arm stale input on a failed nap.
+    const int64_t resumed=esp_timer_get_time();
+    if(press || (dc_timed && (nest_wake_key&4)))nest_key_until=resumed+50000;
+    dc_retry_at=resumed+(dc_timed?350000:2000000);
     return true;
 }
