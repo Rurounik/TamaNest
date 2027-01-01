@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R105"
+#define TN_REVISION "R106"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -7209,7 +7209,10 @@ static void emu_task(void *arg)
                     }
                 } else if (want != s_emu->btn_mask && !s_btn_defer_t) s_btn_defer_t = now;
                 uint32_t hz = guest_mclk(s_emu);
-                uint64_t cyc = (uint64_t)budget * hz / 1000000000ULL;
+                // Cap the conversion before multiplication, even on a full
+                // multi-hour recovery through the conservative FIFO.
+                uint64_t chunk_ns=budget>MIX_SECOND_NS ? MIX_SECOND_NS : (uint64_t)budget;
+                uint64_t cyc = chunk_ns * hz / 1000000000ULL;
                 if (cyc == 0) break;                        /* less than one guest cycle owed */
                 if (irl_hold()) {                           /* (infrared link: ahead of the other board - wait for it) */
                     irl_wait();
@@ -7663,7 +7666,7 @@ static void emu_task(void *arg)
          * idle task (watchdog) gets to run. */
         static int64_t last_nap;
         if (mix && mix_sleep_phase()==MIX_REQUEST) {   /* (Rurounik PIX13: M!X timed light sleep) */
-            mix_sleep_park(&last,owed,gns,mix_guard || mix_loan_pending || mix_note.pitch || mix_keys);
+            mix_sleep_park(&last,owed,&gns,&next_ms,&mix_ns,mix_guard || mix_loan_pending || mix_note.pitch || mix_keys);
             continue;
         }
         if (mix && (mix_nap.minute.left || mix_nap.wake)) {
@@ -10387,7 +10390,7 @@ static void game_loop_run(void)
             if (s_snap_done) save_write_snap(s_game_file);
             else { last_save = now - (((s_pet_asleep && s_time_warp == 1) ? SAVE_ASLEEP_S : SAVE_EVERY_S) - 10) * 1000000LL; ESP_LOGW(TAG, "Periodic save: the emulator did not answer - trying again in 10 s"); }
         }
-        if (mix_pet && !s_autotest && !wake_check && mix_sleep_ui(esp_timer_get_time())) continue;
+        if (mix_pet && !s_autotest && !wake_check && mix_sleep_ui(esp_timer_get_time(),&last_save)) continue;
         {   /* asleep: look at the keys once a second, but a key interrupt wakes us at once; after a key, 10 ms
              * polling for a second so the press is seen (debounce needs two reads) */
             static int64_t last_key_t;

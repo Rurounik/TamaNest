@@ -4,6 +4,7 @@
 static uint32_t mix_direct_ret;
 static __attribute__((noinline)) uint32_t mix_layout(Emu *e)   /* (TamaNest: noinline - kept out of tc_turbo, which lives in IRAM) */
 {
+    if (e == tc_mix_probe) return 0;
     if (mix_owner == e && mix_layer_count && e->a0ram[0x710]==3 &&
         e->a0ram[0x716]==(mix_layer_count>>6) && e->a0ram[0x7ee]==0x40 &&
         e->a0ram[0xb64]==0xc5 && e->a0ram[0xc22]==0x40) return mix_layer_count;

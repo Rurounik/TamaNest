@@ -278,8 +278,10 @@ static uint16_t flash_status(Emu *e)
     return s;
 }
 
+Emu *tc_mix_probe;
 static void flash_write(Emu *e, uint32_t a, uint32_t v, int size)
 {
+    if (e == tc_mix_probe) { e->stopped = true; return; }
     DEV;
     uint32_t off = a - dev->rom_base;
     uint8_t d = (uint8_t)v;
@@ -396,6 +398,9 @@ void mem_write8(Emu *e, uint32_t a, uint8_t v)
     tc_prof.mem_wr++; tc_slow_ops++; tc_side_ops++; tc_side_last = a;
     if (a - 0x8000u < 0x8000u && tc_is_mix(e)) { tc_mix_ram(e)[a - 0x8000u] = v; return; }
     if (a - dev->a0ram_base < dev->a0ram_size) { e->a0ram[a - dev->a0ram_base] = v; return; }
+    if (e == tc_mix_probe && (a == dev->lcd_cmd_addr || a == dev->lcd_data_addr)) {
+        e->stopped = true; return;
+    }
     if (a == dev->lcd_cmd_addr)  { e->lcd_writes++; lcd_cmd(e, v);  return; }
     if (a == dev->lcd_data_addr) { e->lcd_writes++; lcd_data(e, v); return; }
     if (a - dev->io_base < dev->io_size) { tc_prof.io_wr++; IOT(io_wr_cyc, periph_write8(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }

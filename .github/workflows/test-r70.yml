@@ -1,4 +1,4 @@
-name: Digimon-Color R105 DMC and PenC mods
+name: Digimon-Color R106 m!x RTC event sleep
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R105
+            rev: R106
           - board: lcd
-            rev: R105
+            rev: R106
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -43,6 +43,8 @@ jobs:
           (cd "$RUNNER_TEMP/bank" && "$RUNNER_TEMP/check_bank")
           c++ -std=c++20 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/r105/mods.cpp -o "$RUNNER_TEMP/check_mods"
           "$RUNNER_TEMP/check_mods"
+          cc -std=gnu17 -O2 -DTC_HOST -Imain -Icomponents/tama_core tests/r106/events.c -o "$RUNNER_TEMP/check_mix_rtc"
+          "$RUNNER_TEMP/check_mix_rtc"
           python3 -B tests/r70/library.py
           python3 -B tests/digivice_r74_usb.py
           bash tests/r78/check.sh
