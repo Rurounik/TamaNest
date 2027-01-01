@@ -65,6 +65,27 @@ extern "C" void app_main() {
         if(jp){
             press("AAAAAABAAAAAAB");wait(800);press("C");wait(5500);
             assert(d->g.ram[0xc88]==4);
+            // Both JP1 partners can fight. Try opening a room on every
+            // millisecond of the intro, then restore the same home for Bank.
+            d->capture(*d->save);
+            for(auto mode:{DMC_PORT_SINGLE,DMC_PORT_TAG}){
+                press("AAAAAAAAABBAB");
+                if(mode==DMC_PORT_TAG){
+                    press("ABBB"); wait(4100); press("B"); wait(5700); press("B");
+                }else press("BB");
+                bool gated=false,armed=false;
+                for(int ms=0;ms<10000 && !armed;++ms){
+                    wait(1);
+                    auto p=dmc_pins(d);
+                    if(p.service!=mode)continue;
+                    if(d->g.ram[0xec6]){
+                        assert(!dc_net_port(p));
+                        gated=true;
+                    }else armed=dc_net_port(p);
+                }
+                assert(gated && armed);
+                assert(d->restore(*d->save));
+            }
             auto origin=dmc_bank_info(d);
             assert(origin.observed[0]==((1ull<<23)|(1ull<<40)));
             press("C");wait(1000);press("C");wait(1000);

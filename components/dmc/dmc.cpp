@@ -311,8 +311,13 @@ DmcPins dmc_pins(const Dmc *d) {
     const auto &g=d->g;
     const auto &w=d->c.cable;
     if(w.hold) return {0,true,false};
-    if(uint8_t mode=word_port(d))
-        return {mode,false,!w.incoming && (!w.seq || w.waiting)};
+    if(uint8_t mode=word_port(d)){
+        // SINGLE and TAG advertise their mode before the native intro
+        // releases B. Freezing here would also freeze the 64 Hz countdown.
+        // Only gate the initial contact. Later turns use the cable state.
+        const bool intro=(mode==DMC_PORT_SINGLE || mode==DMC_PORT_TAG) && g.ram[0xec6];
+        return {mode,false,!w.incoming && (w.seq ? w.waiting : !intro)};
+    }
     DmcPins pins{0,(g.m_iob_direction&8)!=0,false};
     if(pins.driving || !(g.m_interrupt_ctrl&0x2000) || !dmc_screen_on(d)) return pins;
     const unsigned base=contact_base(d);
@@ -503,7 +508,7 @@ bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSi
 }
 const uint16_t *dmc_screen(const Dmc *d) {return d->g.lcd.fb+DMC_LCD_TOP*DMC_PITCH;}
 bool dmc_screen_on(const Dmc *d) {return d->g.lcd.display_on && !d->g.lcd.sleep;}
-// Only the full-image-verified editions in editions[] reach this API.
+// The selected dispatch layout also determines the native pet addresses.
 // The home state is followed by its previous state and the current page.
 namespace {
 struct PetLayout {
