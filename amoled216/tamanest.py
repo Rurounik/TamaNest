@@ -258,12 +258,32 @@ def migrate_r109(config):
     return True
 
 
+def migrate_r111(config):
+    """Omit the IDF error string table on pre-existing local builds too."""
+    if not config.is_file():
+        return False
+    data = config.read_bytes()
+    key = b'CONFIG_ESP_ERR_TO_NAME_LOOKUP'
+    wanted = b'# ' + key + b' is not set'
+    rows = data.splitlines()
+    old = [row for row in rows if row.startswith((key + b'=', b'# ' + key + b' '))]
+    if old == [wanted]:
+        return False
+    nl = b'\r\n' if b'\r\n' in data else b'\n'
+    tmp = config.with_suffix('.r111.tmp')
+    tmp.write_bytes(nl.join([row for row in rows if row not in old]+[wanted,b'']))
+    tmp.replace(config)
+    return True
+
+
 def build(sdk, fast=False, *, full=False, target=AMOLED):
     target.build.mkdir(parents=True, exist_ok=True)
     # Falha ou interrupcao do Ninja nao pode liberar um .bin de outra compilacao.
     target.receipt.unlink(missing_ok=True)
     if target is LCD:
         sync_lcd_sources()
+    if migrate_r111(target.config):
+        fast = False
     if migrate_r109(target.config):
         fast = False
     if migrate_room_sha(target.config):

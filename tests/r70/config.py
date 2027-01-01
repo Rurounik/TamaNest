@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'amoled216'))
-from tamanest import migrate_log_default, migrate_r83, migrate_r85, migrate_room_sha, migrate_r109
-assert 'Rurounik R110' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
+from tamanest import migrate_log_default, migrate_r83, migrate_r85, migrate_room_sha, migrate_r109, migrate_r111
+assert 'Rurounik R111' in (Path(__file__).resolve().parents[2]/'amoled216/iniciar.cmd').read_text()
 with TemporaryDirectory() as temp:
     for board, nl in [('CONFIG_TAMANEST_BOARD_LCD154=y','\r\n'),('CONFIG_TAMANEST_BOARD_AMOLED216=y','\n')]:
         p=Path(temp)/'sdkconfig'
@@ -67,7 +67,12 @@ with TemporaryDirectory() as temp:
                 b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND=y', b'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024', b''])
             assert p.read_bytes()==after+expected
             assert not migrate_r109(p) and p.read_bytes()==after+expected
+        p.write_bytes(p.read_bytes()+b'CONFIG_ESP_ERR_TO_NAME_LOOKUP=y'+end)
+        assert migrate_r111(p) and not migrate_r111(p)
+        assert p.read_bytes()==after+expected+b'# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set'+end
+        assert not migrate_r109(p)
         p.unlink()
+        assert not migrate_r111(p)
         assert not migrate_r109(p) and not p.exists()
         assert not migrate_room_sha(p) and not p.exists()
         assert not migrate_r85(p) and not p.exists()

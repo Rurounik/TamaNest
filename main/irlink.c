@@ -362,6 +362,12 @@ bool irl_id_idle(void)
     return s_game && !s_gpio && !s_lk_on && !s_tx_n && s_rx_h==s_rx_t &&
         atomic_load(&s_qh)==atomic_load(&s_qt);
 }
+// Called only by the colour worker while no UI job is in progress.
+// In particular, wait out the post-transfer radio shutdown timer.
+bool irl_ps_sleep_ready(void)
+{
+    return atomic_load(&s_radio)==0 && irl_id_idle() && !tc_ir_touched;
+}
 bool irl_plus_stopped(void)
 {
     int r=atomic_load(&s_radio);

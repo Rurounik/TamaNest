@@ -7,7 +7,7 @@ static bool mix_sleep_ui(int64_t now,int64_t *last_save)
     if((mix_nap.naps || mix_nap.rejected) && now>=mix_nap.report_at){
         mix_nap.report_at=now+5000000;
         if(nest_usb_online())
-            ESP_LOGI(TAG,"[NEST] MIX naps=%u rejected=%u last_ms=%u sleep_ms=%llu "
+            ESP_LOGI(TAG,"[NEST] RTC naps=%u rejected=%u last_ms=%u sleep_ms=%llu "
                      "windows=%u peak_replay_ms=%u lead_ms=%u late=%u cost_ms_s=%u rtc_s=%u redraws=%u",
                      mix_nap.naps,mix_nap.rejected,mix_nap.last_ms,(unsigned long long)mix_nap.total_ms,
                      mix_nap.windows,mix_nap.peak_ms,mix_nap.lead_ms,mix_nap.late,mix_nap.cost,

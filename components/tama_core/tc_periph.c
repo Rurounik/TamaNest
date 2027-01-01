@@ -745,7 +745,7 @@ void periph_tick(Emu *e, uint32_t cycles)
         tn4u_adc_due=0; IOB(0x300287)|=2;
     }
 #ifdef TC_IRLINK
-    if (g_ir.on) ir_tick(e);
+    if (g_ir.on && e != tc_mix_probe) ir_tick(e);
 #endif
 #ifndef NO_PN
     if (e->dev.nfc_pn512) pn_tick(e);

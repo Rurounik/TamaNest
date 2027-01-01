@@ -37,7 +37,7 @@ static void mix_power_finish(void)
     int64_t elapsed = (esp_timer_get_time() - mix_power.start)/1000;
     bool usb = mix_power.usb || s_bat_chg || nest_usb_online() || battery_usb_power();
     int end_mv = battery_mv();
-    FILE *f=fopen(s_t18 ? "/sdcard/R110T18.CSV" : "/sdcard/R110MIX.CSV","a");
+    FILE *f=fopen(s_t18 ? "/sdcard/R111T18.CSV" : s_ps_sleep ? "/sdcard/R111PS.CSV" : "/sdcard/R111MIX.CSV","a");
     if (!f) return;
     if (fseek(f,0,SEEK_END)==0) {
         if (ftell(f)==0)

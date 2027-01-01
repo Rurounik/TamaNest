@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R110"
+#define TN_REVISION "R111"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -83,6 +83,7 @@ static uint32_t id_rv,id_ctx;
 static uint8_t id_kind;
 static char id_offer;
 extern bool irl_id_idle(void);
+extern bool irl_ps_sleep_ready(void);
 typedef struct { bool touch,down; int64_t a,warm; } PlusInput;
 static void on_menu(void *arg);
 static bool plus_poll(PlusInput *input,int64_t now,bool allowed);
@@ -2213,7 +2214,8 @@ static int care_happy_max(Emu *e, const CareInfo *c)
 typedef struct { int hun, hunmax, hap, hapmax; uint32_t pts, ptsmax; int cm; } PetNow;   /* cm: care mistakes, -1 = not known */
 #include "mix_pet.h"
 #include "mix_night.h"
-/* Published by the M!X worker before the periodic LCD-on edge. */
+static bool s_ps_sleep; // P's game only, never its two accessories
+/* Published by the colour worker before a periodic LCD-on edge. */
 static unsigned s_mix_panel_hold;
 static inline bool mix_panel_held(void)
 {
@@ -3227,7 +3229,7 @@ static void game_present(void)
     }
     if (r02_colour_active(s_emu) && !s_r02_frame_valid) return;   /* (no whole picture handed over yet) */
     if (s_lcd_off_shown) {
-        if (mix_pet && mix_panel_held()) return;
+        if ((mix_pet || s_ps_sleep) && mix_panel_held()) return;
         if (s_t18) {
             /* Only a picture produced in this wake belongs on the panel.
              * Start sleep-out on a user wake while the ARM is still booting.
@@ -7050,7 +7052,14 @@ static void emu_task(void *arg)
     s_r02_frame_valid=false;
     bool r02_screen=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
     const bool mix=tc_is_mix(s_emu);
+    const bool timed_pet=mix || s_ps_sleep;
     MixNight night={0};
+    bool ps_room=false;
+    if(s_ps_sleep){
+        uint32_t rv,fp;
+        const R18GrowProfile *p=r41_grow_loaded(s_emu,&rv,&fp);
+        ps_room=p && rv==0x024fdfe6u && r18_grow_code_ok(s_emu,p);
+    }
     uint32_t mix_wait0=s_t18_note_waits,mix_starve0=mix_audio_starved;
     uint64_t mix_ns=0,mix_key_until=0,mix_boost_end=0;
     StableNote mix_note={0};
@@ -7152,15 +7161,15 @@ static void emu_task(void *arg)
             while (gns >= next_ms) { periph_rtc_ms(s_emu); next_ms += 1000000; }
         }
 
-        if (owed > 0 || (mix && mix_nap.minute.left)) {
+        if (owed > 0 || (timed_pet && mix_nap.minute.left)) {
             pm_hold(s_pm_emu, true);
-            while ((owed > 0 || (mix && mix_nap.minute.left)) && s_emu_running) {
-                // Ordinary wall time keeps running. Only quiet M!X steps
+            while ((owed > 0 || (timed_pet && mix_nap.minute.left)) && s_emu_running) {
+                // Ordinary wall time keeps running. Only quiet M!X or P's steps
                 // can borrow from the separately accounted sleep interval.
-                const bool replay=mix && mix_nap.minute.left;
+                const bool replay=timed_pet && mix_nap.minute.left;
                 const bool quiet=replay && !mix_guard && !s_vlcd_direct &&
                                  !mix_note.pitch && !s_tone_last &&
-                                 (!s_spk_dev || s_tone_head==s_tone_tail) && mix_sleep_quiet(s_emu);
+                                 (!s_spk_dev || s_tone_head==s_tone_tail) && (s_ps_sleep ? ps_sleep_quiet(s_emu) : mix_sleep_quiet(s_emu));
                 const int64_t budget=owed+(quiet?mix_nap.minute.left:0);
                 if (budget<=0) break;
                 /* Buttons at the right guest time: after a nap the guest first catches up the time it slept
@@ -7199,11 +7208,19 @@ static void emu_task(void *arg)
                     tc_mix_boost=mix_fast && mix_ns<mix_boost_end && g_lcd_wdone==mix_windows &&
                                  !tc_mix_ir_enabled(s_emu) && !mix_guard && !s_emu->flash_busy;
                 }
+                if (ps_room && mix_night_press(&night,want)){
+                    s_btn_hide|=want;
+                    want=0;
+                    __atomic_store_n(&s_mix_panel_hold,0,__ATOMIC_RELEASE);
+                    if (s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
+                }
+                if (s_ps_sleep && (replay || mix_nap.wake))
+                    want=mix_sleep_keys(want,replay,!(s_emu->lcd.disp_on && s_emu->lcd.sleep_out));
                 if (want != s_emu->btn_mask && (!s_pet_asleep || owed < 3000000LL ||
-                    (mix && !replay && mix_nap.wake) || now - s_btn_defer_t > 300000)) {
+                    (timed_pet && !replay && mix_nap.wake) || now - s_btn_defer_t > 300000)) {
                     uint8_t newly = want & (uint8_t)~s_emu->btn_mask;
                     periph_buttons(s_emu, want);
-                    if (mix && !replay) mix_nap.wake=0;
+                    if (timed_pet && !replay) mix_nap.wake=0;
                     s_btn_defer_t = 0;
                     /* Wake press: on the real toy the press that wakes the screen is not a game press (the real
                      * chip's slower wake-up outlasts a tap). With the game's screen off, a new press is only a
@@ -7339,12 +7356,13 @@ static void emu_task(void *arg)
                     mix_sound_step(&mix_note,&mix_ns,ns,periph_tone_hz(s_emu));
                 } else publish_cycles(gns);
                 const bool lit=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
-                if (mix && mix_pet && (!lit || night.armed || night.hidden)) {
+                if (((mix && mix_pet) || ps_room) && (!lit || night.armed || night.hidden)) {
                     const bool held=night.armed || night.hidden;
                     const bool idle=s_pet_asleep && s_lcd_off_shown && !s_vlcd_direct &&
                         !mix_guard && !mix_nap.wake && !s_btn_mask && !s_pulse_keys &&
                         !s_emu->btn_mask && !mix_note.pitch && !s_tone_last;
-                    const bool hold=mix_night_step(&night,s_emu,mix_pet,gns,lit,idle);
+                    const bool hold=ps_room ? ps_refresh_step(&night,s_emu,gns,lit,idle && s_time_warp==1 && !s_bat_chg)
+                                              : mix_night_step(&night,s_emu,mix_pet,gns,lit,idle);
                     if (hold!=held) {
                         __atomic_store_n(&s_mix_panel_hold,hold,__ATOMIC_RELEASE);
                         if (lit && !hold && s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
@@ -7390,7 +7408,7 @@ static void emu_task(void *arg)
             }
         }
 
-        if (mix && mix_sleep_phase()==MIX_REPLAY && !mix_nap.minute.left) mix_sleep_paid();   /* (Rurounik PIX13) */
+        if (timed_pet && mix_sleep_phase()==MIX_REPLAY && !mix_nap.minute.left) mix_sleep_paid();   /* (Rurounik PIX13) */
         if (mix_pet) ezgrow_step(0, s_btn_mask);                   /* (Rurounik R26: M!X EZGROW, the Meets/On way) */
         else if (color_grow_state() != CG_IDLE) color_grow_step();   /* (EZGROW) */
         if (!mix_pet) scr_timeout_step(s_emu);                    /* (GAME SPEED: screen timeout in real seconds) */
@@ -7671,17 +7689,18 @@ static void emu_task(void *arg)
         /* Caught up: sleep a tick. Still behind: keep going, only yielding briefly now and then so the
          * idle task (watchdog) gets to run. */
         static int64_t last_nap;
-        if (mix && mix_sleep_phase()==MIX_REQUEST) {   /* (Rurounik PIX13: M!X timed light sleep) */
-            mix_sleep_park(&last,owed,&gns,&next_ms,&mix_ns,mix_guard || mix_loan_pending || mix_note.pitch || mix_keys);
+        if (timed_pet && mix_sleep_phase()==MIX_REQUEST) {
+            mix_sleep_park(&last,owed,&gns,&next_ms,&mix_ns,mix_guard || mix_loan_pending || mix_note.pitch || mix_keys ||
+                           (s_ps_sleep && (irl_defer || plus_reanchor || __atomic_load_n(&plus_offer,__ATOMIC_ACQUIRE))));
             continue;
         }
-        if (mix && (mix_nap.minute.left || mix_nap.wake)) {
+        if (timed_pet && (mix_nap.minute.left || mix_nap.wake)) {
             // No one-second RTOS nap while settling a return or a wake key.
             if (owed<2000000LL || now-last_nap>50000) { last_nap=now; vTaskDelay(1); }
             continue;
         }
         if (!mix_guard && s_pet_asleep && s_emu->halted &&
-            !(mix && (s_emu->pending_irq || s_emu->wake_req)) && owed < 2000000LL && (s_btn_mask & (uint8_t)~s_btn_hide) == s_emu->btn_mask && !s_pulse_keys &&
+            !(timed_pet && (s_emu->pending_irq || s_emu->wake_req)) && owed < 2000000LL && (s_btn_mask & (uint8_t)~s_btn_hide) == s_emu->btn_mask && !s_pulse_keys &&
             (!s_emu->dev.nfc_pn512 || !tn4u_ble_busy()) && !irl_busy()) {
             /* the pet sleeps: nap until the game's next timer event or clock second (light sleep in between);
              * a key press wakes us early (ui task notifies) */
@@ -9348,8 +9367,9 @@ static bool game_start(const char *filename)
 #endif
     s_chunk_ns0 = 0; s_chunk_c0 = 0; s_chunk_hz = s_emu->dev.osc3_hz;
     s_mix_audio = tc_is_mix(s_emu);
+    s_ps_sleep = s_bar_game==2 && mem_read32(s_emu,s_emu->dev.ttbr_reset)==0x024fdfe6u;
+    if (s_ps_sleep || s_mix_audio) mix_sleep_reset();
     if (s_mix_audio) {
-        mix_sleep_reset();
         __atomic_store_n(&s_mix_panel_hold,0,__ATOMIC_RELEASE);
         kq_reset();
         mix_audio_starved=mix_audio_full=0;
@@ -9417,6 +9437,7 @@ static void game_stop(void)
     irl_game_end();                               /* (infrared link: radio off) */
     s_game_hz = 0;
     s_mix_audio = false;
+    s_ps_sleep = false;
     __atomic_store_n(&s_mix_panel_hold,0,__ATOMIC_RELEASE);
     mix_pet = NULL;
     s_audio_mode = CL_AUDIO_ORIGINAL;             /* (menus keep TamaNest's own sound) */
@@ -9884,7 +9905,7 @@ static void pad_update(int64_t now, uint8_t keys)
 }
 static void game_loop_run(void)
 {
-    if ((s_mix_audio || s_t18) && !s_autotest) {
+    if ((s_mix_audio || s_t18 || s_ps_sleep) && !s_autotest) {
         nest_wake_key=0; nest_key_until=0;
         battery_update();
         mix_power_begin();
@@ -9940,7 +9961,7 @@ static void game_loop_run(void)
             qm_hold=s_keys;
             continue;
         }
-        uint8_t keys_game = (mix_pet || s_t18) ? nest_input(now) : s_keys;
+        uint8_t keys_game = (mix_pet || s_t18 || s_ps_sleep) ? nest_input(now) : s_keys;
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
         keys_game &= (uint8_t)~qm_hold;
         if (vp_live && !c_block)
@@ -10174,7 +10195,7 @@ static void game_loop_run(void)
             xSemaphoreGive(s_present_req);                /* the display task sends it */
         }
         if (battery_update()) { s_bat_redraw = true; xSemaphoreGive(s_present_req); }   /* checks every 10 s */
-        if ((s_mix_audio || s_t18) && s_bat_chg) mix_power.usb = true;
+        if ((s_mix_audio || s_t18 || s_ps_sleep) && s_bat_chg) mix_power.usb = true;
         if (s_bars_wait_frame && now - s_bars_wait_since > 3000000) { s_bars_wait_frame = false; s_bars_shown_loc = s_bar_loc; s_bars_redraw = true; xSemaphoreGive(s_present_req); }
         if (s_bar_game == 5 && (s_t18 || mix_pet)) {               /* Meets / On (2026-12-05): hunger / mood from the Param block */
             static int64_t last_t18bar;
@@ -10409,7 +10430,7 @@ static void game_loop_run(void)
             }
         }
 #endif
-        if ((!mix_pet || mix_sleep_phase()==MIX_RUN || (mix_sleep_phase()==MIX_REPLAY && game_scr_on())) &&   /* (Rurounik PIX13: not during an M!X timed nap) */
+        if ((!(mix_pet || s_ps_sleep) || mix_sleep_phase()==MIX_RUN || (mix_sleep_phase()==MIX_REPLAY && game_scr_on())) &&   /* (Rurounik PIX13: not during an M!X timed nap) */
             now - last_save >= ((s_pet_asleep && s_time_warp == 1) ? SAVE_ASLEEP_S : SAVE_EVERY_S) * 1000000LL && !s_autotest) {   /* periodic save: snapshot between run chunks */
             /* (2026-12-18) wake the emulator for it: while the pet slept the emulator naps up to 0.5-1 s and the old
              * 200 ms wait nearly always missed it - an On asleep for 20 h saved once. Missed -> tried again in 10 s. */
@@ -10421,7 +10442,7 @@ static void game_loop_run(void)
             else { last_save = now - (((s_pet_asleep && s_time_warp == 1) ? SAVE_ASLEEP_S : SAVE_EVERY_S) - 10) * 1000000LL; ESP_LOGW(TAG, "Periodic save: the emulator did not answer - trying again in 10 s"); }
         }
         if (s_t18 && !s_autotest && !wake_check && t18_sleep_ui(esp_timer_get_time(),&last_save)) continue;
-        if (mix_pet && !s_autotest && !wake_check && mix_sleep_ui(esp_timer_get_time(),&last_save)) continue;
+        if ((mix_pet || s_ps_sleep) && !s_autotest && !wake_check && mix_sleep_ui(esp_timer_get_time(),&last_save)) continue;
         {   /* asleep: look at the keys once a second, but a key interrupt wakes us at once; after a key, 10 ms
              * polling for a second so the press is seen (debounce needs two reads) */
             static int64_t last_key_t;
@@ -10430,7 +10451,7 @@ static void game_loop_run(void)
             key_irq(slow);
             if (slow) {
                 unsigned wait_ms=1000;
-                if (mix_pet) {
+                if (mix_pet || s_ps_sleep) {
                     if (mix_sleep_phase()==MIX_REPLAY || now<nest_key_until) wait_ms=10;
                     else {
                         int64_t next=mix_nap.retry_at;
@@ -10458,7 +10479,7 @@ static void game_loop_run(void)
     while (s_emu_task_alive) vTaskDelay(pdMS_TO_TICKS(5));
     if (s_emu && !s_autotest) {
         snap_capture();
-        if (save_write_snap(s_game_file) && s_mix_audio) mix_power_finish();
+        if (save_write_snap(s_game_file) && (s_mix_audio || s_ps_sleep)) mix_power_finish();
     }
     else if (s_t18 && !s_autotest && t18g_snapshot()) { pet_grab_t18(true); if(save_write_snap(s_game_file)) mix_power_finish(); }
     else if (s_cls && !s_autotest && cls_snapshot()) save_write_snap(s_game_file);
@@ -13514,7 +13535,10 @@ static void game_restart(void)
     memcpy(ovl_blk, e->ovl_blk, sizeof ovl_blk); memcpy(pg_blk, e->pg_blk, sizeof pg_blk); memcpy(pg_map, e->pg_map, sizeof pg_map);
     tc_init(e, e->rom, s_gram, s_ovl_pool, OVL_SLOTS);
     rom_apply_map(e);
-    if (s_mix_audio) mix_sleep_reset();           /* (no replay / nap state left from before the restart) */
+    if (s_mix_audio || s_ps_sleep) {
+        mix_sleep_reset();
+        __atomic_store_n(&s_mix_panel_hold,0,__ATOMIC_RELEASE);
+    }
     e->ovl = ovl;
     memcpy(e->ovl_blk, ovl_blk, sizeof ovl_blk); memcpy(e->pg_blk, pg_blk, sizeof pg_blk); memcpy(e->pg_map, pg_map, sizeof pg_map);
     e->pg_base = NULL;                             /* (pages stay in tc_pg_page) */
@@ -19392,7 +19416,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R110 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R111 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */

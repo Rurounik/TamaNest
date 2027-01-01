@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // This session is separate from the direct-display games. game_present
 // owns the dark panel. The UI owns the board and the worker owns the CPU.
-#include "mix_event.h"
+#include "ps_sleep.h"
 enum { MIX_RUN, MIX_REQUEST, MIX_PARKED, MIX_REPLAY };
 static struct {
     int phase;
@@ -71,7 +71,9 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
     if(busy || mix_nap.minute.left || !s_emu_running || !s_pet_asleep ||
        s_time_warp!=1 || s_vlcd_direct || s_btn_mask || s_pulse_keys ||
        s_btn_hide || s_snap_req || s_emu_job || s_clk_resync ||
-       s_rtc_wr_seen!=g_tc_rtc_wr || mix_now_busy() || s_tone_last ||
+       s_rtc_wr_seen!=g_tc_rtc_wr || s_tone_last ||
+       (s_ps_sleep ? (color_grow_state()!=CG_IDLE || s_game_broken || !irl_ps_sleep_ready())
+                   : mix_now_busy()) ||
        (s_spk_dev && s_tone_head!=s_tone_tail)){
         mix_sleep_transition(MIX_REQUEST,MIX_RUN);
         return;
@@ -80,16 +82,18 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
     MixPreview *buf=NULL;
     unsigned verified=0;
     int64_t phase=s_emu->rtc_cyc*1000000LL+(int64_t)(gns%1000000);
-    NestNapPlan plan=mix_sleep_plan(s_emu,mix_pet,start,*last,owed,gns,mix_nap.cost);
-    if(owed<2000000 && owed>=-1000000 && mix_event_ready(s_emu,mix_pet)){
+    NestNapPlan plan=s_ps_sleep ? (NestNapPlan){0} : mix_sleep_plan(s_emu,mix_pet,start,*last,owed,gns,mix_nap.cost);
+    if(owed<2000000 && owed>=-1000000 &&
+       (s_ps_sleep ? ps_event_ready(s_emu) : mix_event_ready(s_emu,mix_pet))){
         pm_hold(s_pm_emu,true);
         buf=heap_caps_malloc(sizeof *buf,MALLOC_CAP_SPIRAM);
     }
     if(buf){
         // Shorten the battery check interval near the low power warning.
         unsigned limit=s_bat_pct<=20 ? 900u : MIX_EVENT_LIMIT;
-        mix_probe_until=start+850000;
-        verified=mix_event_run(buf,s_emu,mix_pet,gns,limit,mix_event_cancel);
+        mix_probe_until=start+(s_ps_sleep?150000:850000);
+        verified=s_ps_sleep ? ps_event_run(buf,s_emu,gns,limit,mix_event_cancel)
+                             : mix_event_run(buf,s_emu,mix_pet,gns,limit,mix_event_cancel);
         int64_t now=esp_timer_get_time();
         if(verified || buf->ticks){
             // The next interrupt is the first unverified one. Allow for
@@ -101,7 +105,7 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
             else {verified=0;plan=(NestNapPlan){0};}
         }
     }
-    if(!plan.wake_us || mix_sleep_phase()!=MIX_REQUEST){
+    if(!plan.wake_us || mix_sleep_phase()!=MIX_REQUEST || (s_ps_sleep && !irl_ps_sleep_ready())){
         free(buf);
         mix_sleep_transition(MIX_REQUEST,MIX_RUN);
         return;
@@ -113,7 +117,13 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
     int64_t end=esp_timer_get_time();
     *last+=end-start;
     nest_minute_begin(&mix_nap.minute,end-start,end,1000);
-    if(verified && mix_nap.minute.left>0){
+    if(s_ps_sleep && verified && mix_nap.minute.left>0){
+        int64_t before=mix_nap.minute.left;
+        pm_hold(s_pm_emu,true);
+        mix_nap.verified+=ps_event_apply(s_emu,buf,gns,verified,&mix_nap.minute.left);
+        *guest+=before-mix_nap.minute.left;
+        *next_ms=(*guest/1000000+1)*1000000;
+    }else if(verified && mix_nap.minute.left>0){
         // Don't charge the old wall sample or the sub-ms remainder twice.
         unsigned ticks=mix_event_elapsed(verified,phase,mix_nap.minute.left);
         if(ticks){

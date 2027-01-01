@@ -403,7 +403,15 @@ void mem_write8(Emu *e, uint32_t a, uint8_t v)
     }
     if (a == dev->lcd_cmd_addr)  { e->lcd_writes++; lcd_cmd(e, v);  return; }
     if (a == dev->lcd_data_addr) { e->lcd_writes++; lcd_data(e, v); return; }
-    if (a - dev->io_base < dev->io_size) { tc_prof.io_wr++; IOT(io_wr_cyc, periph_write8(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }
+    if (a - dev->io_base < dev->io_size) {
+        if (e == tc_mix_probe && !tc_is_mix(e)) {
+            // P's speculative bus: only the RTC latch and IRQ acks.
+            if (a == 0x30190c || a == 0x301900 || a == 0x300287)
+                periph_write8(e, a, v);
+            else e->stopped = true;
+            return;
+        }
+        tc_prof.io_wr++; IOT(io_wr_cyc, periph_write8(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }
     if (a - dev->ivram_base < dev->ivram_size)  { e->ivram[a - dev->ivram_base] = v; return; }
     if (a - dev->dstram_base < dev->dstram_size) { e->dstram[a - dev->dstram_base] = v; return; }
     if (a - dev->rom_base < dev->rom_size) { flash_write(e, a, v, 1); return; }
@@ -473,7 +481,15 @@ void mem_write32(Emu *e, uint32_t a, uint32_t v)
         p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
         return;
     }
-    if (a - dev->io_base < dev->io_size - 3) { tc_prof.io_wr++; IOT(io_wr_cyc, periph_write32(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }
+    if (a - dev->io_base < dev->io_size - 3) {
+        if (e == tc_mix_probe && !tc_is_mix(e)) {
+            // P's speculative bus: only the RTC latch and IRQ acks.
+            if (a == 0x30190c || a == 0x301900 || a == 0x300287)
+                periph_write32(e, a, v);
+            else e->stopped = true;
+            return;
+        }
+        tc_prof.io_wr++; IOT(io_wr_cyc, periph_write32(e, a, v); if (tc_io_write_hook) tc_io_write_hook(e)); return; }
     if (a - dev->rom_base < dev->rom_size - 3) {
         flash_write(e, a, v & 0xFFFF, 2);
         flash_write(e, a + 2, v >> 16, 2);
