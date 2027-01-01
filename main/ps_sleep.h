@@ -175,11 +175,12 @@ static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle,Co
     }
     if(n->hidden && lit){
         if(ns<n->until_ns)return true;
-        // October v040 can finish its LCD-off sequence about 182 ms
-        // later. Cover only the native terminal state, with a fixed
-        // deadline. All button, care, audio and transport guards remain.
+        // The October v040 LCD shutdown crosses this boundary by
+        // different amounts depending on the pet. Hold only its last
+        // count and terminal timeout. One RTC period is the hard limit
+        // even if the guest stalls. All event guards above still apply.
         if(kind==COLOR_RTC_PLUS && p[phase-1]==31 && count==7 &&
-           ns-n->until_ns<250000000ULL)return true;
+           ns-n->until_ns<(uint64_t)MIX_SECOND_NS)return true;
     }
 clear:
     *n=(MixNight){0};

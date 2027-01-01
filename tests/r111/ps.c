@@ -201,15 +201,18 @@ int main(void)
                 uint64_t late=hold.until_ns+182000000;
                 assert(ps_refresh_step(&hold,&game,late,true,true,kind)==(kind==COLOR_RTC_PLUS));
                 if(kind==COLOR_RTC_PLUS){
+                    assert(ps_refresh_step(&hold,&game,saved.until_ns+312000000,true,true,kind));
                     assert(ps_refresh_press(&hold,2));
-                    hold=saved;game.ioram[0x274]=0x80;
+                    hold=saved;game.dstram[phase+4]=8;
+                    assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
+                    hold=saved;game.dstram[phase+4]=7;game.ioram[0x274]=0x80;
                     assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
                     hold=saved;game.ioram[0x274]=0;game.ioram[0x1180]=1;
                     assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
                     hold=saved;game.ioram[0x1180]=0;game.dstram[phase-1]=30;
                     assert(!ps_refresh_step(&hold,&game,late,true,true,kind));
                     hold=saved;game.dstram[phase-1]=31;
-                    assert(!ps_refresh_step(&hold,&game,saved.until_ns+250000000,true,true,kind));
+                    assert(!ps_refresh_step(&hold,&game,saved.until_ns+1000000000,true,true,kind));
                 }
                 continue;
             }
