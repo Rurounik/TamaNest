@@ -1,4 +1,4 @@
-name: Digimon-Color R103 Online, Xros Wars and Jogress
+name: Digimon-Color R105 DMC and PenC mods
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R103
+            rev: R105
           - board: lcd
-            rev: R103
+            rev: R105
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -38,6 +38,11 @@ jobs:
           grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
           python3 -B tests/r70/config.py
           python3 -B tests/r102/menu.py
+          mkdir -p "$RUNNER_TEMP/bank"
+          cc -std=gnu17 -O2 -ffunction-sections -Wl,--gc-sections -Imain -Icomponents/dmc tests/r104/bank.c -o "$RUNNER_TEMP/check_bank"
+          (cd "$RUNNER_TEMP/bank" && "$RUNNER_TEMP/check_bank")
+          c++ -std=c++20 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wno-subobject-linkage -Icomponents/dmc -Icomponents/dmc/compat tests/r105/mods.cpp -o "$RUNNER_TEMP/check_mods"
+          "$RUNNER_TEMP/check_mods"
           python3 -B tests/r70/library.py
           python3 -B tests/digivice_r74_usb.py
           bash tests/r78/check.sh

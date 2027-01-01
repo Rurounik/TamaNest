@@ -27,10 +27,14 @@ function room(Room=BattleRoom) {
 function frame(mode,i,edition=i) {
   const f=Buffer.alloc(16);f.write(mode==="D"?"DGCL":mode==="W"?"DGXW":"DGpD");
   f[4]=i+({D:0,P:16,W:32,J:20})[mode];f.writeUInt16LE(edition,6);
+  if(/^[5-8]$/.test(mode)){
+    f.write("DG20");f[4]=0x30+i;f.writeUInt16LE(mode.charCodeAt(0),6);
+    f[10]=mode==="8"?2+(edition&1):({"5":1,"6":4,"7":0})[mode];
+  }
   let sum=0;for(let j=0;j<14;j+=2)sum+=f.readUInt16LE(j);
   f.writeUInt16LE(sum&65535,14);return "F"+f.toString("hex");
 }
-for(const m of ["D","P","W","J"]) for(const starter of [0,1]) test(m+" first seat "+starter,()=>{
+for(const m of ["D","P","W","J","5","6","7","8"]) for(const starter of [0,1]) test(m+" first seat "+starter,()=>{
   const {all,join,msg}=room();
   assert.equal(join("J"+m),404);
   assert.equal(join("H"+m),101);
@@ -47,11 +51,19 @@ for(const m of ["D","P","W","J"]) for(const starter of [0,1]) test(m+" first sea
   msg(1-starter,"B");
   assert.equal(all[starter].inbox.at(-1),"S");
   assert.equal(all[1-starter].inbox.at(-1),"W");
-  for(let i=0;i<(m==="J"?2:4);i++){
+  for(let i=0;i<("568".includes(m)?20:m==="J"?2:4);i++){
     let side=starter^(i%2);msg(side,frame(m,i));
     assert.equal(all[1-side].inbox.at(-1),frame(m,i));
   }
   msg(starter,"A");for (let s of all){assert.equal(s.inbox.at(-1),"K");assert.equal(s.readyState,3);}
+});
+test("20th rejects incompatible games, duplicate COPY roles, and early completion",()=>{
+  for (const second of ["A",frame("8",1,0),frame("5",1),frame("8",0)]) {
+    const {all,join,msg}=room();
+    assert.equal(join("H8"),101);assert.equal(join("J6"),404);assert.equal(join("J8"),101);
+    msg(0,"B");msg(0,frame("8",0));msg(1,second);
+    for (const s of all)assert.equal(s.inbox.at(-1),"E");
+  }
 });
 test("invalid turns, replay, malformed messages and premature acknowledgement",()=>{
  for(const [who,m] of [[0,"A"],[1,frame("D",0)],[0,frame("P",0)],[0,frame("D",1)],[0,"F"+"0".repeat(32)],[0,frame("D",0).slice(0,-4)+"0000"],[0,new Uint8Array(8)],[0,"X"]]){
@@ -88,7 +100,7 @@ test("route only the intended upgrade and never include a PIN in the upstream UR
       }};
     }}
   };
-  for(const cmd of ["HD","JP001234","HW","JW001234","HJ","JJ001234"]) {
+  for(const cmd of ["HD","JP001234","HW","JW001234","HJ","JJ001234","H5","J6001234","H7","J8001234"]) {
     const res=await worker.fetch(new Request("https://server/battle",{headers:{Upgrade:"websocket","X-TamaNest":cmd}}),env);
     assert.equal(res.status,101);
     assert.match(id,/^dp1-[0-9]{6}$/);

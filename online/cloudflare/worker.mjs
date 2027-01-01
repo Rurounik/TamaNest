@@ -2,7 +2,7 @@
 // No device IDs, external database, secrets or access to the Vault.
 // Route the upgrade itself. Never put the room code in a URL or an event log.
 const reject = status => new Response(null, {status, headers:{"Cache-Control":"no-store"}});
-const route = /^H[DPWJ]$|^J[DPWJ][0-9]{6}$/;
+const route = /^H[DPWJ5-8]$|^J[DPWJ5-8][0-9]{6}$/;
 const pin = () => {
   const r = new Uint32Array(1);
   do { crypto.getRandomValues(r); } while (r[0] >= 4294000000);
@@ -66,17 +66,28 @@ export default {
   }
 };
 
-// All four modes use 16-byte contacts. PenC battle and Jogress have
+// All modes use 16-byte contacts. PenC battle and Jogress have
 // the same header but disjoint opcodes. Matching extended Jogress groups
 // continue with 0x16/17. Keep the group number only, never the pet data.
-function contactCount(mode, extended) { return mode==="J" && !extended ? 2 : 4; }
+// 5 SINGLE, 6 TAG, 7 OTHER (1997), 8 COPY. The software UART exchanges
+// ten words each, except for OTHER which uses two words on each side.
+function contactCount(mode, extended) {
+  if(mode==="5" || mode==="6" || mode==="8")return 20;
+  return mode==="J" && !extended ? 2 : 4;
+}
 export function validRecord(s, mode, turn, extended=false) {
-  const op={D:0,P:16,W:32,J:20}[mode];
-  const prefix=mode==="D"?"F4447434c":mode==="W"?"F44475857":"F44477044";
+  const serial=/^[5-8]$/.test(mode);
+  const op=serial?0x30:{D:0,P:16,W:32,J:20}[mode];
+  const prefix=serial?"F44473230":mode==="D"?"F4447434c":mode==="W"?"F44475857":"F44477044";
   if (typeof s !== "string" || s.length !== 33 || !/^F[0-9a-f]{32}$/.test(s) ||
       !Number.isInteger(op) || !Number.isInteger(turn) || turn<0 || turn>=contactCount(mode,extended) || !s.startsWith(prefix)) return false;
   const word = i => parseInt(s.slice(i+2,i+4)+s.slice(i,i+2),16);
   if (word(9) !== turn+op) return false;
+  if (serial) {
+    const role=word(21);
+    if(word(13)!==mode.charCodeAt(0) || word(25)!==0 ||
+       (mode==="8" ? role!==2 && role!==3 : role!==({"5":1,"6":4,"7":0})[mode])) return false;
+  }
   let sum=0;
   for (let i=1;i<29;i+=4) sum+=word(i);
   return (sum&65535) === word(29);
@@ -97,7 +108,7 @@ export class BattleRoom {
       try { w.close(1000); } catch {}
     }
   }
-  validSeat(arg) { return /^[HJ][DPWJ][0-9]{6}$/.test(arg); }
+  validSeat(arg) { return /^[HJ][DPWJ5-8][0-9]{6}$/.test(arg); }
   matches(a,b) { return a===b; }
   fetch(req) {
     const arg=req.headers.get("X-Seat")||"";
@@ -152,6 +163,11 @@ export class BattleRoom {
     if (msg==="A" && cur.turn===contactCount(cur.mode,cur.jogressGroup) && cur.seat===cur.first) return this.finish(list,"K");
     if (cur.seat!==(cur.first^(cur.turn&1)) || !validRecord(msg,cur.mode,cur.turn,cur.jogressGroup))
       return this.finish(list,"E");
+    if (cur.mode==="8") {
+      const role=Number.parseInt(msg.slice(21,23),16);
+      if(!cur.turn)cur.copyFirst=role;
+      else if(role!==(cur.copyFirst^(cur.turn&1)))return this.finish(list,"E");
+    }
     if (cur.mode==="J" && cur.turn<2) {
       const edition=parseInt(msg.slice(13,15),16);
       const group=msg.slice(15,17)!=="00" || edition<3 ? 0 : edition<6 ? 1 : 2;

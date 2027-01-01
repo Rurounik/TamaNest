@@ -19,8 +19,7 @@ code=r'''
 #define VL 160
 #define TN_MEETS_TASK 1
 #define ESP_OK 0
-#define DMC_PORT_PEN 'p'
-#define DMC_PORT_COLOR 'd'
+#include "../components/dmc/dmc.h"
 #define pdMS_TO_TICKS(n) (n)
 #define s_disp 0
 static uint8_t s_vlcd[VL*VL];
@@ -111,7 +110,7 @@ int main(void){
     last=partial;s_t18=false;
     check('K',".J.1.2.3.4.5.6.Y","123456");
     assert(last<partial);
-    for(const char *mode="DPWJCHTXYIVLGRFMUBSNAOQrgdsxaplm";*mode;mode++){
+    for(const char *mode="DPWJ5678CHTXYIVLGRFMUBSNAOQrgdsxaplm";*mode;mode++){
         check(*mode,".J.0.1.2.3.X.4.5.6.Y","012456");
         check(*mode,".H","");
         check(*mode,".J.1.2.C.C",NULL);

@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R103"
+#define TN_REVISION "R105"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -834,7 +834,7 @@ static void rom_idx_save(void)
     if (ok) { remove(ROM_IDX_PATH); rename(ROM_IDX_PATH ".tmp", ROM_IDX_PATH); } else remove(ROM_IDX_PATH ".tmp");
 }
 static void tool_msg(const char *title, const char *text, const uint8_t *pic);
-/* (2026-12-22) the Digimon Color mod keeps Ver.1's first 64 KB; its block 0x1a tells it apart */
+/* The legacy Ver.1 Bank label is optional. Other mods still load as Ver.1. */
 static bool buf_dmc_mod_check(FILE *f)
 {
     uint8_t *b = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
@@ -846,6 +846,17 @@ static bool buf_dmc_mod_check(FILE *f)
     }
     free(b);
     return ok && h == DMC_MOD_BLOCK1A;
+}
+/* Keep the same 4 KiB scan buffer budget as the other ROM families. */
+static uint32_t dmc_scan_layout(FILE *f)
+{
+    uint8_t *buf = heap_caps_malloc(DMC_LAYOUT_SIZE, MALLOC_CAP_SPIRAM);
+    if (!buf) return 0;
+    uint32_t fp = 0;
+    if (!fseek(f, DMC_LAYOUT_OFFSET, SEEK_SET) && fread(buf, 1, DMC_LAYOUT_SIZE, f) == DMC_LAYOUT_SIZE)
+        fp = dmc_identify(buf, DMC_LAYOUT_SIZE);
+    free(buf);
+    return fp;
 }
 /* 4 KiB code signatures distinguish common T18 layouts before the first
  * boot. Both tested English Fantasy builds retain the same first block.
@@ -879,8 +890,9 @@ static bool rom_identify_at(const char *file, const char *path, RomInfo *ri, boo
         (!s_ridx[hit].v0 || (s_ridx[hit].v0 == DV_HEADER &&
         (!dv_model(s_ridx[hit].fp) || s_ridx[hit].v4 == UINT32_MAX))))
         hit = -1;
-    /* An older RIX1 entry knew the header but never hashed this CPU family. */
+    /* Revisit unknown RIX1 profiles, including pre-R105 mod fingerprints. */
     if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && !dmc_title(s_ridx[hit].fp)) hit = -1;
+    if (hit >= 0 && s_ridx[hit].size == 0x800000 && !s_ridx[hit].fp && !mix_edition(s_ridx[hit].v0)) hit = -1;
     /* (2026-12-22) a Digimon Color file that starts like Ver.1 may be the legacy Ver.1 mod: look at it again (once per
      * list opening: one more 64 KB read, only for such files) */
     if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && s_ridx[hit].fp == DMC_FP_V1) hit = -1;
@@ -925,9 +937,16 @@ static bool rom_identify_at(const char *file, const char *path, RomInfo *ri, boo
             ri->family = 2; ri->known = true; ri->m = M_MIX; ri->rv = v0;
         } else if ((v0 & 0xFFC00000u) == 0x00C00000u) { ri->family = 1; code = 0; }
         else if (size8 && ((v4 & 0xFF000000u) == 0x02000000u || v4==TC_PS_STATION_RV)) { ri->family = 2; code = 0x400000; }
+        /* Some mods also hook the reset code. Probe otherwise unclaimed
+         * 8 MiB files, without trusting a name or taking over other models. */
+        if (code < 0 && !ri->family && size == 0x800000) {
+            uint32_t fp = hit >= 0 ? s_ridx[hit].fp : dmc_scan_layout(f);
+            if (dmc_title(fp)) { ri->family = 4; ri->m = M_DMC; ri->fp = fp; code = 0; }
+        }
         if (code >= 0) {
             uint32_t h = 2166136261u;
             if (hit >= 0) h = s_ridx[hit].fp;
+            else if (ri->family == 4) h = ri->fp ? ri->fp : dmc_scan_layout(f);
             else {
                 uint8_t *buf = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
                 fseek(f, code, SEEK_SET);
@@ -8401,6 +8420,10 @@ static void t18_emu_task(void *arg)
     s_emu_task_alive = false;
     emu_task_end();
 }
+/* Compact loading, cartridge setup and file tools. Leave the emulators,
+ * their audio/display loops and the DMC worker on their original flags. */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "t18_cache.inc"
 static void game_stop(void);
 static void r02_t18_worker(void *arg)
@@ -9426,6 +9449,7 @@ static void game_stop(void)
 static bool s_low_exit, s_low_ack;
 
 #include "nest_sleep_board.h"
+#pragma GCC pop_options
 #include "mix_sleep_ui.inc"
 
 /* Low-battery screen (2026-11-20, owner's design choice): in the style of the colour games' own warning -

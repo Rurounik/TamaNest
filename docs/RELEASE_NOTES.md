@@ -1,8 +1,24 @@
 # Changes
 
-[Current downloads](../README.md#r103-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
+[Current downloads](../README.md#r105-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
 
-The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R103 guide](GUIDE.md).
+The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R105 guide](GUIDE.md).
+
+## R105 · Digimon Color and Pendulum Color mods
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r105) · [Firmware builds](https://github.com/Rurounik/TamaNest/actions/runs/53094045546) · [ESP32-S3 test kit](https://github.com/Rurounik/TamaNest/actions/runs/53094045585) · [Mod guide](GUIDE.md#digimon-color-and-pendulum-color-mods)
+
+- The launcher and core recognize cartridge layouts from native function addresses. Mods can change the first 64 KiB, game text, artwork and other data without needing a registered checksum. This also removes the Color20TH content check that rejected PenGZ Jump.
+- The loader keeps the 8 MiB size requirement, BIOS verification, existing edition IDs and save checks. When the layout is ambiguous, the loader avoids opening a save under the wrong edition.
+- Color20TH SINGLE and TAG wait for the game's input countdown to finish before offering a connection. This prevents an early room from freezing the game before it accepts the first B press.
+
+## R104 · Color20TH and Digimon Bank
+
+[Development build](https://github.com/Rurounik/TamaNest/tree/9523b0d48cb56bbf431de37c81f3f0069a6e0019) · Included in the R105 release
+
+- Adds Color20TH v1.30 EN with both JP1 settings, optional egg unlocks, two partners, eight in-game backups, 20TH EXPORT and a 147-entry Digidex.
+- Adds 20TH deposit, withdrawal, swap and album import. The first Bank write migrates older files to DBK3 and retains a backup. Copy the whole saves folder before upgrading if you might downgrade.
+- Adds Color20TH connection modes, including COLOR, SINGLE, TAG and COPY.
 
 ## R103 · Online menus, Xros Wars and Jogress
 
