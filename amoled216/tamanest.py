@@ -242,9 +242,10 @@ def migrate_r109(config):
     keys = (b'CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP',
             b'CONFIG_PM_RESTORE_CACHE_TAGMEM_AFTER_LIGHT_SLEEP',
             b'CONFIG_ESP_SLEEP_FLASH_LEAKAGE_WORKAROUND',
-            b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND')
-    wanted = [keys[0] + b'=y', b'# ' + keys[1] + b' is not set',
-              keys[2] + b'=y', keys[3] + b'=y']
+            b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND',
+            b'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL')
+    wanted = [keys[0] + b'=y', keys[1] + b'=y',
+              keys[2] + b'=y', keys[3] + b'=y', keys[4] + b'=1024']
     rows = original.splitlines()
     names = {k for k in keys}
     keep = [line for line in rows if line.removeprefix(b'# ').split(b'=',1)[0].split(b' ',1)[0] not in names]

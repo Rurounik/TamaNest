@@ -58,13 +58,13 @@ with TemporaryDirectory() as temp:
             assert not migrate_room_sha(p)
         cpu = b'CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP'
         cache = b'CONFIG_PM_RESTORE_CACHE_TAGMEM_AFTER_LIGHT_SLEEP'
-        for stale in (b'', b'# ' + cpu + b' is not set' + end, cpu + b'=n' + end,
+        for stale in (b'', b'# ' + cpu + b' is not set' + end, cpu + b'=n' + end, b'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384' + end,
                       cpu + b'=y' + end + cache + b'=y' + end + cpu + b'=n' + end):
             p.write_bytes(after + stale)
             assert migrate_r109(p)
-            expected = end.join([cpu+b'=y', b'# '+cache+b' is not set',
+            expected = end.join([cpu+b'=y', cache+b'=y',
                 b'CONFIG_ESP_SLEEP_FLASH_LEAKAGE_WORKAROUND=y',
-                b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND=y', b''])
+                b'CONFIG_ESP_SLEEP_PSRAM_LEAKAGE_WORKAROUND=y', b'CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024', b''])
             assert p.read_bytes()==after+expected
             assert not migrate_r109(p) and p.read_bytes()==after+expected
         p.unlink()
