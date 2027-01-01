@@ -25,7 +25,7 @@ static void vTaskDelay(int ticks){now+=ticks*1000;}
 static bool usb, charging, armed, fail_alarm, fail_sleep, late_key, fail_bus;
 static unsigned s_minute_audio, s_nap_n, s_nap_ms;
 static bool s_mix_audio=true,s_t18;
-enum { COLOR_RTC_OFF, COLOR_RTC_PS, COLOR_RTC_4U, COLOR_RTC_4UP, COLOR_RTC_ID, COLOR_RTC_IDM, COLOR_RTC_IDL_JP, COLOR_RTC_IDL_V50, COLOR_RTC_IDL_EN, COLOR_RTC_IDL_15, COLOR_RTC_IDL_SP };
+enum { COLOR_RTC_OFF, COLOR_RTC_PS, COLOR_RTC_4U, COLOR_RTC_4UP, COLOR_RTC_ID, COLOR_RTC_IDM, COLOR_RTC_IDL_JP, COLOR_RTC_IDL_V50, COLOR_RTC_IDL_EN, COLOR_RTC_IDL_15, COLOR_RTC_IDL_SP, COLOR_RTC_PLUS, COLOR_RTC_HEXA };
 static int s_color_rtc;
 static bool s_pet_asleep=true,s_awake_released=true,s_pm_awake=true;
 static bool s_low_exit,s_bat_chg,s_power_req,s_pm_on[3]={0,0,true};
@@ -100,13 +100,15 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,s_t18?"/sdcard/R113T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R113ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R113IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11315.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R113SP.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R113IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1134UP.CSV":
-           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1134U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R113PS.CSV":"/sdcard/R113MIX.CSV") && !armed);
+    assert(!strcmp(p,s_t18?"/sdcard/R114T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R114ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R114IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11415.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R114SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R114PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R114HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R114IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1144UP.CSV":
+           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1144U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R114PS.CSV":"/sdcard/R114MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -210,10 +212,10 @@ int main(void){
     assert(NAP());clean();mix_power_note(true,1000);assert(nest_dac_vmid==1);
     remove("sample.csv");mix_power_finish();
     f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
-    s_t18=false;for(s_color_rtc=COLOR_RTC_PS;s_color_rtc<=COLOR_RTC_IDL_SP;s_color_rtc++){panel_sleep();at_wake=0;mix_power_begin();
+    s_t18=false;for(s_color_rtc=COLOR_RTC_PS;s_color_rtc<=COLOR_RTC_HEXA;s_color_rtc++){panel_sleep();at_wake=0;mix_power_begin();
     assert(NAP());clean();mix_power_note(true,1000);assert(nest_dac_vmid==1);
     remove("sample.csv");mix_power_finish();
     f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
     }
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R113 LCD host checks passed":"R113 AMOLED host checks passed");
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R114 LCD host checks passed":"R114 AMOLED host checks passed");
 }

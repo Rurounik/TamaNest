@@ -3,13 +3,21 @@
 #include "mix_event.h"
 #include "color_rtc.h"
 
-// The iD, iD L, P's and 4U families have different sleep PCs and the same S1C33 RTC. It
+// These S1C33 families share the RTC but use two HALT frequencies. It
 // interrupts once per second. Pet minutes, clock minutes and repeat calls
 // have independent phases. Ask the ROM which interrupt leaves the room.
-#define PS_HALT_HZ 16384u
+// v040 has three builds with a shared reset vector. Only accept their
+// final HALT, never the earlier one before CMU reconfiguration.
+static inline bool color_stable_halt(const Emu *e,ColorRtc kind)
+{
+    return e->cmu.mclk_hz==(kind>=COLOR_RTC_PLUS ? 32768u : 16384u) &&
+        (e->pc==color_clocks[kind].halt ||
+          (kind==COLOR_RTC_PLUS && (e->pc==0xc37b10 || e->pc==0xc37b12)));
+}
 #define PS_SETTLE_NS 250000000LL
 static inline bool color_comm_idle(Emu *e,ColorRtc kind)
 {
+    if(kind>=COLOR_RTC_PLUS)return tc_ir_gpio_idle(e);
     if(kind>=COLOR_RTC_ID)return tc_ir_uart_idle(e);
     const unsigned comm=kind==COLOR_RTC_4U?0xf8c:kind==COLOR_RTC_4UP?0xe84:0xdb3;
     return !e->a0ram[comm];
@@ -23,8 +31,7 @@ static inline bool color_sleep_quiet(Emu *e, ColorRtc kind)
 // look up a reset vector or touch external devices from the preview.
 static bool color_event_ready(Emu *e,ColorRtc kind)
 {
-    return kind && e->pc==color_clocks[kind].halt &&
-           e->cmu.mclk_hz==PS_HALT_HZ &&
+    return kind && color_stable_halt(e,kind) &&
            (e->ioram[0x1904]&13)==5 && (e->ioram[0x277]&4) &&
            !(e->ioram[0x1908]&2) && !(e->ioram[0x190c]&1) && e->rtc_cyc<1000 &&
            !e->flash_state && !e->flash_autoselect && e->cycles==e->last_tick &&
@@ -38,15 +45,15 @@ static bool ps_event_ready(Emu *e)
 }
 
 // Round the first distance up to the first low-speed cycle at the edge.
-// Later edges are exactly 16384 cycles apart. Account for that same
+// Later edges are 16384 or 32768 cycles apart. Account for that same
 // fraction on return, including a press just after a second boundary.
-static inline int64_t ps_first_edge(int64_t phase)
+static inline int64_t ps_first_edge(int64_t phase,uint32_t hz)
 {
-    return ((MIX_SECOND_NS-phase)*PS_HALT_HZ+MIX_SECOND_NS-1)/MIX_SECOND_NS;
+    return ((MIX_SECOND_NS-phase)*hz+MIX_SECOND_NS-1)/MIX_SECOND_NS;
 }
-static inline int64_t ps_elapsed_ns(int64_t phase,unsigned ticks)
+static inline int64_t ps_elapsed_ns(int64_t phase,unsigned ticks,uint32_t hz)
 {
-    return ps_first_edge(phase)*MIX_SECOND_NS/PS_HALT_HZ+
+    return ps_first_edge(phase,hz)*MIX_SECOND_NS/hz+
            ((int64_t)ticks-1)*MIX_SECOND_NS+PS_SETTLE_NS;
 }
 
@@ -71,7 +78,8 @@ static __attribute__((noinline)) unsigned ps_event_run(MixPreview *b,Emu *live,
     uint32_t sleeps=tc_sleeps, idle=tc_idle_events;
     tc_mix_probe=e;
     unsigned done=0;
-    uint64_t step=ps_first_edge(e->rtc_cyc*1000000LL+(gns%1000000));
+    const uint32_t hz=e->cmu.mclk_hz;
+    uint64_t step=ps_first_edge(e->rtc_cyc*1000000LL+(gns%1000000),hz);
     while(done<limit){
         if(stop && !(done&7) && stop())break;
         tc_run(e,e->cycles+step);
@@ -81,11 +89,11 @@ static __attribute__((noinline)) unsigned ps_event_run(MixPreview *b,Emu *live,
         b->ticks++;
         // A quarter of one RTC period bounds the work even if a modified
         // handler never returns. Advance only fully silent HALT intervals.
-        uint64_t end=e->cycles+PS_HALT_HZ/4;
+        uint64_t end=e->cycles+hz/4;
         tc_run(e,end);
         if(!color_event_ready(e,kind) || e->pc!=live->pc || e->cycles!=end)break;
         e->rtc_cyc=250;
-        step=PS_HALT_HZ*3/4;
+        step=hz*3/4;
         done++;
     }
     tc_mix_probe=NULL;
@@ -99,8 +107,11 @@ static unsigned ps_event_apply(Emu *live,MixPreview *b,uint64_t gns,
                                unsigned verified,int64_t *remaining)
 {
     int64_t phase=live->rtc_cyc*1000000LL+(gns%1000000);
-    int64_t first=ps_elapsed_ns(phase,1);
-    if(*remaining<first || !verified)return 0;
+    if(!verified)return 0;
+    const uint32_t hz=live->cmu.mclk_hz;
+    if(hz!=16384 && hz!=32768)return 0;
+    int64_t first=ps_elapsed_ns(phase,1,hz);
+    if(*remaining<first)return 0;
     unsigned n=1+(unsigned)((*remaining-first)/MIX_SECOND_NS);
     if(n>verified)n=verified;
     // Re-run from the unmodified state. The original preview may include
@@ -111,11 +122,11 @@ static unsigned ps_event_apply(Emu *live,MixPreview *b,uint64_t gns,
     b->cpu.fw_len=0;
     b->cpu.fw_lo=UINT32_MAX;
     memcpy(live,&b->cpu,sizeof *live);
-    *remaining-=ps_elapsed_ns(phase,n);
+    *remaining-=ps_elapsed_ns(phase,n,hz);
     return n;
 }
 
-// Every 1201st count, the room can redraw for 7 to 9 seconds without
+// On the 1201st count (3601st on Plus/Hexa), the room can redraw without
 // signalling the owner. Keep running the full display routine, including
 // its own counter reset and any real calls. Suppress only panel power.
 // The worker checks the stock code hash before enabling this filter.
@@ -128,10 +139,12 @@ static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle,Co
     const bool u4=kind==COLOR_RTC_4U || kind==COLOR_RTC_4UP;
     const unsigned hun=color_clocks[kind].hunger,phase=color_clocks[kind].phase;
     const unsigned count=p[phase+4]+256u*p[phase+5];
-    if(!n->hidden && !n->armed && (lit || count!=1200))return false;
+    const unsigned period=kind>=COLOR_RTC_PLUS?3600:1200;
+    if(!n->hidden && !n->armed && (lit || count!=period))return false;
     const unsigned delta=id?(hun==0x201?0x31:0x2d):(u4?0x41:0x32);
     const uint8_t stage=p[hun+delta], mood=p[hun+(id||u4?7:8)];
-    if(stage<2 || stage>4 || !p[hun] || !mood ||
+    // The fifth stage is a playable elder on Plus Color and Hexagontchi.
+    if(stage<2 || stage>(kind>=COLOR_RTC_PLUS ? 5 : 4) || !p[hun] || !mood ||
        p[hun+(id||u4?12:13)] || p[hun+(id||u4?23:24)] ||
        !color_comm_idle(e,kind) || (id && (e->ioram[0x277]&8)) ||
        // The 4U talks to its own PN512 during a quiet redraw. Keep
@@ -139,14 +152,14 @@ static bool ps_refresh_step(MixNight *n,Emu *e,uint64_t ns,bool lit,bool idle,Co
        (!u4 && e->ioram[0xb15]) ||
        periph_tone_hz(e))goto clear;
     const uint16_t care=p[hun]*256u+mood;
-    if(!lit && count==1200 && color_event_ready(e,kind)){
+    if(!lit && count==period && color_event_ready(e,kind)){
         *n=(MixNight){.armed=true,.stage=stage,.care=care};
         return true;
     }
     if(n->stage!=stage || n->care!=care)goto clear;
     // 4U resets the counter just BEFORE DISPON. P's shows 1201.
-    const unsigned rollover=u4?0:1201;
-    if(n->armed && (count==1200 || count==rollover)){
+    const unsigned rollover=u4?0:period+1;
+    if(n->armed && (count==period || count==rollover)){
         if(!lit)return true;
         if(count!=rollover)goto clear;
         // DISPON precedes the short room timeout by one slow-clock

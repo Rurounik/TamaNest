@@ -301,6 +301,7 @@ extern TcProf tc_prof;
 extern uint32_t tc_slow_ops;
 extern uint32_t tc_side_ops;
 bool tc_ir_uart_idle(Emu *e);
+bool tc_ir_gpio_idle(Emu *e);
 extern uint8_t tc_ir_quiet;
 extern uint32_t tc_ir_gated;
 extern uint8_t tc_ir_touched;                      /* (2026-12-20) infrared link on: IR status reads do not count as side ops */

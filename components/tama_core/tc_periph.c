@@ -337,6 +337,13 @@ TC_SRAM static uint8_t ir_session(Emu *e)
     if (!c || (c - d->a0ram_base >= d->a0ram_size && c - d->ivram_base >= d->ivram_size && c - d->dstram_base >= d->dstram_size)) return 0;
     return ram_peek8(e, c + IR_CTX_STATE);
 }
+// Plus Color uses a timer-driven LED on P03 and a receiver on P05.
+// The transport checks queued marks separately, on the emulation task.
+bool tc_ir_gpio_idle(Emu *e)
+{
+    return g_ir.on && e->dev.ir_gpio && !g_irg.burst && !g_irg.carrier &&
+           !(IOB(0x300274)&0x80u) && !tc_ir_quiet && !tc_ir_touched;
+}
 // The 0x3300 transfer buffer is reused after cancel (Lovely Melody).
 // Its old session byte is no idle indicator. Use the live UART, peer IRQ,
 // and pending deadlines here. The worker also checks the exact room HALT,
@@ -511,7 +518,7 @@ uint8_t periph_read8(Emu *e, uint32_t a)
         uint8_t v = (uint8_t)((0x07u | p06) & ~(e->btn_mask & 7));
         if (e->dev.ir_gpio) v |= (uint8_t)(1u << e->dev.ir_gpio_rx_bit);  /* IR idles high */
 #ifdef TC_IRLINK
-        if (e->dev.ir_gpio && g_ir.on && tc_irg_rx_low(e->cycles)) v &= (uint8_t)~(1u << e->dev.ir_gpio_rx_bit);   /* a mark arrives */
+        if (e->dev.ir_gpio && g_ir.on && e!=tc_mix_probe && tc_irg_rx_low(e->cycles)) v &= (uint8_t)~(1u << e->dev.ir_gpio_rx_bit);   /* a mark arrives */
 #endif
         return v;
     }
@@ -845,7 +852,8 @@ static uint32_t periph_next_(Emu *e)
             uint64_t d=g_irg.carrier>now?g_irg.carrier-now:1;
             if (d<best) best=d;
         }
-        if (e->dev.ir_gpio) { uint64_t d = tc_irg_rx_next(now); if (d && d < best) best = d; }
+        // tc_irg_rx_next can consume marks. Never query it for a private preview.
+        if (e->dev.ir_gpio && e!=tc_mix_probe) { uint64_t d = tc_irg_rx_next(now); if (d && d < best) best = d; }
     }
 #endif
     return best ? (uint32_t)best : 1u;

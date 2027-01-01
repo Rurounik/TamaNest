@@ -37,14 +37,16 @@ static void mix_power_finish(void)
     int64_t elapsed = (esp_timer_get_time() - mix_power.start)/1000;
     bool usb = mix_power.usb || s_bat_chg || nest_usb_online() || battery_usb_power();
     int end_mv = battery_mv();
-    FILE *f=fopen(s_t18 ? "/sdcard/R113T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R113ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R113IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11315.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R113SP.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R113IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1134UP.CSV" :
-                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1134U.CSV" :
-                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R113PS.CSV" : "/sdcard/R113MIX.CSV","a");
+    FILE *f=fopen(s_t18 ? "/sdcard/R114T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R114ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R114IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11415.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R114SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R114PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R114HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R114IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1144UP.CSV" :
+                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1144U.CSV" :
+                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R114PS.CSV" : "/sdcard/R114MIX.CSV","a");
     if (!f) return;
     if (fseek(f,0,SEEK_END)==0) {
         if (ftell(f)==0)

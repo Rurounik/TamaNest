@@ -66,6 +66,7 @@ static bool mix_event_cancel(void)
 static inline bool color_link_quiet(void)
 {
     if(s_color_rtc==COLOR_RTC_4U || s_color_rtc==COLOR_RTC_4UP)return tn4u_ble_sleep_ready();
+    if(s_color_rtc>=COLOR_RTC_PLUS)return irl_plus_sleep_ready() && tc_ir_gpio_idle(s_emu);
     return irl_ps_sleep_ready() && (s_color_rtc==COLOR_RTC_PS || tc_ir_uart_idle(s_emu));
 }
 

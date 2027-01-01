@@ -27,6 +27,7 @@ uint32_t mem_read32(Emu *e,uint32_t addr)
 }
 static bool serial_idle=true;
 bool tc_ir_uart_idle(Emu *e){(void)e;return serial_idle;}
+bool tc_ir_gpio_idle(Emu *e){return serial_idle && !(e->ioram[0x274]&0x80);}
 void periph_rtc_ms(Emu *e)
 {
     assert(e==tc_mix_probe && e->rtc_cyc==999);
@@ -59,7 +60,7 @@ int main(void)
         unsigned ok=ps_event_run(&b,&game,gns,43200,NULL);
         assert(ok==due-1 && calls==due && !game.a0ram[5] && !game.lcd.disp_on && !tc_mix_probe);
         unsigned take=ok/2;
-        int64_t left=ps_elapsed_ns(phase*1000000LL+gns,take+1)-1;
+        int64_t left=ps_elapsed_ns(phase*1000000LL+gns,take+1,game.cmu.mclk_hz)-1;
         calls=0;assert(ps_event_apply(&game,&b,gns,ok,&left)==take);
         assert(game.a0ram[5]==take && !game.lcd.disp_on && !tc_mix_probe);
         if(take)assert(left==999999999);
@@ -112,7 +113,7 @@ int main(void)
             calls=0;due=1+t%197;
             unsigned n=ps_event_run(&b,&game,ns,900,NULL);
             assert(n==due-1 && calls==due && !game.a0ram[5] && !tc_mix_probe);
-            int64_t rest=ps_elapsed_ns(t*1000000LL+ns,n/2+1)-1;
+            int64_t rest=ps_elapsed_ns(t*1000000LL+ns,n/2+1,game.cmu.mclk_hz)-1;
             calls=0;
             assert(ps_event_apply(&game,&b,ns,n,&rest)==n/2 && game.a0ram[5]==n/2);
             assert(!game.lcd.disp_on && !tc_mix_probe);
@@ -139,20 +140,38 @@ int main(void)
         const ColorRtcProfile *profile=&color_clocks[i];
         const unsigned h=profile->hunger, phase=profile->phase;
         game=(Emu){0};
-        game.dev.ttbr_reset=i<=COLOR_RTC_IDM ? 0xc00000u:0x2400000u;
+        const bool gpio=i>=COLOR_RTC_PLUS;
+        game.dev.ir_gpio=gpio;
+        game.dev.ir_gpio_rx_bit=gpio?5:0;
+        game.dev.debug_strap_high=i==COLOR_RTC_PLUS;
+        game.dev.ttbr_reset=(i<=COLOR_RTC_IDM || gpio) ? 0xc00000u:0x2400000u;
         game.pc=profile->halt;
         game.halted=game.halt_hard=true;
-        game.cmu.mclk_hz=16384;game.ioram[0x1904]=7;game.ioram[0x277]=6;
+        game.cmu.mclk_hz=gpio?32768:16384;game.ioram[0x1904]=7;game.ioram[0x277]=6;
         // No P's or 4U address is meaningful on these ROMs.
         game.a0ram[0xdb3]=game.a0ram[0xf8c]=game.a0ram[0xe84]=1;
         game.dstram[h]=3;game.dstram[h+7]=6;
-        game.dstram[h+(i>=COLOR_RTC_IDL_15?0x31:0x2d)]=2;
-        game.dstram[phase+4]=176;game.dstram[phase+5]=4;
+        game.dstram[h+(!gpio && i>=COLOR_RTC_IDL_15?0x31:0x2d)]=2;
+        game.dstram[phase+4]=gpio?16:176;game.dstram[phase+5]=gpio?14:4;
         reset=profile->reset;
         assert(color_rtc_kind(&game,reset)==kind && ps_event_ready(&game));
         before=game;
         game.pc=reset+0x352;assert(!ps_event_ready(&game)); // clock transition
-        game=before;game.dev.ir_gpio=true;assert(!ps_event_ready(&game));
+        game=before;game.dev.ir_gpio=!gpio;assert(!ps_event_ready(&game));
+        game=before;game.cmu.mclk_hz=gpio?16384:32768;assert(!ps_event_ready(&game));
+        if(gpio){
+            game=before;game.ioram[0x274]=0x80;assert(!ps_event_ready(&game));
+            game=before;game.dev.ir_gpio_rx_bit=3;assert(!ps_event_ready(&game));
+            game=before;game.dev.debug_strap_high^=1;assert(!ps_event_ready(&game));
+            game=before;game.pc=0xc37b10;assert(ps_event_ready(&game)==(kind==COLOR_RTC_PLUS));
+            game.pc=0xc37b12;assert(ps_event_ready(&game)==(kind==COLOR_RTC_PLUS));
+            game=before;game.dstram[phase+4]=176;game.dstram[phase+5]=4;
+            MixNight hold={0};assert(!ps_refresh_step(&hold,&game,0,false,true,kind));
+            game=before;game.dstram[h+0x2d]=5;
+            assert(ps_refresh_step(&hold,&game,0,false,true,kind));
+            game.dstram[h+0x2d]=6;
+            assert(!ps_refresh_step(&hold,&game,1,false,true,kind));
+        }
         game=before;game.dev.nfc_pn512=true;assert(!ps_event_ready(&game));
         game=before;game.dev.ttbr_reset^=1;assert(!ps_event_ready(&game));
         game=before;game.ioram[0xb15]=1;assert(!ps_event_ready(&game));
@@ -164,7 +183,7 @@ int main(void)
             calls=0;due=2+t%151;
             unsigned n=ps_event_run(&b,&game,ns,900,NULL);
             assert(n==due-1 && calls==due && !tc_mix_probe && !game.a0ram[5]);
-            int64_t left=ps_elapsed_ns(t*1000000LL+ns,n/2+1)-1;calls=0;
+            int64_t left=ps_elapsed_ns(t*1000000LL+ns,n/2+1,game.cmu.mclk_hz)-1;calls=0;
             assert(ps_event_apply(&game,&b,ns,n,&left)==n/2);
             assert(game.a0ram[5]==n/2 && !game.lcd.disp_on && !tc_mix_probe);
         }
@@ -186,5 +205,5 @@ int main(void)
             serial_idle=true;
         }
     }
-    puts("P's, 4U, iD and iD L families: 10000 RTC phases, early wakes, communication and panel guards passed");
+    puts("P's, 4U, iD, iD L, Plus Color and Hexagontchi: 12000 RTC phases, early wakes, communication and panel guards passed");
 }
