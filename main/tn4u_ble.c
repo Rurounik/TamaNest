@@ -312,6 +312,13 @@ void tn4u_ble_touch(bool down,unsigned long long now){
 void tn4u_ble_bump_request(long long now){atomic_store(&ui_gate,true);bump_req_until=now+4000000;bump_retry_until=now+15000000;}
 void tn4u_ble_cancel(void){atomic_store(&cancel,true);}
 bool tn4u_ble_busy(void){return atomic_load(&state)!=0||atomic_load(&bump_busy);}
+// Waiting for a passive field is normal. A queued request, an active
+// session, or a pending RF-off edge must always have the guest task.
+bool tn4u_ble_sleep_ready(void)
+{
+ return !tn4u_ble_busy() && !field_off && !native_screen && !bump_req_until &&
+        !atomic_load(&bump) && !dress_follow && tc_tn4u_sleep_ready();
+}
 /* Only call on the guest task or while parked. Never infer a toy-to-toy
  * session from a phone/card polling loop or an unrecognised ROM. */
 bool tn4u_online_idle(Emu *e)

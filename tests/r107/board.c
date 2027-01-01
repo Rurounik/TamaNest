@@ -24,7 +24,9 @@ static int64_t esp_timer_get_time(void){return now;}
 static void vTaskDelay(int ticks){now+=ticks*1000;}
 static bool usb, charging, armed, fail_alarm, fail_sleep, late_key, fail_bus;
 static unsigned s_minute_audio, s_nap_n, s_nap_ms;
-static bool s_mix_audio=true,s_t18,s_ps_sleep;
+static bool s_mix_audio=true,s_t18;
+enum { COLOR_RTC_OFF, COLOR_RTC_PS, COLOR_RTC_4U, COLOR_RTC_4UP };
+static int s_color_rtc;
 static bool s_pet_asleep=true,s_awake_released=true,s_pm_awake=true;
 static bool s_low_exit,s_bat_chg,s_power_req,s_pm_on[3]={0,0,true};
 static bool s_panel_asleep,s_panel_waking,s_t18_wake_primed,s_sd_ok=true;
@@ -98,7 +100,8 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,s_t18?"/sdcard/R111T18.CSV":s_ps_sleep?"/sdcard/R111PS.CSV":"/sdcard/R111MIX.CSV") && !armed);
+    assert(!strcmp(p,s_t18?"/sdcard/R112T18.CSV":s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1124UP.CSV":
+           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1124U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R112PS.CSV":"/sdcard/R112MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -202,9 +205,10 @@ int main(void){
     assert(NAP());clean();mix_power_note(true,1000);assert(nest_dac_vmid==1);
     remove("sample.csv");mix_power_finish();
     f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
-    s_t18=false;s_ps_sleep=true;panel_sleep();at_wake=0;mix_power_begin();
+    s_t18=false;for(s_color_rtc=COLOR_RTC_PS;s_color_rtc<=COLOR_RTC_4UP;s_color_rtc++){panel_sleep();at_wake=0;mix_power_begin();
     assert(NAP());clean();mix_power_note(true,1000);assert(nest_dac_vmid==1);
     remove("sample.csv");mix_power_finish();
     f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R111 LCD host checks passed":"R111 AMOLED host checks passed");
+    }
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R112 LCD host checks passed":"R112 AMOLED host checks passed");
 }

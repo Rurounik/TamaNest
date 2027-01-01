@@ -161,6 +161,14 @@ void tc_tn4u_field(Emu *e,bool on) {
     g_pn.field=on; if(on && tn4u_exact) { tn4u_bump_active=true; tn4u_r37_reset(); } pn_field_irq(e,on?2:1);
 }
 #include "tn4u/tn4u_link.inc"
+// The PN512 is shared outside Emu. Only a quiescent chip is eligible.
+// Keep card/peer buffers, partial UART frames and NFC-DEP transactional.
+bool tc_tn4u_sleep_ready(void)
+{
+    return !dep.live && !dep.saved && !tn4u_bump_active && !tn4u_irq_owned &&
+           !tn4u_adc_due && !pn_card.armed && !pn_peer.armed && !g_pn.field &&
+           !g_pn.tx && !g_pn.q_n && !g_pn.wr && !g_pn.fifo_n && !tc_tn4u_rf_open();
+}
 static void pn_radio_send(void) {
     uint8_t *r=g_pn.reg;
     if (!tn4u_enabled || !g_pn.fifo_n || (r[1]&15)!=0x0c) return;
@@ -741,14 +749,14 @@ void periph_tick(Emu *e, uint32_t cycles)
 {
     if (tc_is_mix(e)) { mix_tick(e, cycles); return; }
     rtc_tick(e, cycles);
-    if (e->dev.nfc_pn512 && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
+    if (e->dev.nfc_pn512 && e!=tc_mix_probe && tn4u_adc_due && e->cycles>=tn4u_adc_due) {
         tn4u_adc_due=0; IOB(0x300287)|=2;
     }
 #ifdef TC_IRLINK
     if (g_ir.on && e != tc_mix_probe) ir_tick(e);
 #endif
 #ifndef NO_PN
-    if (e->dev.nfc_pn512) pn_tick(e);
+    if (e->dev.nfc_pn512 && e!=tc_mix_probe) pn_tick(e);
 #endif
     for (int x = 0; x < 6; x++) {
         uint8_t c = IOB(0x300780 + (uint32_t)x * 8 + 6);

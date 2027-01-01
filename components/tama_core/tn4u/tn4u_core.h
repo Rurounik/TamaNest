@@ -22,6 +22,7 @@ void tc_tn4u_begin(uint8_t *reply);
 void tc_tn4u_end(void);
 void tc_tn4u_detach(void);
 bool tc_tn4u_rf_open(void);
+bool tc_tn4u_sleep_ready(void);
 void tc_tn4u_resume_idle(Emu *e);
 bool tc_tn4u_stage(const uint8_t *p,size_t n);
 void tc_tn4u_clear(void);

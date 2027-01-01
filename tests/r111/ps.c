@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// P's synthetic RTC, including non-minute events and early input.
+// P's, 4U and 4U+ synthetic RTC, including non-minute events and early input.
 #include <assert.h>
 #include <stdio.h>
 #include "tc.h"
@@ -20,9 +20,10 @@ void periph_tick(Emu *e,uint32_t n){(void)e;assert(n<=1770000000u);}
 static Emu game, before;
 static MixPreview b;
 static unsigned calls,due;
+static uint32_t reset=0x024fdfe6;
 uint32_t mem_read32(Emu *e,uint32_t addr)
 {
-    assert(e==&game && addr==0x02400000);return 0x024fdfe6;
+    assert(e==&game && addr==0x02400000);return reset;
 }
 void periph_rtc_ms(Emu *e)
 {
@@ -74,17 +75,62 @@ int main(void)
         game=before;
         MixNight n={0};
         game.a0ram[0x145a]=176;game.a0ram[0x145b]=4;
-        assert(ps_refresh_step(&n,&game,0,false,true));
+        assert(ps_refresh_step(&n,&game,0,false,true,COLOR_RTC_PS));
         game.a0ram[0x145a]++;
-        assert(ps_refresh_step(&n,&game,1,true,true) && n.armed);
+        assert(ps_refresh_step(&n,&game,1,true,true,COLOR_RTC_PS) && n.armed);
         if(test==5){assert(ps_refresh_press(&n,1) && !n.armed);continue;}
         game.a0ram[0x1455]=25;
-        assert(ps_refresh_step(&n,&game,5000001,true,true));
+        assert(ps_refresh_step(&n,&game,5000001,true,true,COLOR_RTC_PS));
         if(test==0){assert(ps_refresh_press(&n,4) && !n.hidden);continue;}
         if(test==1)game.ioram[0x1180]=1;
         if(test==2)game.a0ram[0x12b9]=1;
         if(test==3)game.a0ram[0x12ac]--;
-        assert(!ps_refresh_step(&n,&game,test==4?10005000001ULL:6000000,true,true));
+        assert(!ps_refresh_step(&n,&game,test==4?10005000001ULL:6000000,true,true,COLOR_RTC_PS));
     }
-    puts("P's: 1000 phase and early-wake cases, IR guards and panel release passed");
+    for(unsigned plus=0;plus<=1;plus++){
+        game=before;
+        game.dev.nfc_pn512=true;
+        const ColorRtc kind=plus?COLOR_RTC_4UP:COLOR_RTC_4U;
+        game.pc=plus?0x0240adc0:0x0240acfc;
+        unsigned h=plus?0x11a1:0x12a9,phase=plus?0x1426:0x151a,comm=plus?0xe84:0xf8c;
+        reset=plus?0x024c680a:0x024f6256;
+        assert(!ps_event_run(&b,&game,0,100,NULL));
+        reset=plus?0x024f6256:0x024c680a;
+        assert(color_rtc_kind(&game,reset)==kind);
+        game.a0ram[comm]=1;assert(!ps_event_ready(&game));
+        game.a0ram[comm]=0;
+        game.ioram[0xb15]=1;assert(!ps_event_ready(&game));
+        game.ioram[0xb15]=0;
+        game.a0ram[h]=6;game.a0ram[h+7]=95;game.a0ram[h+0x41]=3;
+        game.a0ram[phase+4]=176;game.a0ram[phase+5]=4;
+        before=game;
+        for(unsigned t=0;t<1000;t++){
+            game=before; game.rtc_cyc=t;
+            uint64_t ns=(999-t)*1000u+999;
+            calls=0;due=1+t%197;
+            unsigned n=ps_event_run(&b,&game,ns,900,NULL);
+            assert(n==due-1 && calls==due && !game.a0ram[5] && !tc_mix_probe);
+            int64_t rest=ps_elapsed_ns(t*1000000LL+ns,n/2+1)-1;
+            calls=0;
+            assert(ps_event_apply(&game,&b,ns,n,&rest)==n/2 && game.a0ram[5]==n/2);
+            assert(!game.lcd.disp_on && !tc_mix_probe);
+        }
+        for(unsigned t=0;t<10;t++){
+            game=before; MixNight hold={0};
+            assert(ps_refresh_step(&hold,&game,0,false,true,kind));
+            game.a0ram[phase+4]=game.a0ram[phase+5]=0;
+            assert(ps_refresh_step(&hold,&game,5000000,true,true,kind));
+            if(t<3){assert(ps_refresh_press(&hold,1<<t));continue;}
+            game.a0ram[phase-1]=25;
+            game.ioram[0xb15]=1;  // routine PN512 UART while awake
+            assert(ps_refresh_step(&hold,&game,8000000,true,true,kind) && hold.hidden);
+            if(t==3)game.ioram[0x1180]=1;
+            if(t==4)game.a0ram[comm]=1;
+            if(t==5)game.a0ram[h+7]--;
+            if(t==6)game.a0ram[h+12]=0x40;
+            if(t==7)game.a0ram[h+23]=1;
+            assert(!ps_refresh_step(&hold,&game,t==8?9000000000ULL:10000000,t!=9,true,kind));
+        }
+    }
+    puts("P's, 4U and 4U+: 3000 RTC phases, early wakes, communication and panel guards passed");
 }

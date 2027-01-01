@@ -1,4 +1,4 @@
-name: Digimon-Color R111 Ps RTC LightSleep
+name: Digimon-Color R112 4U and 4U Plus RTC LightSleep
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R111
+            rev: R112
           - board: lcd
-            rev: R111
+            rev: R112
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -134,7 +134,8 @@ jobs:
               for key in ['ESP_SLEEP_POWER_DOWN_FLASH',
                           'ULP_COPROC_ENABLED', 'PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP']:
                   assert 'CONFIG_'+key+'=y' not in config, key
-              assert b'R111PS.CSV' in app and b'R111T18.CSV' in app and b'R111MIX.CSV' in app and b'dac_vmid' in app
+              assert b'R1124U.CSV' in app and b'R1124UP.CSV' in app
+              assert b'R112PS.CSV' in app and b'R112T18.CSV' in app and b'R112MIX.CSV' in app and b'dac_vmid' in app
               opts = [x for x in config if x.startswith(('CONFIG_PM_', 'CONFIG_ESP_SLEEP_', 'CONFIG_ESP32S3_DATA_CACHE_', 'CONFIG_SPIRAM_MALLOC_', 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'CONFIG_ULP_COPROC_'))]
               symbols = sorted({w for w in linked.decode(errors='ignore').split() if w.startswith(('esp_sleep_cpu_', 'esp_sleep_enable_timer_wakeup', 'esp_sleep_enable_gpio_wakeup', 'esp_light_sleep_start'))})
               pathlib.Path('dist/power-'+target.label.replace(' ', '-')+'.txt').write_text('\n'.join(opts+symbols)+'\n')

@@ -6,7 +6,8 @@
  * the panel is held dark. The ROM, alarms and its LCD keep running. */
 typedef struct {
     uint64_t until_ns;
-    uint8_t stage, care;
+    uint16_t care;
+    uint8_t stage;
     bool armed, hidden;
 } MixNight;
 

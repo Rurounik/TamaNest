@@ -62,6 +62,12 @@ static bool mix_event_cancel(void)
            !s_emu_running || esp_timer_get_time()>=mix_probe_until;
 }
 
+// Only the guest task reads the native NFC chip and its transaction state.
+static inline bool color_link_quiet(void)
+{
+    return s_color_rtc==COLOR_RTC_PS ? irl_ps_sleep_ready() : tn4u_ble_sleep_ready();
+}
+
 // Worker. Reference the last wall sample, even if the UI woke us in the
 // middle of the old one-second wait. Never charge the parked time twice.
 static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
@@ -72,7 +78,7 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
        s_time_warp!=1 || s_vlcd_direct || s_btn_mask || s_pulse_keys ||
        s_btn_hide || s_snap_req || s_emu_job || s_clk_resync ||
        s_rtc_wr_seen!=g_tc_rtc_wr || s_tone_last ||
-       (s_ps_sleep ? (color_grow_state()!=CG_IDLE || s_game_broken || !irl_ps_sleep_ready())
+       (s_color_rtc ? (color_grow_state()!=CG_IDLE || s_game_broken || !color_link_quiet())
                    : mix_now_busy()) ||
        (s_spk_dev && s_tone_head!=s_tone_tail)){
         mix_sleep_transition(MIX_REQUEST,MIX_RUN);
@@ -82,17 +88,17 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
     MixPreview *buf=NULL;
     unsigned verified=0;
     int64_t phase=s_emu->rtc_cyc*1000000LL+(int64_t)(gns%1000000);
-    NestNapPlan plan=s_ps_sleep ? (NestNapPlan){0} : mix_sleep_plan(s_emu,mix_pet,start,*last,owed,gns,mix_nap.cost);
+    NestNapPlan plan=s_color_rtc ? (NestNapPlan){0} : mix_sleep_plan(s_emu,mix_pet,start,*last,owed,gns,mix_nap.cost);
     if(owed<2000000 && owed>=-1000000 &&
-       (s_ps_sleep ? ps_event_ready(s_emu) : mix_event_ready(s_emu,mix_pet))){
+       (s_color_rtc ? ps_event_ready(s_emu) : mix_event_ready(s_emu,mix_pet))){
         pm_hold(s_pm_emu,true);
         buf=heap_caps_malloc(sizeof *buf,MALLOC_CAP_SPIRAM);
     }
     if(buf){
         // Shorten the battery check interval near the low power warning.
         unsigned limit=s_bat_pct<=20 ? 900u : MIX_EVENT_LIMIT;
-        mix_probe_until=start+(s_ps_sleep?150000:850000);
-        verified=s_ps_sleep ? ps_event_run(buf,s_emu,gns,limit,mix_event_cancel)
+        mix_probe_until=start+(s_color_rtc?150000:850000);
+        verified=s_color_rtc ? ps_event_run(buf,s_emu,gns,limit,mix_event_cancel)
                              : mix_event_run(buf,s_emu,mix_pet,gns,limit,mix_event_cancel);
         int64_t now=esp_timer_get_time();
         if(verified || buf->ticks){
@@ -105,7 +111,7 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
             else {verified=0;plan=(NestNapPlan){0};}
         }
     }
-    if(!plan.wake_us || mix_sleep_phase()!=MIX_REQUEST || (s_ps_sleep && !irl_ps_sleep_ready())){
+    if(!plan.wake_us || mix_sleep_phase()!=MIX_REQUEST || (s_color_rtc && !color_link_quiet())){
         free(buf);
         mix_sleep_transition(MIX_REQUEST,MIX_RUN);
         return;
@@ -117,7 +123,7 @@ static void mix_sleep_park(int64_t *last,int64_t owed,uint64_t *guest,
     int64_t end=esp_timer_get_time();
     *last+=end-start;
     nest_minute_begin(&mix_nap.minute,end-start,end,1000);
-    if(s_ps_sleep && verified && mix_nap.minute.left>0){
+    if(s_color_rtc && verified && mix_nap.minute.left>0){
         int64_t before=mix_nap.minute.left;
         pm_hold(s_pm_emu,true);
         mix_nap.verified+=ps_event_apply(s_emu,buf,gns,verified,&mix_nap.minute.left);
