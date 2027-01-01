@@ -27,6 +27,7 @@ bool t18g_seamless(void);
 bool t18g_take_clock_frame(void);      /* emulator task only */
 bool t18g_item_selector(void);         /* emulator task only */
 bool t18g_off(void);
+int64_t t18g_alarm_us(void);
 void t18g_radio_busy(bool busy);
 void t18g_fast_menus(bool enabled);
 bool t18g_wg_presented(void);

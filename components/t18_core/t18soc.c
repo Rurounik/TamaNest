@@ -1871,6 +1871,18 @@ void tg18_set_cpu_boost(tg18_t *t, int k) {
 
 /* Game seconds until the battery RTC alarm wakes the sleeping device, -1 if none.
    (The phone can sleep meanwhile and only needs to be awake at that moment.) */
+int64_t tg18_alarm_us(tg18_t *t) {
+    // Use the exact same register mask and time-of-day comparison as
+    // off_run(). A whole-second delay can cross a sub-second alarm.
+    if (!t || t->power || t->buttons || !(t->rtcm[0x50] & 0x06) ||
+        tg18_clock_mult(t)!=1 || t->cpu_hz!=TG18_MASTER_HZ ||
+        s_run_tgt!=t->cpu.cycles) return 0;
+    uint64_t now=t->cpu.cycles;
+    uint64_t alarm=rtcm_next_alarm_sec(t,rtcm_sec_at(t,now));
+    uint64_t end=rtcm_cyc_of_sec(t,alarm);
+    return end>now ? (int64_t)((end-now)/(TG18_MASTER_HZ/1000000u)) : 0;
+}
+
 int tg18_next_wake_s(tg18_t *t) {
     if (t->power || !(t->rtcm[0x50] & 0x06)) return -1;
     uint64_t s = rtcm_sec_at(t, t->cpu.cycles);

@@ -24,7 +24,7 @@ static int64_t esp_timer_get_time(void){return now;}
 static void vTaskDelay(int ticks){now+=ticks*1000;}
 static bool usb, charging, armed, fail_alarm, fail_sleep, late_key, fail_bus;
 static unsigned s_minute_audio, s_nap_n, s_nap_ms;
-static bool s_mix_audio=true;
+static bool s_mix_audio=true,s_t18;
 static bool s_pet_asleep=true,s_awake_released=true,s_pm_awake=true;
 static bool s_low_exit,s_bat_chg,s_power_req,s_pm_on[3]={0,0,true};
 static bool s_panel_asleep,s_panel_waking,s_t18_wake_primed,s_sd_ok=true;
@@ -98,7 +98,7 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,"/sdcard/R109MIX.CSV") && !armed);
+    assert(!strcmp(p,s_t18?"/sdcard/R110T18.CSV":"/sdcard/R110MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -198,5 +198,9 @@ int main(void){
     FILE *f=fopen("sample.csv","r");char buf[512];assert(f&&fgets(buf,sizeof buf,f)&&strstr(buf,"sleep_ms")&&strstr(buf,"dac_vmid"));
     for(int i=0;i<2;i++)assert(fgets(buf,sizeof buf,f)&&strstr(buf,",39592099,4,39592000,3,1,1,"));
     assert(!fgets(buf,sizeof buf,f));fclose(f);
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R109 LCD host checks passed":"R109 AMOLED host checks passed");
+    s_t18=true;s_mix_audio=false;panel_sleep();at_wake=0;mix_power_begin();
+    assert(NAP());clean();mix_power_note(true,1000);assert(nest_dac_vmid==1);
+    remove("sample.csv");mix_power_finish();
+    f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R110 LCD host checks passed":"R110 AMOLED host checks passed");
 }

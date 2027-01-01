@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R109"
+#define TN_REVISION "R110"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -7983,6 +7983,7 @@ static void t18_peer_strip(bool loan)
 #if TL_DEVLOG
 static int64_t s_ob_run, s_ob_step; static uint32_t s_ob_steps, s_ob_us;   /* (2026-12-26 battery: screen-off step costs) */
 #endif
+#include "t18_sleep_worker.inc"
 static void t18_emu_task(void *arg)
 {
     int64_t last = esp_timer_get_time(), owed = 0, st_t0 = last, st_busy = 0, clk_pend = 0, last_nap = 0, adapt_t = last;
@@ -8402,6 +8403,13 @@ static void t18_emu_task(void *arg)
             dg_gap = dg_step = dg_nap = dg_napmax = 0; dg_naps = dg_longnaps = 0; dg_last = 0;
             st_t0 = now; st_g0 = gns; st_busy = 0;
         }
+        if(t18_phase()==T18_ASK && t18_park(&last,&owed,&gns,
+           peer_lock || peer_flash || sv_on || held_us || repaid || boost_t0 || clk_pend ||
+           t18_note.pitch || gmask || gm_until>gns || cpu_k!=4)){
+            key_hold=true;
+            last_nap=last;
+            continue;
+        }
         /* DEEP SLEEP (2026-12-04): while the game's screen is off it costs ~1% of the ESP, but waking every millisecond kept
          * the board out of light sleep (overnight ~6 %/h). Now it naps up to T18_NAP_MS and then catches up the game time
          * in one burst; a key (key_isr / game loop), a job or a snapshot wakes it at once. Not while Bluetooth is on. */
@@ -8410,7 +8418,12 @@ static void t18_emu_task(void *arg)
             !t18link_on() && !peer_lock && !s_emu_job && !s_snap_req && s_emu_running) {
             int64_t n0_ = esp_timer_get_time(); last_nap = n0_;
             pm_hold(s_pm_emu, false);
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(T18_NAP_MS));
+            // A timer return is just before the alarm. A full fallback
+            // nap here would deliver every native call half a second late.
+            int64_t edge=t18g_alarm_us();
+            unsigned ms=(edge>0 && edge<T18_NAP_MS*1000) ? (unsigned)(edge/1000) : T18_NAP_MS;
+            TickType_t ticks=pdMS_TO_TICKS(ms);
+            ulTaskNotifyTake(pdTRUE, ticks?ticks:1);
             int64_t nd_ = esp_timer_get_time() - n0_;
             s_nap_n++; s_nap_ms += (uint32_t)(nd_ / 1000);
             key_hold = true;                           /* a key from the nap waits until the game time has caught up */
@@ -8525,6 +8538,7 @@ static bool t18_start(const char *filename)
     skin_shell_prepare(filename, 1);               /* (the player's shell picture, while the loading screen is up) */
     loading_finish();
     s_emu_task_h=NULL;
+    memset(&t18_nap,0,sizeof t18_nap);
     if (!emu_task_create(r02_t18_worker,"t18_task",8192)) {
         ESP_LOGE(TAG,"[R02] T18 worker allocation failed; internal free %u largest %u",
             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
@@ -8576,6 +8590,7 @@ static void t18_restart(void)                      /* RESTART ROM: the toy's res
     ESP_LOGW(TAG, "RESTART ROM (flash kept)");
     s_emu_running = true;
     s_emu_task_alive = true;
+    memset(&t18_nap,0,sizeof t18_nap);
     emu_task_create(t18_emu_task, "t18_task", 8192);
 }
 
@@ -9462,6 +9477,7 @@ static bool s_low_exit, s_low_ack;
 #include "mix_power.h"
 #pragma GCC pop_options
 #include "mix_sleep_ui.inc"
+#include "t18_sleep_ui.inc"
 
 /* Low-battery screen (2026-11-20, owner's design choice): in the style of the colour games' own warning -
  * patterned bands, a framed white box, a bold title and a tired battery character. The character is our own
@@ -9868,7 +9884,8 @@ static void pad_update(int64_t now, uint8_t keys)
 }
 static void game_loop_run(void)
 {
-    if (s_mix_audio && !s_autotest) {
+    if ((s_mix_audio || s_t18) && !s_autotest) {
+        nest_wake_key=0; nest_key_until=0;
         battery_update();
         mix_power_begin();
     }
@@ -9923,7 +9940,7 @@ static void game_loop_run(void)
             qm_hold=s_keys;
             continue;
         }
-        uint8_t keys_game = mix_pet ? nest_input(now) : s_keys;
+        uint8_t keys_game = (mix_pet || s_t18) ? nest_input(now) : s_keys;
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
         keys_game &= (uint8_t)~qm_hold;
         if (vp_live && !c_block)
@@ -10157,7 +10174,7 @@ static void game_loop_run(void)
             xSemaphoreGive(s_present_req);                /* the display task sends it */
         }
         if (battery_update()) { s_bat_redraw = true; xSemaphoreGive(s_present_req); }   /* checks every 10 s */
-        if (s_mix_audio && s_bat_chg) mix_power.usb = true;
+        if ((s_mix_audio || s_t18) && s_bat_chg) mix_power.usb = true;
         if (s_bars_wait_frame && now - s_bars_wait_since > 3000000) { s_bars_wait_frame = false; s_bars_shown_loc = s_bar_loc; s_bars_redraw = true; xSemaphoreGive(s_present_req); }
         if (s_bar_game == 5 && (s_t18 || mix_pet)) {               /* Meets / On (2026-12-05): hunger / mood from the Param block */
             static int64_t last_t18bar;
@@ -10403,6 +10420,7 @@ static void game_loop_run(void)
             if (s_snap_done) save_write_snap(s_game_file);
             else { last_save = now - (((s_pet_asleep && s_time_warp == 1) ? SAVE_ASLEEP_S : SAVE_EVERY_S) - 10) * 1000000LL; ESP_LOGW(TAG, "Periodic save: the emulator did not answer - trying again in 10 s"); }
         }
+        if (s_t18 && !s_autotest && !wake_check && t18_sleep_ui(esp_timer_get_time(),&last_save)) continue;
         if (mix_pet && !s_autotest && !wake_check && mix_sleep_ui(esp_timer_get_time(),&last_save)) continue;
         {   /* asleep: look at the keys once a second, but a key interrupt wakes us at once; after a key, 10 ms
              * polling for a second so the press is seen (debounce needs two reads) */
@@ -10419,6 +10437,11 @@ static void game_loop_run(void)
                         if (mix_nap.wait_until>next) next=mix_nap.wait_until;
                         if (next>now && next-now<1000000) wait_ms=(unsigned)((next-now+999)/1000);
                     }
+                }
+                if(s_t18){
+                    int64_t dt=t18_nap.retry_at-now;
+                    if(now<nest_key_until)wait_ms=10;
+                    else if(dt>0 && dt<1000000)wait_ms=(unsigned)((dt+999)/1000);
                 }
                 if (ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(wait_ms))) last_key_t=esp_timer_get_time();
             }   /* the key interrupt wakes us */
@@ -10437,7 +10460,7 @@ static void game_loop_run(void)
         snap_capture();
         if (save_write_snap(s_game_file) && s_mix_audio) mix_power_finish();
     }
-    else if (s_t18 && !s_autotest && t18g_snapshot()) { pet_grab_t18(true); save_write_snap(s_game_file); }
+    else if (s_t18 && !s_autotest && t18g_snapshot()) { pet_grab_t18(true); if(save_write_snap(s_game_file)) mix_power_finish(); }
     else if (s_cls && !s_autotest && cls_snapshot()) save_write_snap(s_game_file);
     if (s_emu && s_export_req && !s_game_broken) { force_game_save(s_emu); rom_export(); }   /* .sav above keeps the state from before */
     s_export_req = false; s_quit_req = false;
@@ -19369,7 +19392,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R109 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R110 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */
