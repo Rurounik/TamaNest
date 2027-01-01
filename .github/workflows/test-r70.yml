@@ -1,4 +1,4 @@
-name: Digimon-Color R107 board LightSleep and m!x power test
+name: Digimon-Color R108 m!x long sleep across pet states
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R107
+            rev: R108
           - board: lcd
-            rev: R107
+            rev: R108
     env:
       BOARD: ${{ matrix.board }}
     steps:

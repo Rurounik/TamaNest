@@ -97,7 +97,7 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,"/sdcard/R107MIX.CSV") && !armed);
+    assert(!strcmp(p,"/sdcard/R108MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -177,5 +177,5 @@ int main(void){
     FILE *f=fopen("sample.csv","r");char buf[260];assert(f&&fgets(buf,sizeof buf,f)&&strstr(buf,"sleep_ms"));
     for(int i=0;i<2;i++)assert(fgets(buf,sizeof buf,f)&&strstr(buf,",39592099,4,39592000,3,1,1,"));
     assert(!fgets(buf,sizeof buf,f));fclose(f);
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R107 LCD host checks passed":"R107 AMOLED host checks passed");
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R108 LCD host checks passed":"R108 AMOLED host checks passed");
 }

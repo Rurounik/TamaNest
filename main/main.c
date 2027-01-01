@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R107"
+#define TN_REVISION "R108"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -19361,7 +19361,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R107 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R108 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */

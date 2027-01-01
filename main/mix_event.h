@@ -17,8 +17,8 @@ typedef struct {
 
 static bool mix_event_ready(Emu *e,const MixPet *m)
 {
-    return mix_pet_valid(e,m) && mix_room(e,m) && mix_sleep_quiet(e) &&
-        mix_sleep_halted(e) && e->pc==0x02000000u+m->room_halt &&
+    bool room=mix_pet_valid(e,m) && mix_room(e,m) && e->pc==0x02000000u+m->room_halt;
+    return (room || mix_ghost_idle(e,m)) && mix_sleep_quiet(e) && mix_sleep_halted(e) &&
         e->cycles==e->last_tick && !e->flash_state && !e->flash_autoselect &&
         e->dev.osc3_hz==30000000 && (!e->cmu.mclk_hz || e->cmu.mclk_hz==30000000) &&
         e->ovl.mem[0] && e->rtc_cyc<1000 && (e->ioram[0x1904]&13)==5 &&
@@ -53,7 +53,9 @@ static void mix_event_skip(Emu *e,const MixPet *m,unsigned n)
 {
     unsigned sec=(e->a0ram[m->param+0x79]+=n);
     e->ioram[0x1910]=(uint8_t)((sec/10)*16+sec%10);
-    e->a0ram[m->seconds]+=n;
+    // The ghost ISR advances wall time and the periodic call counter,
+    // but its pet minute divider stays frozen at zero.
+    if(!(e->a0ram[m->param+0x16]&0x10))e->a0ram[m->seconds]+=n;
     mix_event_call(e,m,mix_call_counter(e,m)+n);
     uint32_t cycles=30000000u*n;
     e->cycles+=cycles;
@@ -101,7 +103,7 @@ static __attribute__((noinline)) unsigned mix_event_run(MixPreview *buf,Emu *liv
         tc_run(e,e->cycles+30000);
         periph_rtc_ms(e);
         buf->ticks++;
-        if(!mix_event_ready(e,m) || e->rtc_cyc!=1 ||
+        if(!mix_event_ready(e,m) || e->pc!=live->pc || e->rtc_cyc!=1 ||
            e->a0ram[pet+0x52]!=stage || (e->a0ram[pet+12]&~care))break;
         if(repaint){
             if(mix_call_counter(e,m)!=1200)break;
