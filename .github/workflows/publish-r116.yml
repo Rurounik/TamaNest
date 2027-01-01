@@ -1,0 +1,112 @@
+name: Publish verified Rurounik R116 firmware
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-r116.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tamanest-r116-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == '2cfb6089fa9e32c327264d233fe5b976e6c56c35'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: Rurounik/TamaNest
+      TAG: wavie-1.18.0-r116
+      BUILD_REV: 6afe87e50645b7f1a0dba3cbd70281cbad669097
+      REV: 2cfb6089fa9e32c327264d233fe5b976e6c56c35
+    steps:
+      - name: Package the tested source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "https://github.com/$GH_REPO.git"
+          git -C src fetch --no-tags --depth=1 origin "$REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$REV"
+          mkdir dist
+          git -C src archive --format=zip --prefix=Rurounik_R116/ "$REV" -- . ':!web' ':!.github' >dist/TamaNest_R116_Source.zip
+          unzip -tq dist/TamaNest_R116_Source.zip
+          unzip -Z1 dist/TamaNest_R116_Source.zip > files.txt
+          if grep -Ei '\.(bin|rom|sav|mp4|avi|mov|elf|img|key|pem)$|/(roms|saves|bios|__pycache__|node_modules)/' files.txt; then exit 1; fi
+      - name: Retrieve and verify both full images from the successful R116 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/53210610253" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(gh api "repos/$GH_REPO/actions/runs/53210610310" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(git -C src rev-parse "$REV^{tree}")" = "60b95f5f1bb28d5818ecaff10dfb40ae443c268f"
+          git -C src fetch --no-tags --depth=1 origin "$BUILD_REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$BUILD_REV"
+          git -C src diff --exit-code "$BUILD_REV" "$REV" -- . ':!README.md' ':!docs/GUIDE.md' ':!docs/RELEASE_NOTES.md' ':!docs/UPSTREAM.md' ':!docs/rurounik.svg'
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18429507692/zip" -o amoled.zip
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18430336128/zip" -o lcd.zip
+          echo '2eb19e3f626a42a3a3d24ab0a4c8bc1574c4c5ae2918d789d78bd4d64d02ce91  amoled.zip' | sha256sum -c -
+          echo 'e2088c26f28e7d121946d85acd3e4782f53a912c641e7bf394a6e70d4b3698c2  lcd.zip' | sha256sum -c -
+          unzip -p amoled.zip R116_TamaNest_AMOLED216.bin >dist/TamaNest_AMOLED216.bin
+          unzip -p lcd.zip R116_TamaNest_LCD154.bin >dist/TamaNest_LCD154.bin
+          echo 'f7c560c8ef50ce0e01dab736cb332ab6c99fb5c12cf38c6f9ca6df1210219a3c  dist/TamaNest_AMOLED216.bin' | sha256sum -c -
+          echo 'c97c25326875c4c22483d98c3c99cc6b35d9fd54f9a85d214a66466b93b9a505  dist/TamaNest_LCD154.bin' | sha256sum -c -
+          (cd dist && sha256sum TamaNest* >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Verify the uploaded assets before publishing the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "wavie-1.18.0-r105"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          TamaNest · Rurounik R116 · ESP32-S3 · ESP-IDF 6.1
+
+          | Waveshare board | Full USB image for ESPConnect |
+          | --- | --- |
+          | AMOLED 2.16″ | [TamaNest_AMOLED216.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_AMOLED216.bin) |
+          | LCD 1.54″ | [TamaNest_LCD154.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_LCD154.bin) |
+
+          ### LightSleep on AMOLED and LCD
+
+          On battery at 1×, TamaNest can sleep between game events with the screen off. This release covers M!X, ON/Meets, P’s, 4U and 4U Plus, the iD and iD L families, Plus Color, Hexagontchi, Digimon Color and Pendulum Color.
+
+          Digimon Color and Pendulum Color now retain a short C tap through a slow clock check. Hold C for two seconds to open the quick menu as usual.
+
+          All 480 short C wake tests passed with injected delays. Twenty Digimon editions completed 15 simulated days on each board profile. Battery life and current draw still need physical measurements.
+
+          ### Em português
+
+          Na bateria e em 1×, o TamaNest entra em repouso entre eventos da ROM quando a tela está apagada e o jogo permite. No Digimon Color e no Pendulum Color, a R116 corrige a perda do toque curto em C ao acordar. Segure C por dois segundos para abrir o menu rápido. Os 15 dias foram simulados e a autonomia real depende de medição no aparelho.
+
+          **Instalação por USB** — Faça uma cópia dos saves e do Bank. Escolha apenas o BIN da sua tela e grave a imagem completa em `0x0` pelo ESPConnect. Ela pode apagar o Wi-Fi salvo e redefinir o slot de inicialização. Não use estes BINs na pasta de atualização do microSD.
+
+          **USB installation** — Back up your saves and Bank. Flash only the full image for your display at `0x0` using ESPConnect. This can reset Wi-Fi settings and the active application slot. Keep full images out of the microSD update folder.
+
+          For a compatible installation, follow the [app-only update guide](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r116/docs/GUIDE.md#update-from-source) to keep Wi-Fi settings. Check for **RUROUNIK R116** in the menu. The base version remains 1.18.0. ROMs, BIOS files and saves are excluded.
+
+          [Guia em português](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r116/docs/GUIDE.md#guia-em-português) · [LightSleep logs](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r116/docs/GUIDE.md#lightsleep) · [Changes](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r116/docs/RELEASE_NOTES.md)
+
+          [Source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_R116_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/SHA256SUMS) · [Firmware build](https://github.com/Rurounik/TamaNest/actions/runs/53210610253) · [Online tests](https://github.com/Rurounik/TamaNest/actions/runs/53210610310)
+          NOTES
+          gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R116_Source.zip dist/SHA256SUMS --target "$REV" --title "Rurounik R116 · LightSleep · AMOLED 2.16 + LCD 1.54" --notes-file notes.md --draft
+          gh release download "$TAG" --dir verified
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Check public downloads against the verified files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir public
+          for asset in TamaNest_AMOLED216.bin TamaNest_LCD154.bin TamaNest_R116_Source.zip SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$asset" -o "public/$asset"
+            cmp "dist/$asset" "public/$asset"
+          done
+          (cd public && sha256sum -c SHA256SUMS)
