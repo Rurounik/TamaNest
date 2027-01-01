@@ -1,0 +1,112 @@
+name: Publish verified Rurounik R105 firmware
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-r105.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tamanest-r105-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == 'f7199c5cc4fb54f0795b911cc45b84c15bdefe39'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: Rurounik/TamaNest
+      TAG: wavie-1.18.0-r105
+      BUILD_REV: 7ff6d2baefe1e1e3f6e7314f02972ae072792fcf
+      REV: f7199c5cc4fb54f0795b911cc45b84c15bdefe39
+    steps:
+      - name: Package the tested source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "https://github.com/$GH_REPO.git"
+          git -C src fetch --no-tags --depth=1 origin "$REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$REV"
+          mkdir dist
+          git -C src archive --format=zip --prefix=Rurounik_R105/ "$REV" -- . ':!web' ':!.github' >dist/TamaNest_R105_Source.zip
+          unzip -tq dist/TamaNest_R105_Source.zip
+          unzip -Z1 dist/TamaNest_R105_Source.zip > files.txt
+          if grep -Ei '\.(bin|rom|sav|mp4)$' files.txt; then exit 1; fi
+      - name: Retrieve and verify both full images from the successful R105 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/53094045546" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(gh api "repos/$GH_REPO/actions/runs/53094045585" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(git -C src rev-parse "$REV^{tree}")" = "74b9cee0617072ee774e4dd6c9a6b68f195fae25"
+          git -C src fetch --no-tags --depth=1 origin "$BUILD_REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$BUILD_REV"
+          git -C src diff --exit-code "$BUILD_REV" "$REV" -- . ':!README.md' ':!docs/GUIDE.md' ':!docs/RELEASE_NOTES.md' ':!docs/UPSTREAM.md' ':!docs/rurounik.svg'
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18383068418/zip" -o amoled.zip
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18383392561/zip" -o lcd.zip
+          echo '5fdaeedd52e801e3e57609699f39ddbc827c67543adc26ed5b7777f3a94d5b65  amoled.zip' | sha256sum -c -
+          echo '10fac191d4ca169330d5bd60bd3884c0401947dc83631168e46a9ce9070e250d  lcd.zip' | sha256sum -c -
+          unzip -p amoled.zip R105_TamaNest_AMOLED216.bin >dist/TamaNest_AMOLED216.bin
+          unzip -p lcd.zip R105_TamaNest_LCD154.bin >dist/TamaNest_LCD154.bin
+          echo '56616fff7b47fcebf4c47820988bc3549a568a278ef095e29695e506e858851a  dist/TamaNest_AMOLED216.bin' | sha256sum -c -
+          echo '84e53ca302798170cea252953fa5591e7265a50122b9fa042f4136ef195567ee  dist/TamaNest_LCD154.bin' | sha256sum -c -
+          (cd dist && sha256sum TamaNest* >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Verify the uploaded assets before publishing the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "wavie-1.18.0-r103"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          TamaNest 1.18.0 by [WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7) · Rurounik R105 · ESP32-S3 · ESP-IDF 6.1
+
+          | Waveshare board | Full USB image for ESPConnect |
+          | --- | --- |
+          | AMOLED 2.16″ | [TamaNest_AMOLED216.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r105/TamaNest_AMOLED216.bin) |
+          | LCD 1.54″ | [TamaNest_LCD154.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r105/TamaNest_LCD154.bin) |
+
+          **Instalação por USB**  
+          Faça uma cópia dos saves e escolha apenas o BIN da sua placa. Grave a imagem completa pelo ESPConnect no endereço `0x0`. Ela pode apagar as configurações de Wi-Fi e redefinir a seleção do aplicativo. Não coloque estes BINs na pasta de atualização do microSD.
+
+          **USB installation**  
+          Back up your saves and choose the BIN for your board. Flash the full image with ESPConnect at `0x0`. This may clear Wi-Fi settings and reset the active application slot. Keep these full images out of the microSD update folder.
+
+          ### DMC and PenC mods
+
+          Compatible 8 MiB mods, including PenGZ Jump, now load without matching the original ROM checksum. The game layout selects the BIOS and Bank edition. A mod that changes the memory layout may still need its own profile.
+
+          - Color20TH v1.30 EN supports JP1, All Eggs Open, two partners, eight backups, a 147-entry Digidex and album import.
+          - SINGLE and TAG open a room once the game accepts the first button press. Two emulated ESP32-S3s completed 14 battles, two COPY transfers and two Jogress sessions using the local room implementation.
+          - Back up the entire `saves/` folder before the first Bank write. Older Bank files migrate to DBK3.
+
+          **Em português** — Use o BIN de 8 MiB do mod sem ajustar o CRC. Mantenha um nome por partida e guarde uma cópia da pasta `saves/` antes da migração do Bank. Consulte o [guia dos mods e dos oito backups](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r105/docs/GUIDE.md#mods-e-digimon-bank).
+
+          Update both devices to R105. For an existing compatible installation, the [app-only update instructions](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r105/docs/GUIDE.md#update-from-source) explain how to keep Wi-Fi settings. ROMs, BIOS files and saves are not included.
+
+          [Online guide](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r105/docs/GUIDE.md#online-play) · [Guia em português](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r105/docs/GUIDE.md#guia-em-português) · [Changes](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r105/docs/RELEASE_NOTES.md)
+
+          [Source archive](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r105/TamaNest_R105_Source.zip) · [SHA-256 checksums](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r105/SHA256SUMS) · [Firmware build](https://github.com/Rurounik/TamaNest/actions/runs/53094045546) · [Offline ESP32-S3 test kit](https://github.com/Rurounik/TamaNest/actions/runs/53094045585)
+          NOTES
+          gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R105_Source.zip dist/SHA256SUMS --target "$REV" --title "Rurounik R105 · Digimon Color 20TH · DMC & PenC mods · AMOLED 2.16 + LCD 1.54" --notes-file notes.md --draft
+          gh release download "$TAG" --dir verified
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Check public downloads against the verified files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir public
+          for asset in TamaNest_AMOLED216.bin TamaNest_LCD154.bin TamaNest_R105_Source.zip SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$asset" -o "public/$asset"
+            cmp "dist/$asset" "public/$asset"
+          done
+          (cd public && sha256sum -c SHA256SUMS)
