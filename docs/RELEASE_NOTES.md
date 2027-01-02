@@ -1,8 +1,18 @@
 # Changes
 
-[Current downloads](../README.md#r116-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
+[Current downloads](../README.md#r117-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
 
-The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R116 guide](GUIDE.md).
+The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R117 guide](GUIDE.md).
+
+## R117 · AMOLED fix for Pendulum Color and Digimon Color
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r117) · [Firmware builds](https://github.com/Rurounik/TamaNest/actions/runs/53226683234) · [Display check](GUIDE.md#check-the-amoled-display) · [LightSleep logs](GUIDE.md#lightsleep)
+
+- The 2.16″ AMOLED could retain fragments of a sprite, a clock digit or a training graphic after a transition. The renderer now redraws the rectangle containing the changes, including the space between them. It locks the panel for each strip and waits for the transfer to finish before reusing the pixel buffer.
+- The original report covered Pendulum Color 9 and Godzilla. The fix was confirmed on the AMOLED. The host display tests also check delayed transfers, retries and recovery from failed writes. Wider updates can send more pixels when changes are far apart.
+- The LCD 1.54″ keeps its existing renderer. Both boards keep the R116 LightSleep behavior, short C wake, Bank data format, saves and partition layout. Session logs now use the `R117` prefix.
+- In 15 simulated days on each board profile, all 20 Digimon Color and Pendulum Color editions matched the R116 sleep schedules and daily game states. Across 40 runs the tests recorded 77,704 waits, including 69,108 longer than a minute.
+- Long sleep intervals continued through day 15 in the M!X, P’s, 4U, 4U Plus, iD, iD L, Plus Color and Hexagontchi simulations. Both board profiles also passed the ON/Meets wake event replays. Current draw and battery life require measurements on the device.
 
 ## R116 · LightSleep on both displays and short C taps
 

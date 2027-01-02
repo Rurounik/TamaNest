@@ -10,31 +10,31 @@
   <a href="#credits">Credits</a>
 </p>
 
-## Latest · [Rurounik R116](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r116)
+## Latest · [Rurounik R117](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r117)
 
-**LightSleep on AMOLED and LCD** &nbsp; · &nbsp; 1 January 2027
+**AMOLED fix for Pendulum Color and Digimon Color** &nbsp; · &nbsp; 1 January 2027
 
-On battery at 1× speed, TamaNest can let the ESP32-S3 sleep between game events while the display is off. The new scheduling covers **M!X, ON/Meets, P’s, 4U and 4U+, iD and iD L, Plus Color, Hexagontchi, Digimon Color and Pendulum Color**.
+R117 fixes strips of old pixels that could stay on the 2.16″ AMOLED after a sprite moved or the clock closed. The firmware redraws the area that changed and waits for the panel transfer to finish before reusing each buffer. This also covers menu icons and the **READY** screen in training.
 
-On Digimon Color and Pendulum Color, a quick tap on **C** can now wake the game even if the clock check takes longer than the tap. Hold **C** for two seconds to open the quick menu as usual.
+The LCD renderer stays the same. Both boards keep the LightSleep scheduling and short **C** wake from R116. On battery at 1× speed, the ESP32-S3 can sleep between game events while the display is off.
 
 [LightSleep and session logs](docs/GUIDE.md#lightsleep) · [What changed](docs/RELEASE_NOTES.md)
 
 This edition builds on [TamaNest 1.18.0 by WavieGotchi](https://github.com/WavieGotchi/TamaNest/tree/cabe62f0bbb580983478c6fb03a214f7b410acb7) and includes Digivice, Tamagezi, Digimon Bank and Digidex. See [Changes](docs/RELEASE_NOTES.md) for the release history.
 
-<a name="r116-downloads"></a>
+<a name="r117-downloads"></a>
 
 ## Choose your board
 
 | Waveshare ESP32-S3 | Full USB image for ESPConnect | Incremental build | App-only update |
 | --- | --- | --- | --- |
-| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
-| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
+| AMOLED 2.16″ · 480 × 480 | [**TamaNest_AMOLED216.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r117/TamaNest_AMOLED216.bin) | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
+| LCD 1.54″ · 240 × 240 | [**TamaNest_LCD154.bin**](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r117/TamaNest_LCD154.bin) | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-[R116 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_R116_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r116)
+[R117 firmware source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r117/TamaNest_R117_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r117/SHA256SUMS) · [Source at this release](https://github.com/Rurounik/TamaNest/tree/wavie-1.18.0-r117)
 
 > [!IMPORTANT]
-> Back up your microSD saves and Bank data before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset Wi-Fi settings. To keep Wi-Fi on a compatible installation, use the [app-only commands](docs/GUIDE.md#update-from-source). Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R116.
+> Back up your microSD saves and Bank data before flashing. Select **one** image for your panel and flash it over USB at **`0x0`** in ESPConnect. A full image resets OTA selection and may reset Wi-Fi settings. To keep Wi-Fi on a compatible installation, use the [app-only commands](docs/GUIDE.md#update-from-source). Keep full images out of the SD update folder. The historical web installer and upstream online updater do not install R117.
 
 ### Digimon Color and Pendulum Color mods
 
@@ -44,7 +44,7 @@ Load compatible 8 MiB mods directly from your microSD, including **Color20TH** a
 
 ### Online play
 
-Update both devices to R116. Players can use different Wi-Fi networks. At the game's connection prompt, tap the screen or hold **A** for 0.8 seconds. On **4U and 4U+**, use a fresh tap. Choose **HOST** on one device and **JOIN** on the other, then enter the six-digit code. P’s **PLAY** supports up to four players in one room.
+Update both devices to R117. Players can use different Wi-Fi networks. At the game's connection prompt, tap the screen or hold **A** for 0.8 seconds. On **4U and 4U+**, use a fresh tap. Choose **HOST** on one device and **JOIN** on the other, then enter the six-digit code. P’s **PLAY** supports up to four players in one room.
 
 - **Color20TH** — Choose the same battle mode on both devices and wait for the intro to finish. For **COPY**, choose **SEND** on one and **GET** on the other.
 - **Xros Wars** — Choose **CONNECT** and the first option above **DIGIMON** on both devices. Complete the power gauge and open the room at **BATTLE**.
@@ -59,11 +59,15 @@ For local ESP-NOW play in supported games, follow the original connection prompt
 
 1. Faça uma cópia dos saves no microSD. Baixe apenas o BIN correspondente à sua tela.
 2. Grave por USB no ESPConnect em **`0x0`**. A instalação completa pode redefinir configurações. Os BINs completos não servem para atualização pelo cartão SD.
-3. Confira **RUROUNIK R116** no menu inicial. Em **Settings → Update**, a versão da base continua 1.18.0. Para o ON/Meets, use **Smooth** com **Fast Menus** ligado.
+3. Confira **RUROUNIK R117** no menu inicial. Em **Settings → Update**, a versão da base continua 1.18.0. Para o ON/Meets, use **Smooth** com **Fast Menus** ligado.
 
 Para compilar no Windows com ESP-IDF 6.1, extraia o ZIP de fontes. Execute `00_PREPARAR.cmd` uma vez e escolha um dos comandos da tabela ou `01_BUILD_INCREMENTAL.cmd` para as duas placas. Os BINs completos ficam em `build/ESPConnect/`. Os comandos FAST_UPDATE gravam apenas o aplicativo em uma instalação compatível.
 
 [Como configurar o cartão e jogar online](docs/GUIDE.md#guia-em-português) · [Testes de desempenho do Digivice](docs/R77_DIGIVICE.md)
+
+### Imagem no AMOLED
+
+A R117 corrige as faixas de pixels que podiam ficar na tela do Pendulum Color e do Digimon Color. A correção vale para os sprites, o relógio, os ícones e o **READY** do treino. O LCD mantém o desenho anterior.
 
 ### LightSleep na bateria
 
@@ -170,7 +174,7 @@ Not affiliated with or endorsed by Bandai. Tamagotchi is a trademark of Bandai. 
 
 ## Original project documentation
 
-The reference below describes the upstream version. Use the [R116 board downloads](#choose-your-board) for this fork.
+The reference below describes the upstream version. Use the [R117 board downloads](#choose-your-board) for this fork.
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/X9EURyrZmZ)
 

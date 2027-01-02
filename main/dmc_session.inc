@@ -842,21 +842,10 @@ static bool dc_snapshot(DcDamage *damage,unsigned rows,bool full)
             if(!memcmp(src,last,DMC_WIDTH*sizeof *src))continue;
             const DcWord *a=(const DcWord *)(const void *)src;
             const DcWord *b=(const DcWord *)(const void *)last;
-#if CONFIG_TAMANEST_BOARD_LCD154
             uint32_t mask=0;
             for(int i=0;i<DMC_WIDTH/4;i++,a+=2,b+=2)
                 if((a[0]^b[0])|(a[1]^b[1]))mask|=1u<<i;
             damage->mask[y/2]|=mask;
-#else
-            uint32_t lo=0,hi=0;
-            for(int i=0;i<DMC_WIDTH/4;i++,a+=2,b+=2){
-                if(a[0]!=b[0])lo|=1u<<i;
-                if(a[1]!=b[1])hi|=1u<<i;
-            }
-            damage->left[y/2]|=lo;
-            damage->right[y/2]|=hi;
-            damage->mask[y/2]|=lo|hi;
-#endif
         }
         memcpy(last,src,DMC_WIDTH*sizeof *src);
         changed=true;
@@ -945,6 +934,9 @@ static void dc_expand(uint16_t *dst,const uint16_t *src,int count)
 static bool dc_send(const ColourFrame *frame,const DcRegion *windows,unsigned count,bool dual)
 {
     const int z=dc_zoom,x0=(SCR_W-frame->w*z)/2,y0=(SCR_H-frame->h*z)/2;
+    // DMC/PenC only. TamaGezi still uses the adapter's original pipeline.
+    const bool direct=s_dmc_active;
+    if(direct)dual=false;
     int flip=0;
     for(unsigned i=0;i<count;i++){
         const int left=windows[i].l,right=windows[i].r,bottom=windows[i].b;
@@ -963,7 +955,10 @@ static bool dc_send(const ColourFrame *frame,const DcRegion *windows,unsigned co
                     memcpy(dst,dst-w*z,w*z*sizeof(*dst));
                 else dc_expand(dst,src,right-left);
             }
-            if(esp_lv_adapter_dummy_draw_blit(s_disp,x0+left*z,y0+y*z,x0+right*z,y0+end*z,buf,!dual)!=ESP_OK){
+            const int x=x0+left*z,t=y0+y*z,r=x0+right*z,b=y0+end*z;
+            esp_err_t rc=direct ? bsp_amoled_blit_sync(x,t,r,b,buf)
+                                : esp_lv_adapter_dummy_draw_blit(s_disp,x,t,r,b,buf,!dual);
+            if(rc!=ESP_OK){
                 if(dual)panel_cmd(0x00);
                 return false;
             }
@@ -1054,9 +1049,6 @@ static void dc_present(bool *force)
         windows[0]=full;
     } else {
         count=dc_windows(damage,windows,dc_zoom);
-#if !CONFIG_TAMANEST_BOARD_LCD154
-        dc_trim(damage,windows,count);
-#endif
     }
     pm_hold(s_pm_disp,true);
     const bool flushed=dc_flush(windows,count);
@@ -1448,8 +1440,8 @@ static void dmc_session(const char *filename)
             if(dc_sent)ESP_LOGI(TAG,"[DMC] updates=%u max_draw=%u us dma=2 avg_draw=%u us lcd154",
                                dc_sent,dc_blit_peak,dc_draw_sum/dc_sent);
 #else
-            if(dc_sent)ESP_LOGI(TAG,"[DMC] updates=%u max_draw=%u us dma=%d avg_draw=%u us amoled216",
-                               dc_sent,dc_blit_peak,dc_extra?2:1,dc_draw_sum/dc_sent);
+            if(dc_sent)ESP_LOGI(TAG,"[DMC] updates=%u max_draw=%u us dma=sync avg_draw=%u us amoled216",
+                               dc_sent,dc_blit_peak,dc_draw_sum/dc_sent);
 #endif
             dc_sent=dc_blit_peak=0;display_at=now;
         }

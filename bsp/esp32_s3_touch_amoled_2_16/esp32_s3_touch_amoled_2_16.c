@@ -578,6 +578,27 @@ static void io_serialise(esp_lcd_panel_io_handle_t io)
 }
 esp_lcd_panel_io_handle_t bsp_display_get_io(void) { return io_handle; }
 
+// The DMC UI owns these DMA pixels until the panel has consumed them.
+// The recursive lock covers both window commands, RAMWR and completion.
+// This transfer has no LVGL owner, so it must not complete an LVGL blit.
+esp_err_t bsp_amoled_blit_sync(int x0,int y0,int x1,int y1,const void *pixels)
+{
+    if(!s_io_mtx || !panel_handle || !io_handle)return ESP_ERR_INVALID_STATE;
+    xSemaphoreTakeRecursive(s_io_mtx,portMAX_DELAY);
+    // A command of -1 drains earlier color transactions without sending data.
+    esp_err_t rc=s_tx_param0(io_handle,-1,NULL,0);
+    if(rc==ESP_OK){
+        s_done_skip=1;
+        rc=esp_lcd_panel_draw_bitmap(panel_handle,x0,y0,x1,y1,pixels);
+        esp_err_t done=s_tx_param0(io_handle,-1,NULL,0);
+        s_done_skip=0; // also clear this after a rejected submission
+        if(rc==ESP_OK)rc=done;
+    }
+    xSemaphoreGiveRecursive(s_io_mtx);
+    return rc;
+}
+
+
 esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_handle_t *ret_panel, esp_lcd_panel_io_handle_t *ret_io)
 {
     esp_err_t ret = ESP_OK;

@@ -1,6 +1,6 @@
-# Rurounik R116 guide
+# Rurounik R117 guide
 
-[Downloads](../README.md#r116-downloads) · [Online play](#online-play) · [Guia em português](#guia-em-português) · [Changes](RELEASE_NOTES.md)
+[Downloads](../README.md#r117-downloads) · [Online play](#online-play) · [Guia em português](#guia-em-português) · [Changes](RELEASE_NOTES.md)
 
 ## Choose an installation method
 
@@ -8,20 +8,24 @@ Use the Waveshare ESP32-S3 board with the **2.16″ AMOLED** or the **1.54″ LC
 
 ### Full USB installation
 
-Download the [BIN that matches the display](../README.md#r116-downloads). In ESPConnect, select the board's USB port and write the full image at `0x0`. Wait for the write to finish before disconnecting. On the LCD, unplug USB and start on battery power if it stays on.
+Download the [BIN that matches the display](../README.md#r117-downloads). In ESPConnect, select the board's USB port and write the full image at `0x0`. Wait for the write to finish before disconnecting. On the LCD, unplug USB and start on battery power if it stays on.
 
 A full image can clear Wi-Fi settings and resets the application slot selection. Keep the BIN out of the card's `update/` folder. The original project's web installer and online updater distribute a different build.
 
 ### Update from source
 
-On Windows, extract the [R116 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r116/TamaNest_R116_Source.zip). Run `00_PREPARAR.cmd` to prepare ESP-IDF 6.1. Choose the command for your display.
+On Windows, extract the [R117 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r117/TamaNest_R117_Source.zip). Run `00_PREPARAR.cmd` to prepare ESP-IDF 6.1. Choose the command for your display.
 
 | Display | Build only | Build and update the active app |
 | --- | --- | --- |
 | AMOLED 2.16″ | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
 | LCD 1.54″ | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-The app-only commands use the existing compatible partition layout and keep Wi-Fi settings. To build for both displays, use `01_BUILD_INCREMENTAL.cmd`. Full USB images go to `build/ESPConnect/`. After restarting, check for **RUROUNIK R116** on the home menu.
+The app-only commands use the existing compatible partition layout and keep Wi-Fi settings. To build for both displays, use `01_BUILD_INCREMENTAL.cmd`. Full USB images go to `build/ESPConnect/`. After restarting, check for **RUROUNIK R117** on the home menu.
+
+## Check the AMOLED display
+
+Open a Pendulum Color or Digimon Color save with your usual zoom and filter. Switch between the clock and your pet, scroll through the icons and start training. The background should clear after the digits move away. The **READY** letters should remain intact. Try again after waking the device with **C**.
 
 ## LightSleep
 
@@ -33,12 +37,12 @@ Return to the launcher before reconnecting USB. After a sleep attempt and a succ
 
 | Game | Session file |
 | --- | --- |
-| M!X · ON / Meets · P’s | `R116MIX.CSV` · `R116T18.CSV` · `R116PS.CSV` |
-| 4U · 4U Plus | `R1164U.CSV` · `R1164UP.CSV` |
-| iD · iD Lovely Melody · iD L | `R116ID.CSV` · `R116IDM.CSV` · `R116IDL.CSV` |
-| iD L 15th Anniversary · Princess Spacy | `R11615.CSV` · `R116SP.CSV` |
-| Plus Color · Hexagontchi | `R116PLUS.CSV` · `R116HEXA.CSV` |
-| Digimon Color · Pendulum Color | `R116DMC.CSV` · `R116PENC.CSV` |
+| M!X · ON / Meets · P’s | `R117MIX.CSV` · `R117T18.CSV` · `R117PS.CSV` |
+| 4U · 4U Plus | `R1174U.CSV` · `R1174UP.CSV` |
+| iD · iD Lovely Melody · iD L | `R117ID.CSV` · `R117IDM.CSV` · `R117IDL.CSV` |
+| iD L 15th Anniversary · Princess Spacy | `R11715.CSV` · `R117SP.CSV` |
+| Plus Color · Hexagontchi | `R117PLUS.CSV` · `R117HEXA.CSV` |
+| Digimon Color · Pendulum Color | `R117DMC.CSV` · `R117PENC.CSV` |
 
 ## Games and saves
 
@@ -72,7 +76,7 @@ The first write to an old Bank migrates it to DBK3 and keeps the earlier file as
 
 ## Online play
 
-1. Update everyone to R116. Connect each board in **Settings → Update → Wi-Fi**. The players can be on different networks.
+1. Update everyone to R117. Connect each board in **Settings → Update → Wi-Fi**. The players can be on different networks.
 2. Choose compatible activities in the games. At the waiting screen, tap the display or hold **A** alone for 0.8 seconds. On **4U and 4U+**, use a fresh tap after the connection screen opens.
 3. Where prompted, choose **HOST** on one board and **JOIN** on the other. Share the six digits privately, including leading zeroes. After the sixth digit, tap **OK** or press **B**.
 4. Release **B** before confirming the next prompt. Keep the devices on through **SYNC**. Wait for the game to finish the visit before starting another one.
@@ -97,9 +101,13 @@ For nearby play on games with ESP-NOW, use the game's original connection prompt
 
 ## Guia em português
 
-**Instalação completa.** Faça uma cópia do cartão. Baixe o [BIN da sua tela](../README.md#r116-downloads) e grave no ESPConnect por USB em `0x0`. A imagem completa pode apagar o Wi-Fi salvo. Não use esse BIN na pasta `update/` do cartão.
+**Instalação completa.** Faça uma cópia do cartão. Baixe o [BIN da sua tela](../README.md#r117-downloads) e grave no ESPConnect por USB em `0x0`. A imagem completa pode apagar o Wi-Fi salvo. Não use esse BIN na pasta `update/` do cartão.
 
 **Atualização preservando o Wi-Fi.** Em uma instalação compatível, extraia os fontes no Windows, rode `00_PREPARAR.cmd` e conecte uma placa por vez. Use `FAST_UPDATE.cmd` no AMOLED ou `FAST_UPDATE_LCD.cmd` no LCD. Aguarde **[OK]**. Se o LCD ficar ligado pelo USB, retire o cabo e ligue pela bateria.
+
+### Imagem no AMOLED
+
+No Pendulum Color ou Digimon Color, mantenha a escala e o filtro que já usava. Alterne entre o relógio e o personagem, percorra os ícones e abra o treino. Confira se o fundo fica limpo quando os números saem da tela e se a palavra **READY** aparece inteira. Repita depois de acordar com **C**.
 
 ### Repouso e registros
 
