@@ -13,6 +13,7 @@ static bool nest_on_battery(void)
            !nest_usb_online() && !battery_usb_power();
 }
 static bool nest_timer_wake;
+static uint32_t nest_alarm_ms,nest_slept_ms;
 static uint8_t nest_wake_key;
 static int64_t nest_key_until;
 static uint8_t nest_input(int64_t now) {
@@ -24,6 +25,18 @@ static bool nest_key_down(void)
         if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])return true;
     return false;
 }
+
+#if !CONFIG_TAMANEST_BOARD_LCD154
+// UI only. Keep the last 128 successful long plans in PSRAM until the
+// normal game save. An early key is a useful data point even for a short nap.
+typedef struct {
+    unsigned plan_ms, slept_ms, wake;
+    int pct0, pct1, mv0, mv1;
+} MixInterval;
+enum { MIX_TRACE_LEN = 128 };
+static EXT_RAM_BSS_ATTR MixInterval mix_trace[MIX_TRACE_LEN];
+static unsigned mix_trace_n;
+#endif
 
 static bool nest_sleep_until(int64_t wake_us)
 {
@@ -55,6 +68,14 @@ static bool nest_sleep_until(int64_t wake_us)
     if (ready && (s_mix_audio || s_t18 || s_color_rtc || s_dmc_active) && s_spk_dev && s_audio_task_h &&
         !nest_key_down() && !s_power_req && wake_us-esp_timer_get_time()>=1000000)
         nest_dac_begin(&dac);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    // Sample with the screen and audio parked. Arm the timer *after*
+    // sampling so this transaction cannot push the deadline out.
+    MixInterval point;
+    bool measure = ready && s_mix_audio && !s_power_req && !nest_key_down() &&
+                   wake_us - esp_timer_get_time() >= NEST_NAP_US;
+    if (measure) point.mv0 = battery_nap_sample(&point.pct0);
+#endif
     // The caller already turned off its display and owns the wake sequence.
     pm_hold(s_pm_ui,false);
     // keys_init configured A/B/C as level wake sources.
@@ -73,12 +94,24 @@ static bool nest_sleep_until(int64_t wake_us)
         if(ok){
             // A physical key close to the alarm is still a user wake.
             nest_timer_wake=esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
-            s_nap_n++;s_nap_ms+=(uint32_t)((woke-start)/1000);
+            nest_alarm_ms=(uint32_t)(remaining/1000);
+            nest_slept_ms=(uint32_t)((woke-start)/1000);
+            s_nap_n++;s_nap_ms+=nest_slept_ms;
             uint8_t raw=0;
             for(int i=0;i<3;i++)
                 if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])raw|=1u<<i;
             nest_wake_key=key_orient(raw);
             nest_timer_wake=nest_timer_wake && !raw;
+#if !CONFIG_TAMANEST_BOARD_LCD154
+            // Latch the physical key first. Do not count I2C time as sleep.
+            if (measure) {
+                point.plan_ms = (unsigned)(remaining/1000);
+                point.slept_ms = (unsigned)((woke-start)/1000);
+                point.wake = nest_timer_wake ? 0 : nest_wake_key ? nest_wake_key : 8;
+                point.mv1 = battery_nap_sample(&point.pct1);
+                mix_trace[mix_trace_n++ % MIX_TRACE_LEN] = point;
+            }
+#endif
         }
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     }

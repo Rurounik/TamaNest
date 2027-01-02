@@ -1,6 +1,6 @@
-# Rurounik R117 guide
+# Rurounik R120 guide
 
-[Downloads](../README.md#r117-downloads) · [Online play](#online-play) · [Guia em português](#guia-em-português) · [Changes](RELEASE_NOTES.md)
+[Downloads](../README.md#r120-downloads) · [Online play](#online-play) · [Guia em português](#guia-em-português) · [Changes](RELEASE_NOTES.md)
 
 ## Choose an installation method
 
@@ -8,20 +8,20 @@ Use the Waveshare ESP32-S3 board with the **2.16″ AMOLED** or the **1.54″ LC
 
 ### Full USB installation
 
-Download the [BIN that matches the display](../README.md#r117-downloads). In ESPConnect, select the board's USB port and write the full image at `0x0`. Wait for the write to finish before disconnecting. On the LCD, unplug USB and start on battery power if it stays on.
+Download the [BIN that matches the display](../README.md#r120-downloads). In ESPConnect, select the board's USB port and write the full image at `0x0`. Wait for the write to finish before disconnecting. On the LCD, unplug USB and start on battery power if it stays on.
 
 A full image can clear Wi-Fi settings and resets the application slot selection. Keep the BIN out of the card's `update/` folder. The original project's web installer and online updater distribute a different build.
 
 ### Update from source
 
-On Windows, extract the [R117 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r117/TamaNest_R117_Source.zip). Run `00_PREPARAR.cmd` to prepare ESP-IDF 6.1. Choose the command for your display.
+On Windows, extract the [R120 source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r120/TamaNest_R120_Source.zip). Run `00_PREPARAR.cmd` to prepare ESP-IDF 6.1. Choose the command for your display.
 
 | Display | Build only | Build and update the active app |
 | --- | --- | --- |
 | AMOLED 2.16″ | `01_BUILD_AMOLED.cmd` | `FAST_UPDATE.cmd` |
 | LCD 1.54″ | `01_BUILD_LCD.cmd` | `FAST_UPDATE_LCD.cmd` |
 
-The app-only commands use the existing compatible partition layout and keep Wi-Fi settings. To build for both displays, use `01_BUILD_INCREMENTAL.cmd`. Full USB images go to `build/ESPConnect/`. After restarting, check for **RUROUNIK R117** on the home menu.
+The app-only commands use the existing compatible partition layout and keep Wi-Fi settings. To build for both displays, use `01_BUILD_INCREMENTAL.cmd`. Full USB images go to `build/ESPConnect/`. After restarting, check for **RUROUNIK R120** on the home menu.
 
 ## Check the AMOLED display
 
@@ -31,18 +31,24 @@ Open a Pendulum Color or Digimon Color save with your usual zoom and filter. Swi
 
 Disconnect USB, use battery power and leave the game running at 1×. Once the display turns off, the firmware can sleep until a timer or button wakes it. The next game event, a pending save or a low battery can shorten a wait. Active audio, connections and motion requests can keep a game awake.
 
+For **Digimon Color and Pendulum Color**, R120 tests each upcoming minute on a copy of the running game. At 40% battery or above, it can look ahead up to 12 hours. At 21–39% the limit is one hour. At 20% or below the limit is 15 minutes if battery protection permits sleep. These are upper limits. A call, an evolution, a communication request or an uncertain step can end the forecast early.
+
+The emulator prepares recovery points in memory before sleeping. They do not require a wake every half hour. If you press **A**, **B** or **C**, the game advances to the elapsed time and discards the unused forecast. When the wait would cross an autosave deadline, the device saves the current game first.
+
 For Digimon Color and Pendulum Color, try a short **C** tap with the screen off. The game should respond once. Holding **C** for two seconds still opens the quick menu. Check an automatic call with no buttons pressed as well.
 
 Return to the launcher before reconnecting USB. After a sleep attempt and a successful save, the firmware can append a session record to the root of the microSD. A forced shutdown may skip this step. The records contain timing and battery readings. Measuring sleep current requires a meter at the battery with USB disconnected.
 
 | Game | Session file |
 | --- | --- |
-| M!X · ON / Meets · P’s | `R117MIX.CSV` · `R117T18.CSV` · `R117PS.CSV` |
-| 4U · 4U Plus | `R1174U.CSV` · `R1174UP.CSV` |
-| iD · iD Lovely Melody · iD L | `R117ID.CSV` · `R117IDM.CSV` · `R117IDL.CSV` |
-| iD L 15th Anniversary · Princess Spacy | `R11715.CSV` · `R117SP.CSV` |
-| Plus Color · Hexagontchi | `R117PLUS.CSV` · `R117HEXA.CSV` |
-| Digimon Color · Pendulum Color | `R117DMC.CSV` · `R117PENC.CSV` |
+| M!X · ON / Meets · P’s | `R120MIX.CSV` · `R120T18.CSV` · `R120PS.CSV` |
+| 4U · 4U Plus | `R1204U.CSV` · `R1204UP.CSV` |
+| iD · iD Lovely Melody · iD L | `R120ID.CSV` · `R120IDM.CSV` · `R120IDL.CSV` |
+| iD L 15th Anniversary · Princess Spacy | `R12015.CSV` · `R120SP.CSV` |
+| Plus Color · Hexagontchi | `R120PLUS.CSV` · `R120HEXA.CSV` |
+| Digimon Color · Pendulum Color | `R120DMC.CSV` · `R120PENC.CSV` |
+
+For individual waits, open `R120DLOG.CSV` (Digimon Color) or `R120PLOG.CSV` (Pendulum Color). Group rows by `session_us`. Compare `alarm_ms` with `sleep_ms` and check `stop` for the reason prediction ended and `wake` for what woke the board. The AMOLED also records M!X waits in `R120NAP.CSV`.
 
 ## Games and saves
 
@@ -76,7 +82,7 @@ The first write to an old Bank migrates it to DBK3 and keeps the earlier file as
 
 ## Online play
 
-1. Update everyone to R117. Connect each board in **Settings → Update → Wi-Fi**. The players can be on different networks.
+1. Update everyone to R120. Connect each board in **Settings → Update → Wi-Fi**. The players can be on different networks.
 2. Choose compatible activities in the games. At the waiting screen, tap the display or hold **A** alone for 0.8 seconds. On **4U and 4U+**, use a fresh tap after the connection screen opens.
 3. Where prompted, choose **HOST** on one board and **JOIN** on the other. Share the six digits privately, including leading zeroes. After the sixth digit, tap **OK** or press **B**.
 4. Release **B** before confirming the next prompt. Keep the devices on through **SYNC**. Wait for the game to finish the visit before starting another one.
@@ -101,7 +107,7 @@ For nearby play on games with ESP-NOW, use the game's original connection prompt
 
 ## Guia em português
 
-**Instalação completa.** Faça uma cópia do cartão. Baixe o [BIN da sua tela](../README.md#r117-downloads) e grave no ESPConnect por USB em `0x0`. A imagem completa pode apagar o Wi-Fi salvo. Não use esse BIN na pasta `update/` do cartão.
+**Instalação completa.** Faça uma cópia do cartão. Baixe o [BIN da sua tela](../README.md#r120-downloads) e grave no ESPConnect por USB em `0x0`. A imagem completa pode apagar o Wi-Fi salvo. Não use esse BIN na pasta `update/` do cartão.
 
 **Atualização preservando o Wi-Fi.** Em uma instalação compatível, extraia os fontes no Windows, rode `00_PREPARAR.cmd` e conecte uma placa por vez. Use `FAST_UPDATE.cmd` no AMOLED ou `FAST_UPDATE_LCD.cmd` no LCD. Aguarde **[OK]**. Se o LCD ficar ligado pelo USB, retire o cabo e ligue pela bateria.
 
@@ -113,7 +119,9 @@ No Pendulum Color ou Digimon Color, mantenha a escala e o filtro que já usava. 
 
 Use a bateria, sem USB, e mantenha o jogo em 1×. Com a tela apagada, teste um toque curto em **C** no Digimon Color ou no Pendulum Color. O jogo deve responder uma vez. Para abrir o menu rápido, segure **C** por dois segundos.
 
-Volte à lista de ROMs antes de conectar o cabo. Depois de uma tentativa de repouso e de um salvamento bem-sucedido, procure o registro na raiz do cartão. Consulte a [tabela por jogo](#lightsleep). O tempo em repouso ajuda a comparar sessões. A corrente em mA e a autonomia real precisam de medição no aparelho.
+No Digimon Color e no Pendulum Color, a previsão pode chegar a 12 horas com 40% de bateria ou mais. Entre 21% e 39%, o limite é de uma hora. Com 20% ou menos, são até 15 minutos se a proteção da bateria permitir. O jogo pode acordar antes para uma evolução ou chamada. **A**, **B** e **C** também interrompem a espera.
+
+Volte à lista de ROMs antes de conectar o cabo. Depois de uma tentativa de repouso e de um salvamento bem-sucedido, procure o registro na raiz do cartão. Consulte a [tabela por jogo](#lightsleep). Para conferir cada espera, abra `R120DLOG.CSV` no Digimon Color ou `R120PLOG.CSV` no Pendulum Color. Compare o tempo programado (`alarm_ms`) e o tempo em repouso (`sleep_ms`). A coluna `stop` indica por que a previsão parou e `wake` identifica a causa do despertar. O tempo em repouso ajuda a comparar sessões. A corrente em mA e a autonomia real precisam de medição no aparelho.
 
 ### Jogar pela internet
 

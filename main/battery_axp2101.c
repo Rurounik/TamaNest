@@ -63,6 +63,24 @@ bool battery_nap_begin(void)
     return pwm_set(mode & ~FORCE_PWM1);
 }
 
+// M!X test only. Bypass the UI's 10 s cache. Bound I2C latency on
+// a key wake and discard samples if VBUS is present or the ADC rolls over.
+// No writes to the gauge, no new alarms and no changes to the UI estimate.
+int battery_nap_sample(int *pct)
+{
+    static const uint8_t reg[] = {REG_STATUS1, REG_BAT_PERCENT, 0x34, 0x35, 0x34};
+    uint8_t v[sizeof reg];
+    *pct = -1;
+    if (!s_dev) return 0;
+    for (unsigned i = 0; i < sizeof reg; ++i)
+        if (i2c_master_transmit_receive(s_dev, &reg[i], 1, &v[i], 1, 5) != ESP_OK)
+            return 0;
+    if (v[0] & 0x20) { *pct = -2; return 0; }
+    if (!(v[0] & 8) || v[1] > 100 || v[2] != v[4]) return 0;
+    *pct = v[1];
+    return ((v[2] & 0x3f) << 8) | v[3];
+}
+
 bool battery_read(int *pct, bool *charging)
 {
     if (!s_dev) {

@@ -216,6 +216,8 @@ public:
 
     bool fault = false;
     bool accelerate = true;
+    bool sleep_spins = false; // Only during DMC verified idle probes / recovery.
+    bool sleep_spin(uint32_t at);
     bool pendulum = false;
     // Color 20th software UART. Transient cable state is deliberately
     // independent of the CPU snapshot, including on online rollback.

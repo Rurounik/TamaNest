@@ -1256,6 +1256,40 @@ uint16_t unsp_device::debug_read(uint32_t address,uint16_t value) const {
     return value;
 }
 
+// Only the two already validated internal masks. Account for every cycle
+// before the next guest event and leave the exit pass to the decoder.
+// No cartridge instructions, peripheral reads, calls or IRQs are elided.
+bool unsp_device::sleep_spin(uint32_t at){
+    auto &s=*m_core;
+    if(s.m_sirq || s.m_icount<6)return false;
+    auto r=s.m_r;
+    if(at==(pendulum ? 0x545eu : 0x50a0u)){
+        // [BP+1] <= 999: load, compare, branch, nop, load, add, store, jump.
+        const unsigned bp=r[REG_BP];
+        if(bp<0xe00 || bp>=m_ram_limit || s.m_icount<33)return false;
+        const unsigned x=m_ram[bp+1];
+        if(x>=999)return false;
+        unsigned n=unsigned(s.m_icount)/33;
+        if(n>999-x)n=999-x;
+        const uint16_t v=x+n;
+        m_ram[bp+1]=v;
+        r[REG_R4]=v;
+        update_nzsc(v,v-1,1);
+        s.m_icount-=33*n;
+        return true;
+    }
+    // R1-- and jump if nonzero. No memory access in either loop.
+    const unsigned x=r[REG_R1];
+    if(x<=1 || x>65535)return false;
+    unsigned n=unsigned(s.m_icount)/6;
+    if(n>x-1)n=x-1;
+    const uint16_t v=x-n;
+    r[REG_R1]=v;
+    update_nzsc(0x10000u+v,v+1,0xfffe);
+    s.m_icount-=6*n;
+    return true;
+}
+
 void unsp_device::execute_run(){
     auto *s=m_core;
     while(s->m_icount>=0 && !fault){
@@ -1274,6 +1308,7 @@ void unsp_device::execute_run(){
             else if(pendulum){
                 // Internal ROM 231024A has its own entry points.
                 switch(p){
+                    case 0x545e: case 0x4e2e: case 0x4d37: hit=sleep_spins && sleep_spin(p);break;
                     case 0x54fc: hit=silent_service();break;
                     case 0x5f26: hit=hle_push_pixels(this);break;
                     case 0x5efa: hit=hle_fill_span(this);break;
@@ -1282,6 +1317,7 @@ void unsp_device::execute_run(){
                     case 0x6379: hit=spin_collapse(0x5f35);break;
                 }
             }else switch(p){
+                case 0x50a0: case 0x4e1f: case 0x4d28: hit=sleep_spins && sleep_spin(p);break;
                 case 0x53db: hit=silent_service();break;
                 case 0x5251: case 0x5376: case 0x5f35: hit=spin_collapse(p); break;
                 case 0x5b4a: hit=hle_push_pixels(this);break;

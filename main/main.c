@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R117"
+#define TN_REVISION "R120"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -1035,6 +1035,8 @@ static bool rom_is_idc(const char *file) { RomModel m = rom_info(file)->m; retur
 static bool rom_is_plus(const char *file) { return rom_info(file)->family == 1 && !rom_is_idc(file); }
 static bool rom_is_4u(const char *file) { RomModel m = rom_info(file)->m; return m == M_4U || m == M_4UP; }
 #pragma GCC pop_options
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void rom_profile(const char *file, DeviceProfile *d)   /* the device profile for a ROM */
 {
     /* (2026-12-11, issue #1) Plus Color and its editions: 2 clock cycles per instruction word. Measured against a real
@@ -1095,6 +1097,7 @@ static void rom_display_name(const char *file, char *out, size_t n)
 /* Screen drawing                                                                                    */
 /* ------------------------------------------------------------------------------------------------ */
 
+#pragma GCC pop_options
 static void screen_flush(void)
 {
     lv_obj_invalidate(s_fb_img);
@@ -3653,6 +3656,8 @@ static void game_present(void)
 #endif
 }
 
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void screen_fill(uint16_t c)
 {
     bsp_display_lock(-1);
@@ -3735,6 +3740,7 @@ static void keys_init(void)
              KEY_B_GPIO, s_key_idle[1], KEY_C_GPIO, s_key_idle[2]);
 }
 
+#pragma GCC pop_options
 /* While the pet sleeps, a key press must wake the ui task at once (it only looks every 100 ms then):
  * the keys' wake-up level interrupt notifies it. The interrupt switches itself off (level type would keep
  * firing while held) and the ui task switches it on again once the keys are released. */
@@ -3790,6 +3796,8 @@ static void __attribute__((unused)) menu_sleep_report(const PmStats *p0, bool wo
              fprintf(g, "%04d-%02d-%02d %02d:%02d %s\n", t.year, t.month, t.day, t.hour, t.minute, line); fclose(g); }
 #endif
 }
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void menu_sleep(void)
 {
     ESP_LOGI(TAG, "Menu idle %d s: screen off, sleeping until a key", MENU_SLEEP_S);
@@ -3894,6 +3902,7 @@ static void menushot_poll(void)
     s_ov_text = ot; s_ov_x = ox; s_ov_y = oy;
 }
 #endif
+#pragma GCC pop_options
 static uint8_t keys_poll(void)
 {
 #if TL_MENUSHOT
@@ -5354,6 +5363,8 @@ static bool rom_store_load(const char *filepath, const char *filename, size_t ro
  * with another ROM file under the same name is noticed. 0 = not known (old-style mapped ROM). */
 static uint32_t s_rom_sig;
 #pragma GCC pop_options
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void rom_sig_compute(uint32_t rom_size)
 {
     s_rom_sig = 0;
@@ -5423,6 +5434,7 @@ static uint8_t *load_rom_storage(const char *filepath, const char *filename, siz
 /* Emulator task                                                                                     */
 /* ------------------------------------------------------------------------------------------------ */
 
+#pragma GCC pop_options
 #if TL_PROFILE
 static bool s_a0_dumped;
 #define PROF_N 1024
@@ -5533,6 +5545,8 @@ static const uint8_t s_pg_zero[OVL_SIZE / 1024] = {0};
 
 static void save_path(char *out, size_t n, const char *romfile, const char *ext);
 /* (2026-12-20) how many flash pages a colour game's save holds (0 none, -1 no usable save) */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static int save_page_count(const char *romfile)
 {
     char path[160];
@@ -6088,6 +6102,7 @@ static bool pet_load(const char *romfile, PetPic *p, time_t *mtime)
  * clearly turned frame (least like its own mirror image) is the reference; every other frame is mirrored if that
  * overlaps the reference better (feet-centre aligned). Which way the set faces is not known (a pixel guess at "eyes
  * left or right" failed on real pets), so it walks the way that frame faced. */
+#pragma GCC pop_options
 #pragma GCC push_options
 #pragma GCC optimize ("Os")
 static void pet_mirror(PetPic *p)
@@ -6865,6 +6880,8 @@ static uint32_t s_dg_run_pc0, s_dg_run_pc1, s_dg_run_cyc;
 /* EZGROW for the colour games (Rurounik R18-R41, ezgrow_color_r18.h): one native evolution. The pet's age in minutes is
  * set one minute short of the game's own next threshold (exact ROM fingerprint + code check, awake in its room), the
  * game evolves the pet itself at its next minute. All guest writes on the emulator task. */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "ezgrow_color_r18.h"
 enum { CG_IDLE, CG_ARMED, CG_RUNNING, CG_SETTLE };
 static int cg_state;
@@ -7017,6 +7034,7 @@ static void color_grow_stop(void)
 
 static void ezgrow_step(uint32_t us, int mask);
 static void ezgrow_stop(void);
+#pragma GCC pop_options
 #include "mix_minute.h"
 #include "mix_sleep_session.inc"
 
@@ -7789,6 +7807,8 @@ void t18rec_ble(int type, const uint8_t *d, int n)
     t18recb_t *r = &s_t18recb[s_t18recb_n++];
     r->us = s_t18rec_gns / 1000u; r->type = (uint8_t)type; r->n = (uint8_t)n; if (n) memcpy(r->d, d, (size_t)n);
 }
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 static void t18rec_write(void)
 {
     if (!s_t18rec || !s_t18rec_n) return;
@@ -7983,6 +8003,7 @@ static uint32_t s_t18_busy;                       /* (1/256) how much of real ti
  * CPU at 4x. Only the writing gets quicker; the pet, timers and sounds keep their speed. The ESP sets the limit: more
  * than 40 ms behind -> the writes count more again (8, then 16), caught up with room to spare -> less. */
 #define SAVE_FP_Q 4
+#pragma GCC pop_options
 static inline int fpq_idx(uint32_t q) { return q >= 16u ? 0 : q >= 8u ? 1 : q >= 4u ? 2 : 3; }
 static inline uint32_t fpq_of(int i) { return i == 1 ? 8u : i == 2 ? 4u : i == 3 ? 1u : 16u; }
 /* Only the display task touches the live second DMA strip, after its last
@@ -9518,6 +9539,8 @@ static bool s_low_exit, s_low_ack;
 #pragma GCC pop_options
 #include "mix_sleep_ui.inc"
 #include "t18_sleep_ui.inc"
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 
 /* Low-battery screen (2026-11-20, owner's design choice): in the style of the colour games' own warning -
  * patterned bands, a framed white box, a bold title and a tired battery character. The character is our own
@@ -9839,6 +9862,7 @@ static void game_broken_screen(void)               /* after a game that crashed:
     while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
 }
 
+#pragma GCC pop_options
 static void game_loop(void)                       /* menus run at full speed; in a game only what is busy */
 {
     play_add(s_game_file, 1);                      /* (MOST PLAYED: one more start) */
@@ -19435,7 +19459,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R117 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R120 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */

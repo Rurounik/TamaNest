@@ -1,8 +1,18 @@
 # Changes
 
-[Current downloads](../README.md#r117-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
+[Current downloads](../README.md#r120-downloads) · [All releases](https://github.com/Rurounik/TamaNest/releases) · [Earlier editions](#earlier-editions) · [Original project](#original-project)
 
-The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R117 guide](GUIDE.md).
+The Rurounik entries below describe each revision at the time it was built. For current pairing and installation instructions, use the [R120 guide](GUIDE.md).
+
+## R120 · Progressive LightSleep for Digimon Color and Pendulum Color
+
+[Release and downloads](https://github.com/Rurounik/TamaNest/releases/tag/wavie-1.18.0-r120) · [Firmware builds](https://github.com/Rurounik/TamaNest/actions/runs/53293942594) · [LightSleep logs](GUIDE.md#lightsleep)
+
+- On AMOLED 2.16″ and LCD 1.54″, the emulator checks successive minutes on a copy of the game before it sets the wake timer. It stops before screen, sound or link activity, a long routine or a step it cannot verify. At 40% battery or higher, the forecast can cover up to 12 hours.
+- Before sleeping, the emulator prepares recovery points in RAM at half-hour intervals. Pressing A, B or C wakes the board early. The emulator uses only a point at or before the elapsed time and discards the rest. Clock synchronization accounts for RTC drift during recovery.
+- If a wait would cross the autosave deadline, the firmware saves the current game before sleeping. If power fails, the last completed save is the recovery point.
+- The R118 and R119 test builds introduced M!X power diagnostics and improved Digimon recovery. R120 keeps the R117 AMOLED display fix. Session summaries now use the R120 prefix. Look for `R120DLOG.CSV` and `R120PLOG.CSV` for individual waits, and `R120NAP.CSV` for M!X on AMOLED.
+- Digimon Color V1, Digimon Color Godzilla, Pendulum Color 9 and Pendulum Color Godzilla each ran for 15 simulated days with regular care. Across 2,419 intervals, all 6,193 state comparisons matched a continuously running reference. The longest verified interval with a live pet was 11 h 29 min 20 s. Battery life still needs to be measured on the device.
 
 ## R117 · AMOLED fix for Pendulum Color and Digimon Color
 

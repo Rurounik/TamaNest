@@ -33,7 +33,26 @@ uint32_t dmc_next_minute_us(Dmc *d);
 /* Worker-only. Use the same allocator family as dmc_open. Repay
  * at most the confirmed prefix, on the same paused cartridge. */
 uint32_t dmc_sleep_window(Dmc *d,uint32_t limit,void *(*allocate)(size_t),bool (*stop)(void));
+typedef enum {
+    DMC_NAP_LIMIT, DMC_NAP_BUSY, DMC_NAP_MEMORY, DMC_NAP_STOP,
+    DMC_NAP_STEP, DMC_NAP_SCREEN, DMC_NAP_SOUND, DMC_NAP_LINK, DMC_NAP_HANDLER
+} DmcNapEnd;
+typedef struct { DmcNapEnd end; uint32_t minutes; } DmcNapInfo;
+uint32_t dmc_sleep_forecast(Dmc *d,uint32_t limit,void *(*allocate)(size_t),
+                            bool (*stop)(void),DmcNapInfo *info);
 uint32_t dmc_sleep_repay(Dmc *d,uint32_t elapsed);
+/* One path per parked worker. Zero initialize before the first forecast.
+ * The caller must complete or discard it before any other guest operation. */
+enum { DMC_PATH_SLOTS=23, DMC_PATH_STEP=1800000000 };
+typedef struct {
+    void *points[DMC_PATH_SLOTS], *work;
+    uint64_t span;
+    unsigned count,used;
+} DmcSleepPath;
+uint64_t dmc_sleep_predict(Dmc *d,DmcSleepPath *path,uint64_t limit,
+                           void *(*allocate)(size_t),bool (*stop)(void),DmcNapInfo *info);
+uint64_t dmc_sleep_resume(Dmc *d,DmcSleepPath *path,uint64_t elapsed);
+void dmc_sleep_discard(Dmc *d,DmcSleepPath *path);
 /* Read the live day phase only on a stable home/clock page or in
  * verified standby. No writes to the timer wheel or the saved state. */
 bool dmc_clock_sample(Dmc *d, int64_t *local_us);
