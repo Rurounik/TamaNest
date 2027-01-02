@@ -205,6 +205,7 @@ static void dc_worker(void *unused)
                 !wire.request_until && !wire.asked && !wire.grant && last>=wire.reserved_until &&
                 !chord.pending && !chord.down && !chord.held && !chord.wait_up && !chord.gap &&
                 !dmc_motion_listening(d) && debt>=0 && debt<DC_STEP_US;
+            const int64_t probe_at=esp_timer_get_time();
             if(dc_park(d,&minute,safe,base)){
                 last=esp_timer_get_time();
                 debt=0;
@@ -220,13 +221,21 @@ static void dc_worker(void *unused)
                 dc_set(DC_RUN);
                 int64_t cap=dc_plan.target_us-base;
                 const int64_t replay_at=esp_timer_get_time();
-                uint32_t paid=dmc_sleep_repay(d,(uint32_t)(minute.left<cap?minute.left:cap));
+                const uint64_t paid=dmc_sleep_resume(d,&dc_path,(uint64_t)(minute.left<cap?minute.left:cap));
                 ns+=(uint64_t)paid*1000;
                 publish_cycles(ns);
-                minute.left-=paid;
-                dc_log_return(dc_timed,last,replay_at,esp_timer_get_time(),paid,minute.left);
+                minute.left-=(int64_t)paid;
+                dc_log_return(dc_timed,last,replay_at,esp_timer_get_time(),paid,minute.left,dc_path.used,dmc_clock_seconds(d));
                 dc_minute_paid(&minute);
-            }else { ++dc_skipped; dc_set(DC_RUN); }
+            }else {
+                // A key may cancel several seconds into a scan. That time
+                // really passed. Keep it outside the ordinary 2 s debt cap.
+                if(safe && !minute.left && esp_timer_get_time()-probe_at>50000){
+                    last=esp_timer_get_time(); debt=0;
+                    dc_minute_credit(&minute,base,last,1);
+                }
+                ++dc_skipped; dc_set(DC_RUN);
+            }
             continue;
         }
         bool online_pause=dc_state()==DC_NET_REQUEST;
@@ -1329,6 +1338,19 @@ static void dc_error(DmcResult r, bool pen)
         default: show_error(pen ? "PENC READ ERROR" : "DMC READ ERROR", "CHECK SD CARD"); break;
     }
 }
+// Core 0, while the worker is parked. Save the CURRENT real cartridge
+// before crossing a periodic deadline. The forecast is never persisted.
+static bool dc_pre_save(void){
+    if(s_power_req || s_low_exit || !s_sd_ok || !nest_on_battery() || nest_key_down())return false;
+    const int64_t t=esp_timer_get_time();
+    save_daily_backup(dc_nap_name,dc_nap_file);
+    bool ok=dmc_save(dc_guest,dc_nap_file)==DMC_OK;
+    if(ok){db_checkpoint(dc_guest);pet_write(dc_nap_name);}
+    dc_entry.checkpoint=(uint32_t)(esp_timer_get_time()-t);
+    dc_entry.saved=ok?1:2;
+    return ok;
+}
+
 static void dmc_session(const char *filename)
 {
     if (!db_recover()) { show_error("BANK RECOVERY", "CHECK SD CARD"); return; }
@@ -1379,8 +1401,9 @@ static void dmc_session(const char *filename)
     __atomic_store_n(&dc_native_c,0,__ATOMIC_RELEASE);
     __atomic_store_n(&dc_net_offer,0,__ATOMIC_RELEASE);
     dc_minute_reset();
+    dc_nap_name=filename;dc_nap_file=save;
     dc_power_pen=pen;
-    dc_logged=dc_skipped=0; dc_log=dc_watch=NULL;
+    dc_logged=dc_dumped=dc_skipped=0; dc_log=dc_watch=NULL;
     dc_wake_until=nest_key_until=0;
     dc_wake_lit=false;
     if(!s_autotest)mix_power_begin();
@@ -1536,14 +1559,14 @@ static void dmc_session(const char *filename)
             } else {
                 save_daily_backup(filename, save);     /* (2026-12-22) first save of the day: the old one becomes a backup */
                 if (dmc_save(d, save) != DMC_OK) ESP_LOGW(TAG, "[DMC] autosave failed, retry in 60 s");
-                else { db_checkpoint(d); pet_write(filename); } /* the pet's picture + walking frames */
+                else { db_checkpoint(d); pet_write(filename); dc_log_flush(false); } /* the pet's picture + walking frames */
             }
             dc_wait_until=0;
             /* (every 60 s; hourly while the toy's screen is off, as the other games) */
             autosave = esp_timer_get_time() + (s_pet_asleep && s_time_warp == 1 ? SAVE_ASLEEP_S * 1000000LL : 60000000LL);
             dc_set(quit ? DC_END : DC_RUN);
         }
-        /* On battery, stop before the first unverified edge or the next SD checkpoint. */
+        /* On battery, park only on a verified prefix. Save before crossing the SD deadline. */
         if(!quit && dc_minute_sleep(low || host.held || host.pulse>now || dc_wake_lit || dc_sb_on,now,autosave))continue;
         {   /* (2026-12-22) asleep: look at the keys once a second, a key interrupt wakes us at once (as game_loop) */
             static int64_t last_key_t;

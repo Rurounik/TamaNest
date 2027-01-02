@@ -101,19 +101,19 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    if(!strcmp(p,"/sdcard/R119NAP.CSV")){
+    if(!strcmp(p,"/sdcard/R120NAP.CSV")){
         assert(!CONFIG_TAMANEST_BOARD_LCD154 && s_mix_audio && !armed && !s_minute_audio);
         return fopen("trace.csv",mode);
     }
-    assert(!strcmp(p,s_dmc_active ? (expect_pen ? "/sdcard/R119PENC.CSV" : "/sdcard/R119DMC.CSV") : s_t18?"/sdcard/R119T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R119ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R119IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11915.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R119SP.CSV" :
-                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R119PLUS.CSV" :
-                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R119HEXA.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R119IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1194UP.CSV":
-           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1194U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R119PS.CSV":"/sdcard/R119MIX.CSV") && !armed);
+    assert(!strcmp(p,s_dmc_active ? (expect_pen ? "/sdcard/R120PENC.CSV" : "/sdcard/R120DMC.CSV") : s_t18?"/sdcard/R120T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R120ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R120IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R12015.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R120SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R120PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R120HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R120IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1204UP.CSV":
+           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1204U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R120PS.CSV":"/sdcard/R120MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -263,5 +263,5 @@ int main(void){
         f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
     }
     assert(!fopen("trace.csv","r"));
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R119 LCD host checks passed":"R119 AMOLED host checks passed");
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R120 LCD host checks passed":"R120 AMOLED host checks passed");
 }

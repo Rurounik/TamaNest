@@ -35,6 +35,7 @@ static int dc_state(void){return dc_phase;}
 static void dc_set(int x){dc_phase=x;}
 static int64_t esp_timer_get_time(void){return now;}
 static bool dc_replaying(void){return false;}
+static bool dc_pre_save(void){return true;}
 static bool dc_radio_busy(void){return false;}
 static bool nest_on_battery(void){return true;}
 static bool nest_key_down(void){return dc_phase==DC_NAP_REQUEST && raw_press;}

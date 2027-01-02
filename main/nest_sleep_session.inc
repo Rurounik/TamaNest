@@ -7,6 +7,10 @@ static unsigned dc_replay_active,dc_cancel;
 static bool dc_periodic,dc_timed;
 static int64_t dc_retry_at,dc_wait_until,dc_save_at,dc_probe_until;
 static NestNapPlan dc_plan;
+static DmcSleepPath dc_path;
+static int64_t dc_yield_at;
+static const char *dc_nap_name,*dc_nap_file;
+static bool dc_pre_save(void);
 
 static bool dc_replaying(void){
     return __atomic_load_n(&dc_replay_active,__ATOMIC_ACQUIRE)!=0;
@@ -30,9 +34,15 @@ static bool dc_busy(void){
         s_time_warp!=1 || s_clk_resync || dc_radio_busy() || mix_now_busy();
 }
 static bool dc_stop(void){
-    return dc_busy() || esp_timer_get_time()>=dc_probe_until;
+    if(dc_busy())return true;
+    const int64_t now=esp_timer_get_time();
+    if(now>=dc_probe_until)return true;
+    // The UI keeps sampling keys on the other core during the entire scan.
+    if(now>=dc_yield_at){dc_yield_at=now+30000;vTaskDelay(1);}
+    return false;
 }
 static void *dc_probe_alloc(size_t size){
+    if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<size+65536u)return NULL;
     return heap_caps_malloc(size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
 }
 
@@ -42,17 +52,23 @@ static bool dc_park(Dmc *d,NestMinute *m,bool safe,int64_t base){
     if(!safe || m->left || dc_busy() || s_tone_last ||
        (s_spk_dev && s_tone_head!=s_tone_tail))return false;
     const int64_t start=esp_timer_get_time();
-    int64_t limit=s_bat_pct<=20 ? 900000000LL : 3600000000LL;
-    const bool save=dc_save_at-base<=limit;
-    if(save)limit=dc_save_at-base;
-    if(limit< NEST_MIN_SLEEP_US)return false;
-    dc_probe_until=start+150000;
+    const int64_t limit=s_bat_pct<=20 ? 900000000LL :
+                        s_bat_pct<40 ? 3600000000LL : 43200000000LL;
+    if(dc_save_at<=base)return false;
+    dc_probe_until=start+20000000;
+    dc_yield_at=start+30000;
     DmcNapInfo info;
-    uint32_t span=dmc_sleep_forecast(d,(uint32_t)limit,dc_probe_alloc,dc_stop,&info);
+    const int64_t span=(int64_t)dmc_sleep_predict(d,&dc_path,(uint64_t)limit,dc_probe_alloc,dc_stop,&info);
     const int64_t now=esp_timer_get_time();
-    const int64_t wake=base+span-120000-(now-start)*5/4;
-    if(!span || wake-now<NEST_MIN_SLEEP_US || dc_busy())return false;
-    dc_log_prepare(start,limit,span,now-start,dmc_clock_seconds(d),&info,save);
+    // Only the last half hour needs replay. Reserve time for its measured
+    // cost, restoring RAM and the board hand-off. All times include scanning.
+    const int64_t margin=250000+2*(now-start)/(dc_path.count+1);
+    const int64_t wake=base+span-margin;
+    if(!span || wake-now<NEST_MIN_SLEEP_US || dc_busy()){
+        dmc_sleep_discard(d,&dc_path);
+        return false;
+    }
+    dc_log_prepare(start,limit,span,now-start,dmc_clock_seconds(d),&info,dc_path.count,margin);
     dc_plan=(NestNapPlan){base+span,wake};
     pm_hold(s_pm_emu,false);
     dc_set(DC_PARKED);
@@ -99,11 +115,14 @@ static bool dc_minute_sleep(bool busy,int64_t now,int64_t autosave){
         nest_key_until=esp_timer_get_time()+50000;
     }
     if(dc_state()!=DC_PARKED)return true;
+    // Parked is an exclusive transfer of the real cartridge to the UI.
+    // Keep the old deadline on SD failure: no unprotected long sleep.
+    const bool saved=press || dc_plan.target_us<=autosave || dc_pre_save();
     if(s_lcd_off_shown && !s_awake_released && nest_on_battery()){
         esp_pm_lock_release(s_pm_awake); s_awake_released=true;
     }
     const uint32_t before=s_nap_ms;
-    dc_timed=!press && !__atomic_load_n(&dc_cancel,__ATOMIC_ACQUIRE) &&
+    dc_timed=saved && !press && !__atomic_load_n(&dc_cancel,__ATOMIC_ACQUIRE) &&
              nest_sleep_until(dc_plan.wake_us);
     mix_power_note(dc_timed,s_nap_ms-before);
     dc_wait_until=dc_timed && nest_timer_wake ? dc_plan.target_us+350000 : 0;

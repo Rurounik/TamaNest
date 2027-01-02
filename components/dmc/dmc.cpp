@@ -6,6 +6,7 @@
 #include "gpce4.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <new>
