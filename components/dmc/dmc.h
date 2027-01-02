@@ -33,6 +33,13 @@ uint32_t dmc_next_minute_us(Dmc *d);
 /* Worker-only. Use the same allocator family as dmc_open. Repay
  * at most the confirmed prefix, on the same paused cartridge. */
 uint32_t dmc_sleep_window(Dmc *d,uint32_t limit,void *(*allocate)(size_t),bool (*stop)(void));
+typedef enum {
+    DMC_NAP_LIMIT, DMC_NAP_BUSY, DMC_NAP_MEMORY, DMC_NAP_STOP,
+    DMC_NAP_STEP, DMC_NAP_SCREEN, DMC_NAP_SOUND, DMC_NAP_LINK, DMC_NAP_HANDLER
+} DmcNapEnd;
+typedef struct { DmcNapEnd end; uint32_t minutes; } DmcNapInfo;
+uint32_t dmc_sleep_forecast(Dmc *d,uint32_t limit,void *(*allocate)(size_t),
+                            bool (*stop)(void),DmcNapInfo *info);
 uint32_t dmc_sleep_repay(Dmc *d,uint32_t elapsed);
 /* Read the live day phase only on a stable home/clock page or in
  * verified standby. No writes to the timer wheel or the saved state. */

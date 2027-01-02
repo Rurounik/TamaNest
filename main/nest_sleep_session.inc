@@ -2,6 +2,7 @@
 // Digimon Color and Pendulum Color. Only the UI owns the physical panel,
 // battery, codec and sleep entry. The worker alone owns the live GPCE4.
 #include "nest_minute.h"
+#include "dmc_naps.h"
 static unsigned dc_replay_active,dc_cancel;
 static bool dc_periodic,dc_timed;
 static int64_t dc_retry_at,dc_wait_until,dc_save_at,dc_probe_until;
@@ -42,13 +43,16 @@ static bool dc_park(Dmc *d,NestMinute *m,bool safe,int64_t base){
        (s_spk_dev && s_tone_head!=s_tone_tail))return false;
     const int64_t start=esp_timer_get_time();
     int64_t limit=s_bat_pct<=20 ? 900000000LL : 3600000000LL;
-    if(dc_save_at-base<limit)limit=dc_save_at-base;
+    const bool save=dc_save_at-base<=limit;
+    if(save)limit=dc_save_at-base;
     if(limit< NEST_MIN_SLEEP_US)return false;
     dc_probe_until=start+150000;
-    uint32_t span=dmc_sleep_window(d,(uint32_t)limit,dc_probe_alloc,dc_stop);
+    DmcNapInfo info;
+    uint32_t span=dmc_sleep_forecast(d,(uint32_t)limit,dc_probe_alloc,dc_stop,&info);
     const int64_t now=esp_timer_get_time();
     const int64_t wake=base+span-120000-(now-start)*5/4;
     if(!span || wake-now<NEST_MIN_SLEEP_US || dc_busy())return false;
+    dc_log_prepare(start,limit,span,now-start,dmc_clock_seconds(d),&info,save);
     dc_plan=(NestNapPlan){base+span,wake};
     pm_hold(s_pm_emu,false);
     dc_set(DC_PARKED);

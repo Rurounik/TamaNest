@@ -40,7 +40,7 @@ static Dmc *dc_clone(Dmc *src,void *space)
 // sources too. From the edge onwards execute the unmodified BIOS and the
 // cartridge's own minute handler. No inferred hunger, age or time writes.
 // If anything happens, the edge itself belongs to the live emulator.
-static uint32_t dc_silent(Dmc *d,uint32_t limit,bool (*stop)())
+static uint32_t dc_silent(Dmc *d,uint32_t limit,bool (*stop)(),DmcNapInfo *info)
 {
     auto &g=d->g;
     uint32_t us=0;
@@ -81,29 +81,52 @@ static uint32_t dc_silent(Dmc *d,uint32_t limit,bool (*stop)())
         const auto writes=d->writes, pwm=g.pwm_events();
         do{
             const auto slice=std::min<uint32_t>(500u,limit-us);
-            if(!dmc_step(d,slice,0) || dmc_screen_on(d) || dmc_voice(d) ||
-               (g.m_interrupt_ctrl&0x2000) || (g.m_iob_direction&8) ||
-               d->writes!=writes || g.pwm_events()!=pwm || us-edge>=32000)
+            d->c.sleep_spins=true;
+            const bool ok=dmc_step(d,slice,0);
+            d->c.sleep_spins=false;
+            DmcNapEnd reason=DMC_NAP_LIMIT;
+            if(!ok)reason=DMC_NAP_STEP;
+            else if(dmc_screen_on(d) || d->writes!=writes)reason=DMC_NAP_SCREEN;
+            else if(dmc_voice(d) || g.pwm_events()!=pwm)reason=DMC_NAP_SOUND;
+            else if((g.m_interrupt_ctrl&0x2000) || (g.m_iob_direction&8))reason=DMC_NAP_LINK;
+            else if(us-edge>=32000)reason=DMC_NAP_HANDLER;
+            if(reason!=DMC_NAP_LIMIT){
+                if(info)info->end=reason;
                 return d->save ? us+slice : edge;
+            }
             us+=slice;
         }while(us<limit && !dc_idle(d));
-        if(stop && stop())return edge;
+        if(stop && stop()){
+            if(info)info->end=DMC_NAP_STOP;
+            return edge;
+        }
+        if(info && phase==119 && dc_idle(d))++info->minutes;
     }
     return us;
 }
 
 uint32_t dmc_sleep_window(Dmc *d,uint32_t limit,void *(*allocate)(size_t),bool (*stop)())
 {
+    return dmc_sleep_forecast(d,limit,allocate,stop,nullptr);
+}
+uint32_t dmc_sleep_forecast(Dmc *d,uint32_t limit,void *(*allocate)(size_t),
+                            bool (*stop)(),DmcNapInfo *info)
+{
+    if(info)*info={DMC_NAP_BUSY,0};
     if(!dc_idle(d))return 0;
     void *space=allocate(sizeof(Dmc)+(d->rom.extra?SparseRom::extra_size:0));
-    if(!space)return std::min<uint32_t>(limit,dmc_next_minute_us(d));
+    if(!space){
+        if(info)info->end=DMC_NAP_MEMORY;
+        return std::min<uint32_t>(limit,dmc_next_minute_us(d));
+    }
+    if(info)info->end=DMC_NAP_LIMIT;
     Dmc *q=dc_clone(d,space);
-    uint32_t span=dc_silent(q,limit,stop);
+    uint32_t span=dc_silent(q,limit,stop,info);
     q->~Dmc();
     d->release(space);
     return span;
 }
 uint32_t dmc_sleep_repay(Dmc *d,uint32_t elapsed)
 {
-    return dc_idle(d) ? dc_silent(d,elapsed,nullptr) : 0;
+    return dc_idle(d) ? dc_silent(d,elapsed,nullptr,nullptr) : 0;
 }

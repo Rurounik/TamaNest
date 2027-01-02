@@ -1,4 +1,4 @@
-name: Digimon-Color R118 M!X overnight battery test
+name: Digimon-Color R119 DMC and PenC overnight test
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R118
+            rev: R119
           - board: lcd
-            rev: R118
+            rev: R119
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -38,6 +38,10 @@ jobs:
           grep -Fq 'list(APPEND EXCLUDE_COMPONENTS nest_on)' CMakeLists.txt
           python3 -B tests/r70/config.py
           bash tests/r107/check.sh
+          for panel in 0 1; do
+            cc -std=gnu17 -Wall -Wextra -Werror -O2 -DCONFIG_TAMANEST_BOARD_LCD154=$panel -Imain -Icomponents/dmc tests/r119/log.c -o "$RUNNER_TEMP/naps"
+            (cd "$RUNNER_TEMP" && ./naps)
+          done
           python3 -B tests/r116/wake.py
           python3 -B tests/r117/panel.py
           cc -std=gnu17 -Wall -Wextra -Werror -O2 -Imain tests/r110/rtc.c -pthread -o "$RUNNER_TEMP/check_t18_rtc"
@@ -136,10 +140,11 @@ jobs:
               for key in ['ESP_SLEEP_POWER_DOWN_FLASH',
                           'ULP_COPROC_ENABLED', 'PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP']:
                   assert 'CONFIG_'+key+'=y' not in config, key
-              assert all(b'R118'+n+b'.CSV' in app for n in (b'DMC',b'PENC',b'PLUS',b'HEXA',b'ID',b'IDM',b'IDL',b'15',b'SP'))
-              assert b'R1184U.CSV' in app and b'R1184UP.CSV' in app
-              assert b'R118PS.CSV' in app and b'R118T18.CSV' in app and b'R118MIX.CSV' in app and b'dac_vmid' in app
-              assert (b'R118NAP.CSV' in app) == ("${{ matrix.board }}" == "amoled")
+              assert all(b'R119'+n+b'.CSV' in app for n in (b'DMC',b'PENC',b'PLUS',b'HEXA',b'ID',b'IDM',b'IDL',b'15',b'SP'))
+              assert b'R1194U.CSV' in app and b'R1194UP.CSV' in app
+              assert b'R119PS.CSV' in app and b'R119T18.CSV' in app and b'R119MIX.CSV' in app and b'dac_vmid' in app
+              assert all(x in app for x in (b'R119PLOG.CSV',b'R119DLOG.CSV',b'forecast_us',b'replay_us'))
+              assert (b'R119NAP.CSV' in app) == ("${{ matrix.board }}" == "amoled")
               opts = [x for x in config if x.startswith(('CONFIG_PM_', 'CONFIG_ESP_SLEEP_', 'CONFIG_ESP32S3_DATA_CACHE_', 'CONFIG_SPIRAM_MALLOC_', 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'CONFIG_ULP_COPROC_'))]
               symbols = sorted({w for w in linked.decode(errors='ignore').split() if w.startswith(('esp_sleep_cpu_', 'esp_sleep_enable_timer_wakeup', 'esp_sleep_enable_gpio_wakeup', 'esp_light_sleep_start'))})
               pathlib.Path('dist/power-'+target.label.replace(' ', '-')+'.txt').write_text('\n'.join(opts+symbols)+'\n')

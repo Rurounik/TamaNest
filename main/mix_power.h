@@ -41,17 +41,17 @@ static void mix_power_finish(void)
     int64_t elapsed = (esp_timer_get_time() - mix_power.start)/1000;
     bool usb = mix_power.usb || s_bat_chg || nest_usb_online() || battery_usb_power();
     int end_mv = battery_mv();
-    FILE *f=fopen(s_dmc_active ? (dc_power_pen ? "/sdcard/R118PENC.CSV" : "/sdcard/R118DMC.CSV") :
-                  s_t18 ? "/sdcard/R118T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R118ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R118IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11815.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R118SP.CSV" :
-                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R118PLUS.CSV" :
-                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R118HEXA.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R118IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1184UP.CSV" :
-                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1184U.CSV" :
-                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R118PS.CSV" : "/sdcard/R118MIX.CSV","a");
+    FILE *f=fopen(s_dmc_active ? (dc_power_pen ? "/sdcard/R119PENC.CSV" : "/sdcard/R119DMC.CSV") :
+                  s_t18 ? "/sdcard/R119T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R119ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R119IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11915.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R119SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R119PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R119HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R119IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1194UP.CSV" :
+                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1194U.CSV" :
+                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R119PS.CSV" : "/sdcard/R119MIX.CSV","a");
     if (!f) return;
     if (fseek(f,0,SEEK_END)==0) {
         if (ftell(f)==0)
@@ -80,7 +80,7 @@ static void mix_power_finish(void)
     // Match to the summary using session duration. The trace is appended
     // after the save, never in the timer or GPIO wake path.
     if (!s_mix_audio || !mix_trace_n) return;
-    f = fopen("/sdcard/R118NAP.CSV","a");
+    f = fopen("/sdcard/R119NAP.CSV","a");
     if (!f) return;
     if (fseek(f,0,SEEK_END)==0) {
         if (ftell(f)==0)

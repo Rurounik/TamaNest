@@ -219,12 +219,14 @@ static void dc_worker(void *unused)
                 if(dc_timed && !nest_timer_wake)wake_press=nest_wake_key&3;
                 dc_set(DC_RUN);
                 int64_t cap=dc_plan.target_us-base;
+                const int64_t replay_at=esp_timer_get_time();
                 uint32_t paid=dmc_sleep_repay(d,(uint32_t)(minute.left<cap?minute.left:cap));
                 ns+=(uint64_t)paid*1000;
                 publish_cycles(ns);
                 minute.left-=paid;
+                dc_log_return(dc_timed,last,replay_at,esp_timer_get_time(),paid,minute.left);
                 dc_minute_paid(&minute);
-            }else dc_set(DC_RUN);
+            }else { ++dc_skipped; dc_set(DC_RUN); }
             continue;
         }
         bool online_pause=dc_state()==DC_NET_REQUEST;
@@ -359,6 +361,13 @@ static void dc_worker(void *unused)
         ns += (uint64_t)us * 1000u;
         publish_cycles(ns);
         const bool on = dmc_screen_on(d);
+        if(dc_watch){
+            if(now>dc_watch_end)dc_watch=NULL;
+            else {
+                if(on)dc_watch->screen=1;
+                if(dmc_voice(d))dc_watch->sound=1;
+            }
+        }
         if(on && !lit)dc_audio_prime();
         if(on)settle_until=0;
         unsigned step=(unsigned)(esp_timer_get_time()-now);
@@ -1106,7 +1115,7 @@ static void dc_thumbnail(Dmc *d, const char *file)
 static void dc_saved(Dmc *d, const char *file)
 {
     if (s_pet_ok) pet_write(file); else dc_thumbnail(d, file);
-    if(!s_autotest)mix_power_finish();
+    if(!s_autotest){mix_power_finish(); dc_log_finish();}
 }
 static bool dc_export(Dmc *d,bool portable)
 {
@@ -1371,6 +1380,7 @@ static void dmc_session(const char *filename)
     __atomic_store_n(&dc_net_offer,0,__ATOMIC_RELEASE);
     dc_minute_reset();
     dc_power_pen=pen;
+    dc_logged=dc_skipped=0; dc_log=dc_watch=NULL;
     dc_wake_until=nest_key_until=0;
     dc_wake_lit=false;
     if(!s_autotest)mix_power_begin();
@@ -1558,6 +1568,7 @@ static void dmc_session(const char *filename)
     s_dmc_active=false;
     dc_has_frame=dc_show_sample=false;
     esp_lv_adapter_set_dummy_draw(s_disp,false);
+    free(dc_log); dc_log=dc_watch=NULL;
     free(dc_extra); dc_extra=NULL;
     free(dc_lut);dc_lut=NULL;
     skin_shell_free();

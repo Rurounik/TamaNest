@@ -13,6 +13,7 @@ static bool nest_on_battery(void)
            !nest_usb_online() && !battery_usb_power();
 }
 static bool nest_timer_wake;
+static uint32_t nest_alarm_ms,nest_slept_ms;
 static uint8_t nest_wake_key;
 static int64_t nest_key_until;
 static uint8_t nest_input(int64_t now) {
@@ -93,7 +94,9 @@ static bool nest_sleep_until(int64_t wake_us)
         if(ok){
             // A physical key close to the alarm is still a user wake.
             nest_timer_wake=esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
-            s_nap_n++;s_nap_ms+=(uint32_t)((woke-start)/1000);
+            nest_alarm_ms=(uint32_t)(remaining/1000);
+            nest_slept_ms=(uint32_t)((woke-start)/1000);
+            s_nap_n++;s_nap_ms+=nest_slept_ms;
             uint8_t raw=0;
             for(int i=0;i<3;i++)
                 if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])raw|=1u<<i;
