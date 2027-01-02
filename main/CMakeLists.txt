@@ -43,10 +43,6 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
 set_source_files_properties(file_server.c wifi_update.c dlc.c png_out.c
     skin_img.c jpg_thumb.c food_rom.c gif_in.c gif_out.c rtc_pcf85063.c
     battery_axp2101.c battery_lcd154.c motion.c PROPERTIES COMPILE_OPTIONS "-Os")
-# Keep the 3 MiB app slots for the R119 diary. Size-optimize the accessory
-# adapters only. Do not change the interpreter or the panel/audio options.
-set_source_files_properties(t18_ble.c tn4u_ble.c t18_nest_link.c t18_bench.c
-    PROPERTIES COMPILE_OPTIONS "-Os")
 idf_component_get_property(LVGL_LIB lvgl__lvgl COMPONENT_LIB)
 target_compile_options(
     ${LVGL_LIB}
