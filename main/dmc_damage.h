@@ -6,6 +6,12 @@
 /* 4x2 guest cells give both panels even horizontal bounds at every zoom.
  * Keep coordinates in the original 96x96 image until the display handoff. */
 enum { DC_MAX_WINDOWS=32 };
+#if CONFIG_TAMANEST_BOARD_LCD154
+enum { DC_WINDOW_COST=128 };
+#else
+/* A new QSPI window costs more than filling a short gap. */
+enum { DC_WINDOW_COST=192 };
+#endif
 _Static_assert(DMC_WIDTH==96 && DMC_HEIGHT==96,"DMC damage mask geometry");
 typedef struct {uint8_t l,t,r,b;} DcRegion;
 typedef struct {
@@ -17,8 +23,6 @@ typedef struct {
 } DcDamage;
 typedef uint32_t DcWord __attribute__((__may_alias__));
 
-#if CONFIG_TAMANEST_BOARD_LCD154
-enum { DC_WINDOW_COST=128 };
 static inline DcRegion dc_union(DcRegion a,DcRegion b){
     a.l=a.l<b.l?a.l:b.l;
     a.r=a.r>b.r?a.r:b.r;
@@ -27,6 +31,7 @@ static inline DcRegion dc_union(DcRegion a,DcRegion b){
 }
 static inline int dc_area(DcRegion a){return (a.r-a.l)*(a.b-a.t);}
 
+#if CONFIG_TAMANEST_BOARD_LCD154
 /* Price a band in 2x2 display units. A four-column group maps to
  * 2*z units across on either board. Bridge gaps cheaper than opening another window.
  * The first pass only prices candidates, the second emits the winners. */
