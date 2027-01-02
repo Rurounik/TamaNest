@@ -1,0 +1,112 @@
+name: Publish verified Rurounik R120 firmware
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-r120.yml]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tamanest-r120-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Rurounik/TamaNest' && github.event.before == 'a6e0594161428d988e1b6343082a51b6df94a6a2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: Rurounik/TamaNest
+      TAG: wavie-1.18.0-r120
+      BUILD_REV: bae784e8abc9e9e7ab3c71045328ff4d8b6ea3b7
+      REV: a6e0594161428d988e1b6343082a51b6df94a6a2
+    steps:
+      - name: Package the tested source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "https://github.com/$GH_REPO.git"
+          git -C src fetch --no-tags --depth=1 origin "$REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$REV"
+          mkdir dist
+          git -C src archive --format=zip --prefix=Rurounik_R120/ "$REV" -- . ':!web' ':!.github' >dist/TamaNest_R120_Source.zip
+          unzip -tq dist/TamaNest_R120_Source.zip
+          unzip -Z1 dist/TamaNest_R120_Source.zip > files.txt
+          if grep -Ei '\.(bin|rom|sav|mp4|avi|mov|elf|img|key|pem)$|/(roms|saves|bios|__pycache__|node_modules)/' files.txt; then exit 1; fi
+      - name: Retrieve and verify both full images from the successful R120 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/53293942594" --jq '.head_sha + ":" + .conclusion')" = "$BUILD_REV:success"
+          test "$(git -C src rev-parse "$REV^{tree}")" = "4ca5ec9e22063dd8bb466be38f6853c71ad33460"
+          git -C src fetch --no-tags --depth=1 origin "$BUILD_REV"
+          test "$(git -C src rev-parse FETCH_HEAD)" = "$BUILD_REV"
+          git -C src diff --exit-code "$BUILD_REV" "$REV" -- . ':!README.md' ':!docs/GUIDE.md' ':!docs/RELEASE_NOTES.md' ':!docs/UPSTREAM.md' ':!docs/rurounik.svg'
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18463818429/zip" -o amoled.zip
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GH_REPO/actions/artifacts/18463834411/zip" -o lcd.zip
+          echo 'a8fa5747d2f77145859c5a46a9bf215f52d2c412ef2dc49c679fe5fd16c93fb3  amoled.zip' | sha256sum -c -
+          echo 'a1db5e0b60c005e3a0ded8ed2c6f9b5031af9c1622d2eb9994921c72e8775f7a  lcd.zip' | sha256sum -c -
+          unzip -p amoled.zip R120_TamaNest_AMOLED216.bin >dist/TamaNest_AMOLED216.bin
+          unzip -p lcd.zip R120_TamaNest_LCD154.bin >dist/TamaNest_LCD154.bin
+          echo 'be9bde7d4d12cfa936e4c4dc33c3b7791bddfa6d0e082ebc61637b8fc26fdcb2  dist/TamaNest_AMOLED216.bin' | sha256sum -c -
+          echo '099745495bbad36680ff73f04c9f35ea72a04655edaba5a9a9ed7d0849cc379d  dist/TamaNest_LCD154.bin' | sha256sum -c -
+          (cd dist && sha256sum TamaNest* >SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Verify the uploaded assets before publishing the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "wavie-1.18.0-r117"
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          TamaNest · Rurounik R120 · ESP32-S3 · ESP-IDF 6.1
+
+          | Waveshare board | Full USB image for ESPConnect |
+          | --- | --- |
+          | AMOLED 2.16″ | [TamaNest_AMOLED216.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r120/TamaNest_AMOLED216.bin) |
+          | LCD 1.54″ | [TamaNest_LCD154.bin](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r120/TamaNest_LCD154.bin) |
+
+          ### Progressive LightSleep for Digimon Color and Pendulum Color
+
+          On both boards, R120 checks the next minutes on a copy of your game. It sets a wake timer for the verified interval and stops the forecast before screen, sound or link activity. It can look ahead up to **12 hours** at 40% battery or higher. An evolution, a call or a step the emulator cannot verify can shorten the wait. Press **A**, **B** or **C** to wake early and resume at the elapsed time.
+
+          In 15 simulated days each with Digimon Color V1, Digimon Color Godzilla, Pendulum Color 9 and Pendulum Color Godzilla, all 6,193 state comparisons matched continuous emulation. Battery life still needs to be measured on the device.
+
+          **Session logs** — Play on battery at 1×. Return to the game list before connecting USB. Find the summary and detailed log in the root of the microSD, `R120DMC.CSV` and `R120DLOG.CSV` for Digimon Color, or `R120PENC.CSV` and `R120PLOG.CSV` for Pendulum Color.
+
+          **USB installation** — Back up your saves and Bank. Flash only the full image for your display at `0x0` using ESPConnect. A full install can reset Wi-Fi settings and the active slot. Keep these images out of the microSD update folder. To keep Wi-Fi settings on a compatible installation, follow the [app-only instructions](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r120/docs/GUIDE.md#update-from-source).
+
+          ### Em português
+
+          A R120 verifica os próximos minutos em uma cópia do jogo antes de programar o despertar. No Digimon Color e no Pendulum Color, a previsão pode chegar a **12 horas** com 40% de bateria ou mais. Uma evolução, uma chamada ou uma etapa que o emulador não consiga verificar pode encurtar a espera. Se você apertar **A**, **B** ou **C**, o jogo avança apenas pelo tempo decorrido.
+
+          As quatro edições passaram por 15 dias simulados cada, com 6.193 comparações de estado sem divergência. A autonomia real depende da medição na placa. Para gravar os CSVs, jogue na bateria em 1× e volte à lista de ROMs antes de conectar o USB. Os arquivos ficam na raiz do microSD.
+
+          **Instalação por USB** — Faça uma cópia dos saves e do Bank. Escolha apenas o BIN da sua tela e grave pelo ESPConnect em `0x0`. A imagem completa pode apagar o Wi-Fi salvo e redefinir o slot de inicialização. Não coloque esses BINs na pasta de atualização do microSD. Depois de reiniciar, confira **RUROUNIK R120** no menu.
+
+          [Guia em português](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r120/docs/GUIDE.md#guia-em-português) · [Changes](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r120/docs/RELEASE_NOTES.md) · [LightSleep logs](https://github.com/Rurounik/TamaNest/blob/wavie-1.18.0-r120/docs/GUIDE.md#lightsleep)
+
+          [Source ZIP](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r120/TamaNest_R120_Source.zip) · [SHA-256](https://github.com/Rurounik/TamaNest/releases/download/wavie-1.18.0-r120/SHA256SUMS) · [Firmware build](https://github.com/Rurounik/TamaNest/actions/runs/53293942594)
+          NOTES
+          gh release create "$TAG" dist/TamaNest_AMOLED216.bin dist/TamaNest_LCD154.bin dist/TamaNest_R120_Source.zip dist/SHA256SUMS --target "$REV" --title "Rurounik R120 · Progressive LightSleep for Digimon Color and Pendulum Color · AMOLED 2.16 + LCD 1.54" --notes-file notes.md --draft
+          gh release download "$TAG" --dir verified
+          cmp dist/SHA256SUMS verified/SHA256SUMS
+          (cd verified && sha256sum -c SHA256SUMS)
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$REV"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Check public downloads against the verified files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir public
+          for asset in TamaNest_AMOLED216.bin TamaNest_LCD154.bin TamaNest_R120_Source.zip SHA256SUMS; do
+            curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$asset" -o "public/$asset"
+            cmp "dist/$asset" "public/$asset"
+          done
+          (cd public && sha256sum -c SHA256SUMS)
