@@ -6,24 +6,19 @@
 /* 4x2 guest cells give both panels even horizontal bounds at every zoom.
  * Keep coordinates in the original 96x96 image until the display handoff. */
 enum { DC_MAX_WINDOWS=32 };
-#if CONFIG_TAMANEST_BOARD_LCD154
-enum { DC_WINDOW_COST=128 };
-#else
-/* A new QSPI window costs more than filling a short gap. */
-enum { DC_WINDOW_COST=192 };
-#endif
 _Static_assert(DMC_WIDTH==96 && DMC_HEIGHT==96,"DMC damage mask geometry");
 typedef struct {uint8_t l,t,r,b;} DcRegion;
 typedef struct {
     uint32_t mask[DMC_HEIGHT/2];
-#if !CONFIG_TAMANEST_BOARD_LCD154
-    uint32_t left[DMC_HEIGHT/2],right[DMC_HEIGHT/2];
-#endif
+#if CONFIG_TAMANEST_BOARD_LCD154
     unsigned cost[DMC_HEIGHT/2+1];
     uint8_t span[DMC_HEIGHT/2];
+#endif
 } DcDamage;
 typedef uint32_t DcWord __attribute__((__may_alias__));
 
+#if CONFIG_TAMANEST_BOARD_LCD154
+enum { DC_WINDOW_COST=128 };
 static inline DcRegion dc_union(DcRegion a,DcRegion b){
     a.l=a.l<b.l?a.l:b.l;
     a.r=a.r>b.r?a.r:b.r;
@@ -64,7 +59,9 @@ static unsigned dc_band(uint32_t mask,int top,int h,int z,DcRegion *out,unsigned
     return cost;
 }
 
-/* Scroll the pet and incoming clock digits independently. Look ahead at
+#endif
+
+/* On LCD, scroll the pet and incoming clock digits independently. Look ahead at
  * most eight row pairs. Keep the small plan in the existing UI strip,
  * which is free again before the first DMA fill. */
 static unsigned dc_windows(DcDamage *p,DcRegion *out,int z)
@@ -80,13 +77,15 @@ static unsigned dc_windows(DcDamage *p,DcRegion *out,int z)
     }
     if(!all)return 0;
     DcRegion bounds={4*__builtin_ctz(all),2*top,4*(32-__builtin_clz(all)),2*end};
-    unsigned whole=(unsigned)dc_area(bounds)*z*z/4;
     out[0]=bounds;
-    if(whole<=DC_WINDOW_COST)return 1;
 #if !CONFIG_TAMANEST_BOARD_LCD154
-    /* Prefer a single short transfer at small zooms. */
-    if(z<=2 && whole<=1024)return 1;
-#endif
+    // One window for the moving pet and clock, including the gap that
+    // must be erased. Split only into full-width strips of this window.
+    (void)z;
+    return 1;
+#else
+    unsigned whole=(unsigned)dc_area(bounds)*z*z/4;
+    if(whole<=DC_WINDOW_COST)return 1;
     p->cost[end]=0;
     for(int y=end-1;y>=top;y--){
         p->span[y]=1;
@@ -113,22 +112,5 @@ static unsigned dc_windows(DcDamage *p,DcRegion *out,int z)
         }
     }
     return count;
-}
-
-#if !CONFIG_TAMANEST_BOARD_LCD154
-/* QSPI can address half of a four-column cell. Trim only pairs proven
- * unchanged across the entire window. All endpoints remain even. */
-static void dc_trim(const DcDamage *p,DcRegion *windows,unsigned count)
-{
-    for(unsigned i=0;i<count;i++){
-        DcRegion *r=windows+i;
-        uint32_t l=0,h=0;
-        for(int y=r->t/2;y<r->b/2;y++){
-            l|=p->left[y];
-            h|=p->right[y];
-        }
-        if(!(l&(1u<<(r->l/4))))r->l+=2;
-        if(!(h&(1u<<((r->r-1)/4))))r->r-=2;
-    }
-}
 #endif
+}

@@ -1,4 +1,4 @@
-name: Digimon-Color R116 Digimon Color and Pendulum Color C wake
+name: Digimon-Color R117 AMOLED Digimon and Pendulum Color display
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R116
+            rev: R117
           - board: lcd
-            rev: R116
+            rev: R117
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -39,6 +39,7 @@ jobs:
           python3 -B tests/r70/config.py
           bash tests/r107/check.sh
           python3 -B tests/r116/wake.py
+          python3 -B tests/r117/panel.py
           cc -std=gnu17 -Wall -Wextra -Werror -O2 -Imain tests/r110/rtc.c -pthread -o "$RUNNER_TEMP/check_t18_rtc"
           "$RUNNER_TEMP/check_t18_rtc"
           python3 -B tests/r102/menu.py
@@ -135,9 +136,9 @@ jobs:
               for key in ['ESP_SLEEP_POWER_DOWN_FLASH',
                           'ULP_COPROC_ENABLED', 'PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP']:
                   assert 'CONFIG_'+key+'=y' not in config, key
-              assert all(b'R116'+n+b'.CSV' in app for n in (b'DMC',b'PENC',b'PLUS',b'HEXA',b'ID',b'IDM',b'IDL',b'15',b'SP'))
-              assert b'R1164U.CSV' in app and b'R1164UP.CSV' in app
-              assert b'R116PS.CSV' in app and b'R116T18.CSV' in app and b'R116MIX.CSV' in app and b'dac_vmid' in app
+              assert all(b'R117'+n+b'.CSV' in app for n in (b'DMC',b'PENC',b'PLUS',b'HEXA',b'ID',b'IDM',b'IDL',b'15',b'SP'))
+              assert b'R1174U.CSV' in app and b'R1174UP.CSV' in app
+              assert b'R117PS.CSV' in app and b'R117T18.CSV' in app and b'R117MIX.CSV' in app and b'dac_vmid' in app
               opts = [x for x in config if x.startswith(('CONFIG_PM_', 'CONFIG_ESP_SLEEP_', 'CONFIG_ESP32S3_DATA_CACHE_', 'CONFIG_SPIRAM_MALLOC_', 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'CONFIG_ULP_COPROC_'))]
               symbols = sorted({w for w in linked.decode(errors='ignore').split() if w.startswith(('esp_sleep_cpu_', 'esp_sleep_enable_timer_wakeup', 'esp_sleep_enable_gpio_wakeup', 'esp_light_sleep_start'))})
               pathlib.Path('dist/power-'+target.label.replace(' ', '-')+'.txt').write_text('\n'.join(opts+symbols)+'\n')

@@ -92,6 +92,9 @@ esp_err_t bsp_display_brightness_set(int brightness_percent);
 
 int bsp_display_brightness_get(void);
 
+/* Internal DMA buffer, RGB565 in wire order. Ends are exclusive. */
+esp_err_t bsp_amoled_blit_sync(int x0,int y0,int x1,int y1,const void *pixels);
+
 /**
  * @brief Turn on display backlight
  *
