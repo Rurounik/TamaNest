@@ -1347,6 +1347,7 @@ static bool dc_pre_save(void){
     bool ok=dmc_save(dc_guest,dc_nap_file)==DMC_OK;
     if(ok){db_checkpoint(dc_guest);pet_write(dc_nap_name);}
     dc_entry.checkpoint=(uint32_t)(esp_timer_get_time()-t);
+    dc_save_failed=!ok;
     dc_entry.saved=ok?1:2;
     return ok;
 }
@@ -1558,12 +1559,13 @@ static void dmc_session(const char *filename)
                 }
             } else {
                 save_daily_backup(filename, save);     /* (2026-12-22) first save of the day: the old one becomes a backup */
-                if (dmc_save(d, save) != DMC_OK) ESP_LOGW(TAG, "[DMC] autosave failed, retry in 60 s");
+                dc_save_failed=dmc_save(d,save)!=DMC_OK;
+                if (dc_save_failed) ESP_LOGW(TAG, "[DMC] autosave failed, retry in 60 s");
                 else { db_checkpoint(d); pet_write(filename); dc_log_flush(false); } /* the pet's picture + walking frames */
             }
             dc_wait_until=0;
             /* (every 60 s; hourly while the toy's screen is off, as the other games) */
-            autosave = esp_timer_get_time() + (s_pet_asleep && s_time_warp == 1 ? SAVE_ASLEEP_S * 1000000LL : 60000000LL);
+            autosave = esp_timer_get_time() + (!dc_save_failed && s_pet_asleep && s_time_warp == 1 ? SAVE_ASLEEP_S * 1000000LL : 60000000LL);
             dc_set(quit ? DC_END : DC_RUN);
         }
         /* On battery, park only on a verified prefix. Save before crossing the SD deadline. */

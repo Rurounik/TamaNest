@@ -43,6 +43,8 @@ jobs:
             (cd "$RUNNER_TEMP" && ./naps)
           done
           python3 -B tests/r116/wake.py
+          cc -std=gnu17 -Wall -Wextra -Werror -O2 -Imain -Icomponents/dmc tests/r120/clock.c -o "$RUNNER_TEMP/dmc_clock"
+          "$RUNNER_TEMP/dmc_clock"
           python3 -B tests/r117/panel.py
           cc -std=gnu17 -Wall -Wextra -Werror -O2 -Imain tests/r110/rtc.c -pthread -o "$RUNNER_TEMP/check_t18_rtc"
           "$RUNNER_TEMP/check_t18_rtc"

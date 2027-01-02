@@ -39,9 +39,10 @@ static void dc_clock_check(DcClock *c,Dmc *d,int64_t now,int64_t pending,NestMin
     c->last_ms=(int)(diff/1000);
     if(magnitude/1000>c->peak_ms)c->peak_ms=(int)(magnitude/1000);
     if(nap){
-        // A large clock edit or a short key wake is handled after replay.
-        // Never consume the last credit here: the worker releases the UI.
-        if(magnitude>5000000 || nap->left+diff<=0){c->next=0;return;}
+        // A long sleep may drift by more than a minute. Settle reasonable
+        // differences through the same verified prefix and foreground FIFO.
+        // Reject implausible RTC edits and never erase all elapsed time.
+        if(magnitude>5000000+nap->left/20 || nap->left+diff<=0){c->next=0;return;}
         if(magnitude>520000){
             nap->left+=diff;
             c->trims++;
@@ -51,9 +52,9 @@ static void dc_clock_check(DcClock *c,Dmc *d,int64_t now,int64_t pending,NestMin
         const uint32_t native=(uint32_t)(local/1000000);
         // Opening the game, opting in and resuming the paused Quick Menu
         // are explicit time anchors. In play, avoid jumping a minute edge
-        // in either direction for a small correction. Retry after the IRQ.
+        // in either direction during play, even after a bad RTC sample.
         if(native!=target && (c->anchor || magnitude>1000000)){
-            if(!c->anchor && magnitude<60000000 && native/60!=target/60)return;
+            if(!c->anchor && native/60!=target/60)return;
             if(!dmc_sync_clock(d,target))return;
             c->sets++;
         }

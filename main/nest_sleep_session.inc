@@ -3,7 +3,8 @@
 // battery, codec and sleep entry. The worker alone owns the live GPCE4.
 #include "nest_minute.h"
 #include "dmc_naps.h"
-static unsigned dc_replay_active,dc_cancel;
+static unsigned dc_replay_active,dc_cancel,dc_save_keys;
+static bool dc_save_failed;
 static bool dc_periodic,dc_timed;
 static int64_t dc_retry_at,dc_wait_until,dc_save_at,dc_probe_until;
 static NestNapPlan dc_plan;
@@ -18,6 +19,7 @@ static bool dc_replaying(void){
 static void dc_minute_reset(void){
     dc_retry_at=dc_wait_until=0;
     dc_plan=(NestNapPlan){0};
+    dc_save_failed=false;
     __atomic_store_n(&dc_replay_active,0,__ATOMIC_RELEASE);
 }
 static void dc_minute_credit(NestMinute *m,int64_t start,int64_t end,unsigned scale){
@@ -52,9 +54,13 @@ static bool dc_park(Dmc *d,NestMinute *m,bool safe,int64_t base){
     if(!safe || m->left || dc_busy() || s_tone_last ||
        (s_spk_dev && s_tone_head!=s_tone_tail))return false;
     const int64_t start=esp_timer_get_time();
-    const int64_t limit=s_bat_pct<=20 ? 900000000LL :
+    int64_t limit=s_bat_pct<=20 ? 900000000LL :
                         s_bat_pct<40 ? 3600000000LL : 43200000000LL;
     if(dc_save_at<=base)return false;
+    // Never loop on a failed pre-save. Stay within the old SD deadline
+    // until a normal periodic checkpoint has succeeded.
+    if(dc_save_failed && dc_save_at-base<limit)limit=dc_save_at-base;
+    if(limit<NEST_MIN_SLEEP_US)return false;
     dc_probe_until=start+20000000;
     dc_yield_at=start+30000;
     DmcNapInfo info;
@@ -69,10 +75,22 @@ static bool dc_park(Dmc *d,NestMinute *m,bool safe,int64_t base){
         return false;
     }
     dc_log_prepare(start,limit,span,now-start,dmc_clock_seconds(d),&info,dc_path.count,margin);
+    if(dc_save_failed && info.end==DMC_NAP_LIMIT && base+span==dc_save_at)dc_entry.reason=10;
     dc_plan=(NestNapPlan){base+span,wake};
     pm_hold(s_pm_emu,false);
+    __atomic_store_n(&dc_save_keys,dc_plan.target_us>dc_save_at?8u:0u,__ATOMIC_RELEASE);
     dc_set(DC_PARKED);
-    while(dc_state()==DC_PARKED)vTaskDelay(1);
+    // The UI can block on a card write. Capture short taps on this core
+    // until ownership of key sampling returns to the UI, before sleep.
+    while(dc_state()==DC_PARKED){
+        if((__atomic_load_n(&dc_save_keys,__ATOMIC_ACQUIRE)&8u) && nest_key_down()){
+            unsigned raw=0;
+            for(int i=0;i<3;i++)
+                if(gpio_get_level(s_key_gpio[i])!=s_key_idle[i])raw|=1u<<i;
+            __atomic_fetch_or(&dc_save_keys,raw,__ATOMIC_RELEASE);
+        }
+        vTaskDelay(1);
+    }
     pm_hold(s_pm_emu,true);
     return true;
 }
@@ -118,6 +136,8 @@ static bool dc_minute_sleep(bool busy,int64_t now,int64_t autosave){
     // Parked is an exclusive transfer of the real cartridge to the UI.
     // Keep the old deadline on SD failure: no unprotected long sleep.
     const bool saved=press || dc_plan.target_us<=autosave || dc_pre_save();
+    press|=key_orient(__atomic_exchange_n(&dc_save_keys,0,__ATOMIC_ACQ_REL)&7u);
+    if(press)nest_wake_key=press;
     if(s_lcd_off_shown && !s_awake_released && nest_on_battery()){
         esp_pm_lock_release(s_pm_awake); s_awake_released=true;
     }

@@ -58,7 +58,7 @@ static void dc_log_flush(bool final){
     unsigned next=dc_dumped;
     if(fseek(f,0,SEEK_END)==0){
         if(ftell(f)==0)fputs("board,session_us,seq,total,start_ms,clock_s,pct,limit_ms,stop,minutes,span_ms,forecast_us,alarm_ms,sleep_ms,wake,key,rtc_us,repaid_ms,replay_us,left_us,screen_2s,sound_2s,skipped,points,restored_ms,margin_ms,save,checkpoint_us,resume_clock_s\n",f);
-        static const char *const stops[]={"horizon","busy","memory","budget","step","screen","sound","link","handler","battery"};
+        static const char *const stops[]={"horizon","busy","memory","budget","step","screen","sound","link","handler","battery","save"};
         static const char *const wakes[]={"rejected","timer","key","other"};
         static const char *const saves[]={"none","saved","failed"};
         unsigned last=dc_logged-(!final && dc_watch!=NULL);

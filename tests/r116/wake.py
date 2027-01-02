@@ -28,7 +28,7 @@ static bool s_lcd_off_shown=true,s_awake_released=true,s_low_exit,s_power_req,s_
 static bool s_pet_asleep=true,nest_timer_wake,dc_timed;
 static int s_keys,s_btn_mask,s_key_gpio[3]={0,1,2},s_key_idle[3],s_nap_ms;
 static int64_t now,delay,dc_retry_at,dc_wait_until,dc_save_at,nest_key_until;
-static unsigned dc_cancel;
+static unsigned dc_cancel,dc_save_keys;
 static uint8_t btn,raw_press,nest_wake_key,wake_press;
 static NestNapPlan dc_plan;
 static int dc_state(void){return dc_phase;}
@@ -64,7 +64,8 @@ static void vTaskDelay(int t){
 @sleep@
 static int run(int ms,int source,int cancel){
     now=dc_retry_at=2000000; delay=ms*1000; dc_wait_until=0;
-    btn=source; raw_press=cancel; wake_press=0; dc_phase=DC_RUN;
+    btn=source; raw_press=cancel>7?0:cancel; wake_press=0; dc_phase=DC_RUN;
+    dc_save_keys=cancel>7?cancel:0;
     nest_wake_key=4; nest_key_until=0; s_btn_mask=0;
     assert(dc_minute_sleep(false,now,60000000));
     assert(dc_phase==DC_RUN);
@@ -83,15 +84,15 @@ static int run(int ms,int source,int cancel){
         now+=slow?1000000:5000;
     }
     if(source==255){assert(!seen);return 1;}
-    if(source!=4 && !cancel){assert(seen==source);return 1;}
+    if(source!=4 && (!cancel || cancel==9 || cancel==10)){assert(seen==(cancel?(cancel&7):source));return 1;}
     return seen==4 && first_c==50 && pulse==90 && fast==28 && !host.held;
 }
 int main(int argc,char**argv){
     const int ms[]={0,10,25,40,48,49,50,51,55,75,99,100};
     int n=0,fail=0;
     for(int i=0;i<12;i++){
-        for(int k=0;k<6;k++){const int keys[]={0,1,2,4,255,0};
-            fail+=!run(ms[i],keys[k],k==5?4:0);n++;
+        for(int k=0;k<9;k++){const int keys[]={0,1,2,4,255,0,0,0,0};
+            fail+=!run(ms[i],keys[k],k==5?4:k==6?9:k==7?10:k==8?12:0);n++;
         }
     }
     printf("Wake UI: %d/%d checks passed (including C latency and release)\n",n-fail,n);
