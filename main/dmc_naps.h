@@ -6,6 +6,9 @@ typedef struct {
     uint32_t start,clock,limit,span,forecast,alarm,slept,rtc,replay,paid,skipped;
     uint32_t margin,checkpoint,end_clock;
     uint64_t left;
+    int32_t rtc_diff_ms,adjust_ms;
+    unsigned recoveries;
+    uint8_t sync_on,rtc_sample;
     uint16_t minutes;
     uint8_t reason,source,key,screen,sound,points,used,saved;
     int8_t pct;
@@ -53,11 +56,11 @@ static void dc_log_return(bool ok,int64_t resumed,int64_t replay,int64_t end,uin
 static void dc_log_flush(bool final){
     if(!dc_log || dc_logged==dc_dumped || !s_sd_ok || s_power_req || s_low_exit)return;
     if(!final && dc_logged-dc_dumped<128)return;
-    FILE *f=fopen(dc_power_pen?"/sdcard/R120PLOG.CSV":"/sdcard/R120DLOG.CSV","a");
+    FILE *f=fopen(dc_power_pen?"/sdcard/R121PLOG.CSV":"/sdcard/R121DLOG.CSV","a");
     if(!f)return;
     unsigned next=dc_dumped;
     if(fseek(f,0,SEEK_END)==0){
-        if(ftell(f)==0)fputs("board,session_us,seq,total,start_ms,clock_s,pct,limit_ms,stop,minutes,span_ms,forecast_us,alarm_ms,sleep_ms,wake,key,rtc_us,repaid_ms,replay_us,left_us,screen_2s,sound_2s,skipped,points,restored_ms,margin_ms,save,checkpoint_us,resume_clock_s\n",f);
+        if(ftell(f)==0)fputs("board,session_us,seq,total,start_ms,clock_s,pct,limit_ms,stop,minutes,span_ms,forecast_us,alarm_ms,sleep_ms,wake,key,rtc_us,repaid_ms,replay_us,left_us,screen_2s,sound_2s,skipped,points,restored_ms,margin_ms,save,checkpoint_us,resume_clock_s,sync_on,rtc_sample,rtc_diff_ms,adjust_ms,recoveries\n",f);
         static const char *const stops[]={"horizon","busy","memory","budget","step","screen","sound","link","handler","battery","save"};
         static const char *const wakes[]={"rejected","timer","key","other"};
         static const char *const saves[]={"none","saved","failed"};
@@ -65,7 +68,7 @@ static void dc_log_flush(bool final){
         if(dc_logged-next>DC_LOG_ROWS)next=dc_logged-DC_LOG_ROWS;
         for(;next<last;++next){
             const DcLogRow *r=&dc_log[next%DC_LOG_ROWS];
-            if(fprintf(f,"%s,%lld,%u,%u,%u,%u,%d,%u,%s,%u,%u,%u,%u,%u,%s,%u,%u,%u,%u,%llu,%u,%u,%u,%u,%u,%u,%s,%u,%u\n",
+            if(fprintf(f,"%s,%lld,%u,%u,%u,%u,%d,%u,%s,%u,%u,%u,%u,%u,%s,%u,%u,%u,%u,%llu,%u,%u,%u,%u,%u,%u,%s,%u,%u,%d,%d,%d,%d,%u\n",
 #if CONFIG_TAMANEST_BOARD_LCD154
                 "LCD154",
 #else
@@ -77,7 +80,8 @@ static void dc_log_flush(bool final){
                 (unsigned)r->alarm,(unsigned)r->slept,wakes[r->source],r->key,
                 (unsigned)r->rtc,(unsigned)r->paid,(unsigned)r->replay,(unsigned long long)r->left,
                 r->screen,r->sound,(unsigned)r->skipped,r->points,r->used*1800000u,
-                (unsigned)r->margin,saves[r->saved],(unsigned)r->checkpoint,(unsigned)r->end_clock)<0)break;
+                (unsigned)r->margin,saves[r->saved],(unsigned)r->checkpoint,(unsigned)r->end_clock,
+                r->sync_on,r->rtc_sample,(int)r->rtc_diff_ms,(int)r->adjust_ms,r->recoveries)<0)break;
         }
     }
     if(fclose(f)==0)dc_dumped=next;

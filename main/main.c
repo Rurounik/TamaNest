@@ -75,7 +75,7 @@ static char u4_offer;
 static bool u4_request;
 #include "u4_dress.h"
 #include "tn4u/tn4u_core.h"
-#define TN_REVISION "R120"
+#define TN_REVISION "R121"
 #define TN_PS_TASK 1
 #include "ps_peer.h"
 #define TN_ID_TASK 1
@@ -13461,25 +13461,37 @@ static bool edit_datetime(void)
     bool clock_ok = rtc_read(&t, &lost) && (!lost || rtc_restored()) && t.year >= build_year - 1 && t.year <= 2099;   /* (1.54: from the remembered time) */
     const int year_lo = (clock_ok ? t.year : build_year) - 1;
     if (!clock_ok) t = (rtc_time_t){ build_year, 1, 1, 12, 0, 0 };
+    // Advance the draft while editing. An unmodified, valid clock is
+    // never written back, including when B straddles a minute or midnight.
+    const int64_t opened=esp_timer_get_time();
+    const uint32_t origin=rtc_to_secs(&t);
+    uint32_t shown=0;
+    bool edited=false;
     int field = 0;                                     /* 0 year, 1 month, 2 day, 3 hour, 4 minute */
     int64_t a_held = 0, last_rep = 0;
     bool redraw = true;
     while (1) {
+        const uint32_t elapsed=(uint32_t)((esp_timer_get_time()-opened)/1000000);
+        if (elapsed!=shown) {
+            rtc_from_secs(rtc_to_secs(&t)+elapsed-shown,&t);
+            shown=elapsed;
+            redraw=true;
+        }
         if (redraw) {
             redraw = false;
-            char d[16], h[12];
+            char d[36], h[36];
             snprintf(d, sizeof d, "%04d-%02d-%02d", t.year, t.month, t.day);
-            if (s_clock24) snprintf(h, sizeof h, "%02d:%02d", t.hour, t.minute);
-            else snprintf(h, sizeof h, "%2d:%02d", (t.hour + 11) % 12 + 1, t.minute);   /* 12 h; AM/PM drawn small after it */
+            if (s_clock24) snprintf(h, sizeof h, "%02d:%02d:%02d", t.hour, t.minute, t.second);
+            else snprintf(h, sizeof h, "%2d:%02d:%02d", (t.hour + 11) % 12 + 1, t.minute, t.second);   /* 12 h; AM/PM drawn small after it */
             vlcd_clear(0);
             vlcd_title(IC_CLOCK " SET DATE/TIME");
-            int dx = (VL - 10 * 8) / 2, hx = (VL - (5 * 8 + (s_clock24 ? 0 : 11))) / 2;
+            int dx = (VL - 10 * 8) / 2, hx = (VL - (8 * 8 + (s_clock24 ? 0 : 11))) / 2;
             static const int fx[5] = { 0, 5, 8, 0, 3 }, fw[5] = { 4, 2, 2, 2, 2 };
             if (field < 3) vlcd_rect(dx + fx[field] * 8 - 1, 64, fw[field] * 8 + 2, 11, 3);
             else vlcd_rect(hx + fx[field] * 8 - 1, 84, fw[field] * 8 + 2, 11, 3);
             vlcd_text(dx, 66, d, 2);
             vlcd_text(hx, 86, h, 2);
-            if (!s_clock24) vlcd_ampm(hx + 5 * 8, 86, t.hour >= 12, 2);
+            if (!s_clock24) vlcd_ampm(hx + 8 * 8, 86, t.hour >= 12, 2);
             vlcd_text_center(116, "A:CHANGE B:NEXT", 1);
             vlcd_text_center(128, "C:BACK", 1);
             vlcd_present();
@@ -13490,8 +13502,9 @@ static bool edit_datetime(void)
         if (down & 1) { step = true; a_held = now; last_rep = now; }
         else if ((s_keys & 1) && now - a_held > 400000 && now - last_rep > 80000) { step = true; last_rep = now; }
         if (step) {
+            edited=true;
             switch (field) {
-            case 0: t.year = t.year >= year_lo + 25 ? year_lo : t.year + 1; break;   /* 26 years from last year */
+            case 0: t.year = t.year >= year_lo + 25 || t.year >= 2099 ? year_lo : t.year + 1; break;   /* 26 years from last year */
             case 1: t.month = t.month % 12 + 1; break;
             case 2: t.day = t.day % rtc_days_in_month(t.year, t.month) + 1; break;
             case 3: t.hour = (t.hour + 1) % 24; break;
@@ -13502,11 +13515,21 @@ static bool edit_datetime(void)
         if (t.day > rtc_days_in_month(t.year, t.month)) { t.day = rtc_days_in_month(t.year, t.month); redraw = true; }
         if (down & 2) {
             if (field == 4) {
-                t.second = 0;
+                if (!edited && clock_ok && !lost) return true;
+                // Use the chip's second boundary whenever available. This
+                // includes elapsed time in the editor and date rollovers.
+                uint32_t passed=(uint32_t)((esp_timer_get_time()-opened)/1000000);
+                rtc_time_t live;
+                bool unsure=false;
+                if (clock_ok && rtc_read(&live,&unsure) && (!unsure || rtc_restored())) {
+                    uint32_t age=rtc_to_secs(&live)-origin;
+                    if (age<=passed+1 && age+1>=passed) passed=age;
+                }
+                rtc_from_secs(rtc_to_secs(&t)+passed-shown,&t);
                 bool ok = rtc_write(&t);
                 if (ok) sys_time_from_rtc();
 
-                ESP_LOGI(TAG, "Date/time set to %04d-%02d-%02d %02d:%02d (%s)", t.year, t.month, t.day, t.hour, t.minute, ok ? "ok" : "FAILED");
+                ESP_LOGI(TAG, "Date/time set to %04d-%02d-%02d %02d:%02d:%02d (%s)", t.year, t.month, t.day, t.hour, t.minute, t.second, ok ? "ok" : "FAILED");
                 return ok;
             }
             field++; redraw = true;
@@ -19459,7 +19482,7 @@ void app_main(void)
     }
 
     nest_pins_ok = nest_sleep_pins();
-    ESP_LOGI(TAG, "R120 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
+    ESP_LOGI(TAG, "R121 sleep pins=%d ES7210=%d QMI8658=%d", nest_pins_ok, nest_mic_idle, nest_imu_idle);
     s_gram = heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_ovl_pool = heap_caps_calloc(OVL_SLOTS, OVL_SIZE, MALLOC_CAP_SPIRAM);
     rs_open();                                     /* map the ROM store now (logs its size, or why not) */

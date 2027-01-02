@@ -70,6 +70,8 @@ bool dmc_motion_listening(const Dmc *d);
 /* Read-only state of the physical contact debounce and native volume. */
 typedef struct { uint16_t timer_ms, volume; } DmcPendulumState;
 DmcPendulumState dmc_pendulum_state(const Dmc *d);
+/* Host policy bit, stripped before translating physical keys. */
+enum { DMC_FOLLOW_CLOCK=32 };
 enum { DMC_SHAKE=8 }; // bit 3 drives the separate PenC pendulum contact
 enum { DMC_SETTINGS=16 }; // one-shot request for the cartridge's own C menu
 /* Separate discovery groups for the on-cartridge protocols. The

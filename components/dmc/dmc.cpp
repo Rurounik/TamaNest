@@ -461,6 +461,7 @@ uint32_t dmc_voice(const Dmc *d) {
     const uint32_t pos=ram[0xd15] | (uint32_t(ram[0xd16])<<16);
     return hz | (xros_penc(pos) ? uint32_t(DMC_TONE_PENC) : 0u);
 }
+static uint16_t editor_base(Dmc *d);
 static uint8_t settings_key(Dmc *d,uint8_t keys,uint32_t us);
 bool dmc_step(Dmc *d,uint32_t us,uint8_t keys) {
     return dmc_step_audio(d,us,keys,0,nullptr);
@@ -475,6 +476,12 @@ bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSi
         if(word_port(d)) keys&=~1u; // reserve A for the online shortcut
         else if(!driving && w.seq){w={}; g.m_port_in[1]|=8;}
     }
+    // Route clock stores through the peripheral bus ONLY on the native
+    // time-setting page. Normal play keeps the flat RAM fast path.
+    const uint16_t guard=(keys&DMC_FOLLOW_CLOCK) ? editor_base(d) : 0;
+    keys&=~DMC_FOLLOW_CLOCK;
+    const auto ram_limit=c.m_ram_limit;
+    if(guard){g.editor_clock=guard;c.m_ram_limit=guard-1;}
     if(d->settings_us || (keys&DMC_SETTINGS))keys=settings_key(d,keys,us);
     // The three keys are active low. IOA1 is active HIGH and stays
     // low at rest, or the original BIOS keeps counting phantom shakes.
@@ -501,6 +508,7 @@ bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSi
             }
         }
     }
+    if(guard){c.m_ram_limit=ram_limit;g.editor_clock=0;}
     if (d->writes!=g.lcd.m_px_writes) {
         d->writes=g.lcd.m_px_writes;
         d->draw_at=g.now();
@@ -628,6 +636,15 @@ static uint8_t settings_key(Dmc *d,uint8_t keys,uint32_t us){
 static uint16_t *native_clock(Dmc *d){
     const uint16_t base=d->ed->pendulum?0xcc2:0xcad;
     return d->g.ram+(d->ed->calls?d->c.relocate_ram(base):base);
+}
+static uint16_t editor_base(Dmc *d){
+    const auto m=layout(*d->ed);
+    const auto *r=d->g.ram,*a=r+m.home;
+    if(a[0]!=5 || a[1]!=5 || r[m.pet]!=0x9876 || r[m.pet+m.flag] ||
+       r[m.debug_pending] || !dmc_screen_on(d))return 0;
+    auto t=native_clock(d);
+    if(t[3]!=1 || d->g.m_timers[2].period!=48000000)return 0;
+    return uint16_t(t-r);
 }
 // Both BIOSes use a 2 Hz pulse. The native fast-clock flag moves
 // independently of the clock on collaborations, including PenC Godzilla.

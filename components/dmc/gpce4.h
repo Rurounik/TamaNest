@@ -266,6 +266,8 @@ struct Gpce4 : public UnspBus {
     uint64_t now() const { return m_now; }  // CPU cycles since reset()
     void set_port(int port, uint16_t bits);  // port 0=A,1=B,2=C; bit value 1 = released, 0 = pressed (active low)
     St7735 lcd;
+    // Only during a host-synchronized time editor step. Never serialized.
+    uint16_t editor_clock = 0;
     uint16_t ram[4096];
 
     // Called by the HLE fill loop: paint `count` pixels of one colour straight

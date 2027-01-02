@@ -689,6 +689,12 @@ void Gpce4::write16(uint32_t addr, uint16_t data)
     addr &= ADDR_MASK;
 
     if (addr < 0x001000) {
+        // Keep the editor from committing its stale HH:MM, zero seconds
+        // and half-second phase. BIOS timer stores (including :00 and the
+        // minute flag) must always land, even during the C confirmation.
+        if (editor_clock && (addr-editor_clock < 3u || addr-editor_clock == 4u)
+            && m_cpu && m_cpu->pc() >= 0x200000u)
+            return;
 #if C3_TICK_DIAG
         if (addr == 0x0850) {           // frame-tick counter, diagnostic only
             g_tick_writes++;

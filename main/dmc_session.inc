@@ -199,7 +199,11 @@ static void dc_worker(void *unused)
     while (dc_state() != DC_END) {
         if(dc_state()==DC_NAP_REQUEST){
             const int64_t base=last-debt;
-            bool safe=last>=clock.nap_after && !lit && !force && !wake_press &&
+            // Let an outstanding discrepancy get its second RTC reading
+            // before the next long forecast. Never poll solely to do this.
+            bool safe=last>=clock.nap_after && !clock.hold &&
+                !(s_clock_sync && clock.suspect && last-clock.observed<=5000000) &&
+                !lit && !force && !wake_press &&
                 !motion.active && !motion.chord && ns>=motion.until && !wire.service &&
                 !wire.pending && !wire.driving && !wire.closing && !wire.held &&
                 !wire.request_until && !wire.asked && !wire.grant && last>=wire.reserved_until &&
@@ -210,9 +214,17 @@ static void dc_worker(void *unused)
                 last=esp_timer_get_time();
                 debt=0;
                 dc_minute_credit(&minute,base,last,1);
+                dc_entry.sync_on=s_clock_sync;
+                dc_entry.recoveries=clock.recovered;
                 if(dc_timed && s_clock_sync){
                     const int64_t elapsed=minute.left;
+                    const unsigned reads=clock.reads;
                     dc_clock_check(&clock,d,last,0,&minute);
+                    if(reads!=clock.reads){
+                        dc_entry.rtc_sample=1;
+                        dc_entry.rtc_diff_ms=clock.last_ms;
+                        dc_entry.adjust_ms=(int32_t)((minute.left-elapsed)/1000);
+                    }
                     if(minute.left<elapsed)clock.nap_after=dc_plan.target_us+(elapsed-minute.left);
                 }
                 // Hand inputs back immediately. Save/Bank cannot race the
@@ -292,7 +304,9 @@ static void dc_worker(void *unused)
         if(real && !protected_time)debt=0; // never carry fast-forward into a link or COUNT
         protected_time=real;
         const int speed=real ? 1 : s_time_warp;
-        debt+=(now-last)*speed;
+        const bool delay_clock=clock.hold && !lit && !real && !wake_press &&
+            !s_btn_mask && !minute.left && !dmc_voice(d) && dmc_next_minute_us(d);
+        debt+=dc_clock_hold(&clock,now-last,delay_clock)*speed;
         last=now;
         /* A timed sleep request often interrupts the plain wait. Finish
          * outstanding guest steps first so the park check can accept it.
@@ -350,7 +364,8 @@ static void dc_worker(void *unused)
         }
         const uint8_t buttons=dc_wire_keys(&wire,keys,now,2,4);
         if(speed>1)tone_push(ns,0);
-        if(!penc_step(&s_penc_fx,d,us,buttons,ns,speed==1 ? tone_push : NULL)){fault=true;break;}
+        const uint8_t step_keys=dc_clock_keys(&clock,buttons,!real && speed==1);
+        if(!penc_step(&s_penc_fx,d,us,step_keys,ns,speed==1 ? tone_push : NULL)){fault=true;break;}
         DmcPins port=dmc_pins(d);
         dc_radio_step(&wire,(DcGuest){.dmc=d},port,now);
         bool available=dc_net_port(port) && !wire.sent && !wire.received &&
@@ -365,8 +380,16 @@ static void dc_worker(void *unused)
             pet_at=now+(pet_look_often(now) ? 1000000 : 30000000);
         }
         if(s_clock_sync && now>=clock.next && !minute.left && !catchup &&
-           !real && speed==1 && !current && !buttons && !chord.pending && debt<DC_STEP_US)
-            dc_clock_check(&clock,d,now,debt,NULL);
+           !real && speed==1 && !current && !buttons && !chord.pending && debt<DC_STEP_US){
+            const int64_t adj=dc_clock_check(&clock,d,now,debt,NULL);
+            if(adj){
+                const bool idle=!dmc_screen_on(d) && !wake_press && !s_btn_mask &&
+                    !wire.service && !wire.pending && !wire.driving && !wire.held &&
+                    !dmc_motion_listening(d) && dmc_next_minute_us(d);
+                const int64_t credit=dc_clock_accept(&clock,adj,now,idle);
+                if(credit)dc_minute_credit(&minute,now-credit,now,1);
+            }
+        }
         ns += (uint64_t)us * 1000u;
         publish_cycles(ns);
         const bool on = dmc_screen_on(d);
@@ -384,8 +407,8 @@ static void dc_worker(void *unused)
         advanced+=us;
         if(now-stats_at>=10000000){
             if(s_clock_sync && nest_usb_online())
-                ESP_LOGI(TAG,"[DMC] SYNC reads=%u sets=%u trims=%u failed=%u rtc_minus_pet_ms=%d peak_ms=%d",
-                         clock.reads,clock.sets,clock.trims,clock.failures,clock.last_ms,clock.peak_ms);
+                ESP_LOGI(TAG,"[DMC] SYNC reads=%u sets=%u trims=%u recovered=%u failed=%u rtc_minus_pet_ms=%d peak_ms=%d",
+                         clock.reads,clock.sets,clock.trims,clock.recovered,clock.failures,clock.last_ms,clock.peak_ms);
             if(on) ESP_LOGI(TAG,"[DMC] guest=%u ms real=%u ms max_step=%u us max_lag=%u us",
                 (unsigned)(advanced/1000),(unsigned)((now-stats_at)/1000),
                 (unsigned)dc_peak_step,(unsigned)dc_peak_debt);
