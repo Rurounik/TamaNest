@@ -14,6 +14,9 @@ static bool dc_power_pen;
 
 static void mix_power_begin(void)
 {
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    mix_trace_n = 0;
+#endif
     nest_dac_idle=nest_dac_vmid=nest_dac_skip=nest_dac_fault=0;
     // A previous game may have used motion. Reapply standby once at
     // game entry, never add polling or periodic I2C wakeups.
@@ -38,17 +41,17 @@ static void mix_power_finish(void)
     int64_t elapsed = (esp_timer_get_time() - mix_power.start)/1000;
     bool usb = mix_power.usb || s_bat_chg || nest_usb_online() || battery_usb_power();
     int end_mv = battery_mv();
-    FILE *f=fopen(s_dmc_active ? (dc_power_pen ? "/sdcard/R117PENC.CSV" : "/sdcard/R117DMC.CSV") :
-                  s_t18 ? "/sdcard/R117T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R117ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R117IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11715.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R117SP.CSV" :
-                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R117PLUS.CSV" :
-                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R117HEXA.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R117IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1174UP.CSV" :
-                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1174U.CSV" :
-                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R117PS.CSV" : "/sdcard/R117MIX.CSV","a");
+    FILE *f=fopen(s_dmc_active ? (dc_power_pen ? "/sdcard/R118PENC.CSV" : "/sdcard/R118DMC.CSV") :
+                  s_t18 ? "/sdcard/R118T18.CSV" : s_color_rtc==COLOR_RTC_ID ? "/sdcard/R118ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R118IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11815.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R118SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R118PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R118HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R118IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP ? "/sdcard/R1184UP.CSV" :
+                  s_color_rtc==COLOR_RTC_4U ? "/sdcard/R1184U.CSV" :
+                  s_color_rtc==COLOR_RTC_PS ? "/sdcard/R118PS.CSV" : "/sdcard/R118MIX.CSV","a");
     if (!f) return;
     if (fseek(f,0,SEEK_END)==0) {
         if (ftell(f)==0)
@@ -73,4 +76,22 @@ static void mix_power_finish(void)
                 pd,nest_dac_idle,nest_dac_vmid,nest_dac_skip,nest_dac_fault,dma);
     }
     fclose(f);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    // Match to the summary using session duration. The trace is appended
+    // after the save, never in the timer or GPIO wake path.
+    if (!s_mix_audio || !mix_trace_n) return;
+    f = fopen("/sdcard/R118NAP.CSV","a");
+    if (!f) return;
+    if (fseek(f,0,SEEK_END)==0) {
+        if (ftell(f)==0)
+            fputs("elapsed_ms,slot,plan_ms,sleep_ms,wake,start_pct,end_pct,start_mV,end_mV\n",f);
+        unsigned first = mix_trace_n > MIX_TRACE_LEN ? mix_trace_n - MIX_TRACE_LEN : 0;
+        for (unsigned i = first; i < mix_trace_n; ++i) {
+            const MixInterval *p = &mix_trace[i % MIX_TRACE_LEN];
+            fprintf(f,"%lld,%u,%u,%u,%u,%d,%d,%d,%d\n",(long long)elapsed,i+1,
+                    p->plan_ms,p->slept_ms,p->wake,p->pct0,p->pct1,p->mv0,p->mv1);
+        }
+    }
+    fclose(f);
+#endif
 }

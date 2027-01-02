@@ -1,4 +1,4 @@
-name: Digimon-Color R117 AMOLED Digimon and Pendulum Color display
+name: Digimon-Color R118 M!X overnight battery test
 on:
   push:
     branches: [Digimon-Color]
@@ -18,9 +18,9 @@ jobs:
       matrix:
         include:
           - board: amoled
-            rev: R117
+            rev: R118
           - board: lcd
-            rev: R117
+            rev: R118
     env:
       BOARD: ${{ matrix.board }}
     steps:
@@ -136,9 +136,10 @@ jobs:
               for key in ['ESP_SLEEP_POWER_DOWN_FLASH',
                           'ULP_COPROC_ENABLED', 'PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP']:
                   assert 'CONFIG_'+key+'=y' not in config, key
-              assert all(b'R117'+n+b'.CSV' in app for n in (b'DMC',b'PENC',b'PLUS',b'HEXA',b'ID',b'IDM',b'IDL',b'15',b'SP'))
-              assert b'R1174U.CSV' in app and b'R1174UP.CSV' in app
-              assert b'R117PS.CSV' in app and b'R117T18.CSV' in app and b'R117MIX.CSV' in app and b'dac_vmid' in app
+              assert all(b'R118'+n+b'.CSV' in app for n in (b'DMC',b'PENC',b'PLUS',b'HEXA',b'ID',b'IDM',b'IDL',b'15',b'SP'))
+              assert b'R1184U.CSV' in app and b'R1184UP.CSV' in app
+              assert b'R118PS.CSV' in app and b'R118T18.CSV' in app and b'R118MIX.CSV' in app and b'dac_vmid' in app
+              assert (b'R118NAP.CSV' in app) == ("${{ matrix.board }}" == "amoled")
               opts = [x for x in config if x.startswith(('CONFIG_PM_', 'CONFIG_ESP_SLEEP_', 'CONFIG_ESP32S3_DATA_CACHE_', 'CONFIG_SPIRAM_MALLOC_', 'CONFIG_FREERTOS_USE_TICKLESS_IDLE', 'CONFIG_ULP_COPROC_'))]
               symbols = sorted({w for w in linked.decode(errors='ignore').split() if w.startswith(('esp_sleep_cpu_', 'esp_sleep_enable_timer_wakeup', 'esp_sleep_enable_gpio_wakeup', 'esp_light_sleep_start'))})
               pathlib.Path('dist/power-'+target.label.replace(' ', '-')+'.txt').write_text('\n'.join(opts+symbols)+'\n')

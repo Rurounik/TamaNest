@@ -7,6 +7,7 @@
 #include <string.h>
 #include "pins.h"
 #include "battery_axp2101.h"
+#define EXT_RAM_BSS_ATTR
 #define ESP_OK 0
 #define LOW_BAT_PCT 5
 #define TL_AUTOTEST 0
@@ -70,7 +71,7 @@ static int bsp_i2c_get_handle(void){return 1;}
 static int i2c_master_probe(int bus,int addr,int to){return present[addr]?0:-1;}
 static int i2c_master_bus_add_device(int bus,const i2c_device_config_t *cfg,i2c_master_dev_handle_t *d){++handles;*d=regs[cfg->device_address];return 0;}
 static int i2c_master_bus_rm_device(uint8_t *d){--handles;return 0;}
-static int i2c_master_transmit_receive(uint8_t *d,uint8_t *p,int n,uint8_t *v,int sz,int to){
+static int i2c_master_transmit_receive(uint8_t *d,const uint8_t *p,int n,uint8_t *v,int sz,int to){
     assert(sz==1 && n==1);if(fail_bus)return -1;*v=d[*p];return 0;
 }
 static int i2c_master_transmit(uint8_t *d,uint8_t *p,int n,int to){
@@ -100,15 +101,19 @@ static void bsp_power_latch(bool on){assert(0);}
 #include "wake.inc"
 #include "nest_sleep_board.h"
 static FILE *logfile(const char *p,const char *mode){
-    assert(!strcmp(p,s_dmc_active ? (expect_pen ? "/sdcard/R117PENC.CSV" : "/sdcard/R117DMC.CSV") : s_t18?"/sdcard/R117T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R117ID.CSV" :
-                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R117IDM.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11715.CSV" :
-                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R117SP.CSV" :
-                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R117PLUS.CSV" :
-                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R117HEXA.CSV" :
-                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R117IDL.CSV" :
-                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1174UP.CSV":
-           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1174U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R117PS.CSV":"/sdcard/R117MIX.CSV") && !armed);
+    if(!strcmp(p,"/sdcard/R118NAP.CSV")){
+        assert(!CONFIG_TAMANEST_BOARD_LCD154 && s_mix_audio && !armed && !s_minute_audio);
+        return fopen("trace.csv",mode);
+    }
+    assert(!strcmp(p,s_dmc_active ? (expect_pen ? "/sdcard/R118PENC.CSV" : "/sdcard/R118DMC.CSV") : s_t18?"/sdcard/R118T18.CSV":s_color_rtc==COLOR_RTC_ID ? "/sdcard/R118ID.CSV" :
+                  s_color_rtc==COLOR_RTC_IDM ? "/sdcard/R118IDM.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_15 ? "/sdcard/R11815.CSV" :
+                  s_color_rtc==COLOR_RTC_IDL_SP ? "/sdcard/R118SP.CSV" :
+                  s_color_rtc==COLOR_RTC_PLUS ? "/sdcard/R118PLUS.CSV" :
+                  s_color_rtc==COLOR_RTC_HEXA ? "/sdcard/R118HEXA.CSV" :
+                  s_color_rtc>=COLOR_RTC_IDL_JP ? "/sdcard/R118IDL.CSV" :
+                  s_color_rtc==COLOR_RTC_4UP?"/sdcard/R1184UP.CSV":
+           s_color_rtc==COLOR_RTC_4U?"/sdcard/R1184U.CSV":s_color_rtc==COLOR_RTC_PS?"/sdcard/R118PS.CSV":"/sdcard/R118MIX.CSV") && !armed);
     return fopen("sample.csv",mode);
 }
 #define fopen logfile
@@ -180,6 +185,14 @@ int main(void){
     fail_write=1;nest_dac_end(&probe);
     assert(!probe.restore && dac[0x0d]==0xfa && !handles);
     mix_power_begin();
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    int pct;
+    r[0xa4]=89;r[0x34]=0x0f;r[0x35]=0x9d;
+    assert(battery_nap_sample(&pct)==3997 && pct==89);
+    r[0]=0x28;assert(!battery_nap_sample(&pct) && pct==-2);r[0]=8;
+    fail_bus=true;assert(!battery_nap_sample(&pct) && pct==-1);fail_bus=false;
+    r[0xa4]=255;assert(!battery_nap_sample(&pct) && pct==-1);r[0xa4]=89;
+#endif
     usb=true;assert(!NAP());usb=false;
     s_bat_chg=true;assert(!NAP());s_bat_chg=false;
     s_bat_pct=5;assert(!NAP());s_bat_pct=85;
@@ -193,6 +206,9 @@ int main(void){
     late_key=true;assert(!NAP());key=0;late_key=false;clean();
     assert(!sleeps);
     fail_sleep=true;assert(!NAP());fail_sleep=false;clean();mix_power_note(false,0);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    assert(!mix_trace_n);
+#endif
     assert(NAP()&&nest_timer_wake&&!nest_wake_key&&s_nap_ms==39592000);clean();
     mix_power_note(true,s_nap_ms);
     for(int i=0;i<3;i++){
@@ -208,6 +224,27 @@ int main(void){
     FILE *f=fopen("sample.csv","r");char buf[512];assert(f&&fgets(buf,sizeof buf,f)&&strstr(buf,"sleep_ms")&&strstr(buf,"dac_vmid"));
     for(int i=0;i<2;i++)assert(fgets(buf,sizeof buf,f)&&strstr(buf,",39592099,4,39592000,3,1,1,"));
     assert(!fgets(buf,sizeof buf,f));fclose(f);
+#if !CONFIG_TAMANEST_BOARD_LCD154
+    assert(mix_trace_n==4);
+    f=fopen("trace.csv","r");
+    assert(f&&fgets(buf,sizeof buf,f)&&strstr(buf,"plan_ms"));
+    assert(fgets(buf,sizeof buf,f)&&strstr(buf,",1,39592000,39592000,0,89,89,3997,3997"));
+    for(int i=0;i<3;i++){
+        assert(fgets(buf,sizeof buf,f)&&strstr(buf,",39592000,33,"));
+        assert(mix_trace[i+1].wake==(1u<<i));
+    }
+    fclose(f);
+    key=at_wake=0;panel_sleep();mix_power_begin();
+    assert(nest_sleep_until(now+12000000)&&!mix_trace_n);
+    for(int i=0;i<130;i++){r[0xa4]=i%100;assert(NAP());}
+    assert(mix_trace_n==130 && mix_trace[0].pct0==28 && mix_trace[1].pct1==29);
+    mix_power_note(true,39592000);remove("trace.csv");mix_power_finish();
+    f=fopen("trace.csv","r");assert(f&&fgets(buf,sizeof buf,f));
+    assert(fgets(buf,sizeof buf,f)&&strstr(buf,",3,39592000,39592000,0,2,2,"));
+    for(int i=0;i<127;i++)assert(fgets(buf,sizeof buf,f));
+    assert(strstr(buf,",130,39592000,39592000,0,29,29,")&&!fgets(buf,sizeof buf,f));fclose(f);
+    remove("trace.csv");
+#endif
     s_t18=true;s_mix_audio=false;panel_sleep();at_wake=0;mix_power_begin();
     assert(NAP());clean();mix_power_note(true,1000);assert(nest_dac_vmid==1);
     remove("sample.csv");mix_power_finish();
@@ -225,5 +262,6 @@ int main(void){
         remove("sample.csv");mix_power_finish();
         f=fopen("sample.csv","r");assert(f&&fgets(buf,sizeof buf,f)&&fgets(buf,sizeof buf,f));fclose(f);
     }
-    puts(CONFIG_TAMANEST_BOARD_LCD154?"R117 LCD host checks passed":"R117 AMOLED host checks passed");
+    assert(!fopen("trace.csv","r"));
+    puts(CONFIG_TAMANEST_BOARD_LCD154?"R118 LCD host checks passed":"R118 AMOLED host checks passed");
 }

@@ -14,3 +14,5 @@ void battery_power_off(void);
 /* AMOLED only, from the parked UI. No voltage or charging changes. */
 bool battery_nap_begin(void);
 void battery_nap_end(void);
+/* Fresh reading while parked on battery. pct = -1 if invalid, -2 on USB. */
+int battery_nap_sample(int *pct);
